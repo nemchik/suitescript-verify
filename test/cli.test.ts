@@ -691,7 +691,9 @@ describe("SUITESCRIPT_VERIFY_RUNNER_ID", () => {
       ],
     );
     assert.deepEqual(
-      hostValues.filter((value) => /customdeploy_.*_s\d$/.test(value)).sort(),
+      hostValues
+        .filter((value) => /^customdeploy_.*_s[0-9a-z]$/.test(value))
+        .sort(),
       Array.from(
         { length: 36 },
         (_, i) => `customdeploy_aaaaaaaaaaaaaaaaaaaaaaaa_s${i.toString(36)}`,

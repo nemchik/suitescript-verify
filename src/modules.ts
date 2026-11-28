@@ -15,7 +15,7 @@ export type ModuleClass = "allowed" | "writing";
  * writing because `email.send` worked with no permission. The rest are
  * classified by what the module can do, not yet by a sandbox run. Modules whose
  * help page left a write unruled out (promising, webstore order and shopper,
- * dataStore, pgp) are writing; `N/scriptTypes/restlet` only types entry points.
+ * dataStore) are writing; `N/pgp` only encrypts, decrypts and signs, and makes no write, so it is allowed; `N/scriptTypes/restlet` only types entry points.
  */
 export const moduleClasses: Readonly<Record<string, ModuleClass>> = {
   "N/action": "writing",
@@ -52,7 +52,7 @@ export const moduleClasses: Readonly<Record<string, ModuleClass>> = {
   "N/log": "allowed",
   "N/machineTranslation": "writing",
   "N/manufacturing/productionCharges": "writing",
-  "N/pgp": "writing",
+  "N/pgp": "allowed",
   "N/piremoval": "writing",
   "N/plugin": "writing",
   "N/portlet": "allowed",

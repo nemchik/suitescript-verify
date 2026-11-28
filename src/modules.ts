@@ -13,15 +13,20 @@ export type ModuleClass = "allowed" | "writing";
  * by the maintainer's decision, although `search.save()` worked under VIEW:
  * refusing it would make almost every read probe a writing probe. `N/email` is
  * writing because `email.send` worked with no permission. The rest are
- * classified by what the module can do, not yet by a sandbox run.
+ * classified by what the module can do, not yet by a sandbox run. Modules whose
+ * help page left a write unruled out (promising, webstore order and shopper,
+ * dataStore, pgp) are writing; `N/scriptTypes/restlet` only types entry points.
  */
 export const moduleClasses: Readonly<Record<string, ModuleClass>> = {
   "N/action": "writing",
   "N/auth": "writing",
   "N/cache": "writing",
   "N/certificateControl": "writing",
+  "N/commerce/promising": "writing",
   "N/commerce/recordView": "allowed",
   "N/commerce/webSite": "allowed",
+  "N/commerce/webstore/order": "writing",
+  "N/commerce/webstore/shopper": "writing",
   "N/compress": "allowed",
   "N/config": "allowed",
   "N/crypto": "allowed",
@@ -29,6 +34,7 @@ export const moduleClasses: Readonly<Record<string, ModuleClass>> = {
   "N/crypto/random": "allowed",
   "N/currency": "allowed",
   "N/currentRecord": "allowed",
+  "N/dataStore": "writing",
   "N/dataset": "allowed",
   "N/datasetLink": "allowed",
   "N/documentCapture": "writing",
@@ -45,6 +51,8 @@ export const moduleClasses: Readonly<Record<string, ModuleClass>> = {
   "N/llm": "writing",
   "N/log": "allowed",
   "N/machineTranslation": "writing",
+  "N/manufacturing/productionCharges": "writing",
+  "N/pgp": "writing",
   "N/piremoval": "writing",
   "N/plugin": "writing",
   "N/portlet": "allowed",
@@ -54,11 +62,13 @@ export const moduleClasses: Readonly<Record<string, ModuleClass>> = {
   "N/redirect": "allowed",
   "N/render": "allowed",
   "N/runtime": "allowed",
+  "N/scriptTypes/restlet": "allowed",
   "N/search": "allowed",
   "N/sftp": "writing",
   "N/sso": "writing",
   "N/suiteAppInfo": "allowed",
   "N/task": "writing",
+  "N/task/accounting/recognition": "writing",
   "N/task/accountMigration": "writing",
   "N/transaction": "writing",
   "N/translation": "allowed",

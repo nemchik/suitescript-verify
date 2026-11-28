@@ -135,7 +135,7 @@ export const secondsToWait = (probe: Probe) =>
 export const timedOutMessage = (probe: Probe) =>
   `${probe.slug} timed out after ${secondsToWait(probe)} seconds, so there is no result. It may still be running in NetSuite. ${
     atCeiling(probe)
-      ? `Its limit is the most a ${isSuitelet(probe) ? "Suitelet" : isRestletHosted(probe) ? "RESTlet probe that declares a permission" : "RESTlet"} probe allows: split it, or narrow what it reads.`
+      ? `Its limit is the most ${isSuitelet(probe) ? "a Suitelet probe" : isRestletHosted(probe) ? "a RESTlet probe that declares a permission or @writes" : "a RESTlet probe"} allows: split it, or narrow what it reads.`
       : `To give it more time, declare @timeout <seconds> (up to ${timeoutCeilingOf(probe)}) in its JSDoc block.`
   }`;
 

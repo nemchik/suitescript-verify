@@ -12,6 +12,9 @@
  *   every scratch record and file whose name starts with the run's prefix. It
  *   never throws and is safe to call twice; it returns `{ files, records }`
  *   (the counts it deleted) plus `error` when something could not be deleted.
+ * - `area.empty()` (cleanup's emptying action) deletes every record of the
+ *   scratch type and every file and subfolder of the scratch folder, however
+ *   named, never the marker file or the folder itself.
  *
  * The run id is the time in milliseconds in base 36 (8 characters) followed
  * by 8 random hex digits, so the age of an item can be read from its name.

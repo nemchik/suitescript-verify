@@ -131,7 +131,7 @@ function parseTimeout(
     const why = isSuiteletType(scriptType)
       ? " for a Suitelet probe, since requestSuitelet gave up at about 45 seconds in a sandbox at 2026.2"
       : ceiling === suiteletMaxTimeoutSeconds
-        ? " for a RESTlet probe that declares a permission, since it runs through requestSuitelet and requestRestlet, which gave up at about 45 and 46 seconds in a sandbox at 2026.2"
+        ? " for a RESTlet probe that declares a permission or @writes, since it runs through requestSuitelet and requestRestlet, which gave up at about 45 and 46 seconds in a sandbox at 2026.2"
         : "";
     return problem(
       `@timeout "${value}" must be a whole number of seconds from 1 to ${ceiling}${why}: @timeout <seconds>`,

@@ -4,6 +4,8 @@ Each set of permissions that probes declare (`@permission <permkey> VIEW|CREATE|
 
 The Suitelet host has a fixed set of deployments, called slots, and each deploy points every slot at a current role, because SDF can neither delete an object nor remove a permission from a role. A changed set gets a new role, and the old one is marked inactive with nothing referring to it, so a person can delete it. Roles are named after the permission set they hold.
 
+The RESTlet host's script id suffix is `_rh`. ADR 0003 takes each suffix from Oracle's abbreviation for the script type, which would give a RESTlet `_rl`, but `_rl` already names the runner, which is also a RESTlet. The host is a RESTlet in everything but its role in this design, so it takes `_rh` (RESTlet host) and the Suitelet host keeps `_sl`. The slots take `_s0` to `_sz` (36 of them, one character after `_s`, so an id still fits 40 characters with a runner id of 24).
+
 ## Considered options
 
 - Changing a role's permissions at runtime, or creating and deleting a role per run: rejected, a script running as an execution role could not load, delete or even query a role in the sandbox run below, and a RESTlet runs under the role of the token that called it.

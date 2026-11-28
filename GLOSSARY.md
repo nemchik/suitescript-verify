@@ -17,7 +17,11 @@ A script of another type, deployed beside the runner, that runs that type's prob
 _Avoid_: Second runner, probe Suitelet
 
 **Suitelet host**:
-The script host for Suitelet probes.
+The script host for Suitelet probes. It also receives a RESTlet probe that declares a permission or `@writes` and passes it on to the RESTlet host.
+
+**RESTlet host**:
+The script host for RESTlet probes that declare a permission or `@writes`. The runner never calls it: a slot of the Suitelet host does, so it runs under the execution role of the probe's set, and it refuses a probe unless that role holds the set's permissions.
+_Avoid_: Second runner
 
 **Writing probe**:
 A probe that declares it may change the sandbox. The person accepts writing probes when they deploy.

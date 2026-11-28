@@ -682,7 +682,9 @@ describe("SUITESCRIPT_VERIFY_RUNNER_ID", () => {
       hostValues
         .filter(
           (value) =>
-            !/_s\d$|suitelet aaaaaaaaaaaaaaaaaaaaaaaa s\d$/.test(value),
+            !/^customdeploy_.*_s[0-9a-z]$|suitelet aaaaaaaaaaaaaaaaaaaaaaaa s[0-9a-z]$/.test(
+              value,
+            ),
         )
         .sort(),
       [

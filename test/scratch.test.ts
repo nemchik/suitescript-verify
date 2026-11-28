@@ -296,14 +296,8 @@ describe("the Suitelet host's scratch area", () => {
       { run: (_a: unknown, c: Ctx) => run(c, account) },
       { run: () => "plain" },
     ];
-    const host = (index: number) =>
-      load<Host>(
-        calls(p).suitelet.join(""),
-        runtimeAt(slot(index)),
-        {},
-        ...probes,
-        scratch,
-      );
+    const host = (index: number, runtime: object = runtimeAt(slot(index))) =>
+      load<Host>(calls(p).suitelet.join(""), runtime, {}, ...probes, scratch);
     return { account, host };
   };
   const ask = async (host: Host, probe: string) => {
@@ -432,6 +426,27 @@ describe("the Suitelet host's scratch area", () => {
     ]);
   });
 
+  it("still deletes the run's items when reading usage throws after the probe has run", async () => {
+    const { account, host } = setup(({ scratch }, a) => {
+      a.add(recordType, `${scratch?.prefix}x`);
+      return "ok";
+    });
+    // The first usage reading, before the probe, works; the second, after it, throws.
+    let readings = 0;
+    const runtime = {
+      ...runtimeAt(slot(1)),
+      getCurrentScript: () => ({
+        deploymentId: slot(1),
+        getRemainingUsage: () => {
+          if (++readings > 1) throw new Error("no usage");
+          return 5000;
+        },
+      }),
+    };
+    await assert.rejects(ask(host(1, runtime), "page"), /no usage/);
+    assert.equal(account.items.length, 0);
+  });
+
   it("reports a delete that fails without replacing the probe's answer", async () => {
     const { account, host } = setup(({ scratch }, a) => {
       a.add(recordType, `${scratch?.prefix}x`);
@@ -489,7 +504,11 @@ describe("the RESTlet host's scratch area", () => {
     type Ctx = { scratch?: { prefix: string; recordType: string } };
     const host = load<{ post: (b: object) => unknown }>(
       calls(p).restletHost.join(""),
-      runtimeAt(slot(1)),
+      // The role holds every permission of the set (the scratch area's, FULL).
+      {
+        ...runtimeAt(slot(1)),
+        getCurrentUser: () => ({ getPermission: () => 4 }),
+      },
       {
         run: (_params: unknown, context: Ctx) => {
           seen = context;
@@ -509,6 +528,33 @@ describe("the RESTlet host's scratch area", () => {
     assert.equal(seen?.scratch?.recordType, recordType);
     assert.match(seen?.scratch?.prefix ?? "", prefixPattern);
     assert.deepEqual(answer.scratch?.cleanup, { files: 0, records: 1 });
+    assert.equal(account.items.length, 0);
+    // Even when reading usage throws after the probe, the items go.
+    let readings = 0;
+    const failing = load<{ post: (b: object) => unknown }>(
+      calls(p).restletHost.join(""),
+      {
+        ...runtimeAt(slot(1)),
+        getCurrentScript: () => ({
+          getRemainingUsage: () => {
+            if (++readings > 1) throw new Error("no usage");
+            return 5000;
+          },
+        }),
+        getCurrentUser: () => ({ getPermission: () => 4 }),
+      },
+      {
+        run: (_params: unknown, context: Ctx) => {
+          account.add(recordType, `${context.scratch?.prefix}r`);
+          return "ok";
+        },
+      },
+      scratch,
+    );
+    assert.throws(
+      () => failing.post({ probe: "mail", slot: slot(1) }),
+      /no usage/,
+    );
     assert.equal(account.items.length, 0);
   });
 });

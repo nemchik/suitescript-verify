@@ -504,16 +504,21 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch"], (
         caught = e;
       }
       const finish = (result) => {
-        recorded.seal();
-        const usage = usageEntry(
-          before,
-          runtime.getCurrentScript().getRemainingUsage(),
-          caught,
-        );
-        // Whatever happens next, the run's scratch items go now: the probe has settled.
-        const scratchReport = area
-          ? { cleanup: area.cleanup(), sweep: swept }
-          : undefined;
+        let usage;
+        let scratchReport;
+        try {
+          recorded.seal();
+          usage = usageEntry(
+            before,
+            runtime.getCurrentScript().getRemainingUsage(),
+            caught,
+          );
+        } finally {
+          // Whatever happens, even a throw above, the run's scratch items go now: the probe has settled.
+          scratchReport = area
+            ? { cleanup: area.cleanup(), sweep: swept }
+            : undefined;
+        }
         if (recorded.calls.length > 0 && result !== undefined) {
           return answer(response, {
             error:

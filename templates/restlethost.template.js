@@ -8,7 +8,9 @@
  * declare.
  *
  * The slot tells it which slot forwarded the request, and it refuses a probe
- * whose set is not the set that slot runs as. It proves the role it runs under
+ * whose set is not the set that slot runs as. The request's word is not
+ * trusted: it also refuses to run unless the role it runs under holds each
+ * permission of the probe's set at the declared level. It proves the role it runs under
  * by reporting `getPermission` for each key the probe declares (never
  * `roleId`), in every answer.
  *
@@ -190,6 +192,20 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch"], (
       }
       const checked = checkParams(body, declared);
       if (checked.error) return { error: checked.error };
+      // The slot name comes from the request, so the role itself is checked
+      // too: it must hold each permission of the set at the level it declares.
+      const levels = levelsFor(keys);
+      const lacking = set
+        .split(",")
+        .filter(Boolean)
+        .map((entry) => entry.split(":"))
+        .find(([key, level]) => levels[key] !== level);
+      if (lacking !== undefined) {
+        return {
+          error: `refused: the role this host runs under does not hold ${lacking[0]} at ${lacking[1]}, so it is not the probe's execution role`,
+          permissions: levels,
+        };
+      }
       let area;
       let swept;
       if (writing) {
@@ -202,21 +218,26 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch"], (
           };
         }
       }
-      const levels = levelsFor(keys);
       // Usage is information only: this script's units just before the
       // probe's run() and just after it (once a returned Promise settles).
       const before = runtime.getCurrentScript().getRemainingUsage();
       const answer = (result, caught) => {
-        const lost = findLostAwait(result);
-        const usage = usageEntry(
-          before,
-          runtime.getCurrentScript().getRemainingUsage(),
-          caught,
-        );
-        // Whatever happens next, the run's scratch items go now: the probe has settled.
-        const report = area
-          ? { scratch: { cleanup: area.cleanup(), sweep: swept } }
-          : {};
+        let lost;
+        let usage;
+        let report;
+        try {
+          lost = findLostAwait(result);
+          usage = usageEntry(
+            before,
+            runtime.getCurrentScript().getRemainingUsage(),
+            caught,
+          );
+        } finally {
+          // Whatever happens, even a throw above, the run's scratch items go now: the probe has settled.
+          report = area
+            ? { scratch: { cleanup: area.cleanup(), sweep: swept } }
+            : {};
+        }
         if (lost !== undefined) {
           return { error: lostAwait(lost), ...report, usage };
         }

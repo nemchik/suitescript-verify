@@ -513,6 +513,26 @@ describe("the generated RESTlet host", () => {
     assert.equal(ran, 0);
   });
 
+  it("refuses when the role it runs under does not hold the probe's set, whatever slot the request names, running nothing", () => {
+    const p = project();
+    let ran = 0;
+    // The request names the right slot, but the role holds VIEW of nothing, or less than declared.
+    for (const held of [{}, { LIST_CUSTJOB: 0 }]) {
+      const host = hostAs(
+        p,
+        () => ran++,
+        runtimeAt(slot(1), held as Record<string, number>),
+      );
+      const answer = host.post(body);
+      assert.match(
+        String(answer.error),
+        /does not hold LIST_CUSTJOB at VIEW, so it is not the probe's execution role/,
+      );
+      assert.deepEqual(answer.permissions, { LIST_CUSTJOB: "NONE" });
+    }
+    assert.equal(ran, 0);
+  });
+
   it("reports a throw and a rejection as the result, and a lost Promise as an error, each with usage", async () => {
     const p = project();
     const throwing = hostAs(p, () => {

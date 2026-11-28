@@ -71,7 +71,7 @@ const deployed = JSON.stringify({
 /**
  * The fake SuiteCloud CLI: logs only the command it was given (never an
  * argument, which can hold the account) and acts as the real one does for
- * setup: account:setup:ci stores a CI login and the project's default auth id,
+ * setup: account:setup:ci stores an SDF login and the project's default auth id,
  * and a real deploy makes the fake NetSuite's runner answer its self-check,
  * with the build fingerprint the deploy baked into the generated runner.
  */
@@ -660,7 +660,7 @@ describe("setup-ci finds the SDF login already registered", () => {
     "account:setup:ci":
       "This authentication ID is already in use. Choose a different authentication ID for this account-role combination.",
   });
-  /** What `account:manageauth --info` prints for a stored CI login. */
+  /** What `account:manageauth --info` prints for a stored SDF login. */
   const info = (accountId: string) =>
     [
       "Authentication ID: suitescript-verify",
@@ -725,6 +725,23 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.match(result.stdout, /role Administrator/);
     removeAdvice(result.stdout);
     assert.doesNotMatch(result.all, /9999999/);
+    assert.equal(existsSync(projectJson(p)), false);
+  });
+
+  it("says how to check the login when --info fails, with the CLI's own cause", () => {
+    const p = project();
+    const result = setupCi(p, {
+      FAKE_SUITECLOUD_FAILS: JSON.stringify({
+        ...JSON.parse(inUse),
+        "account:manageauth":
+          "The current passkey cannot decrypt the credentials file credentials_ci.p12.",
+      }),
+    });
+    assert.equal(result.status, 1, result.all);
+    assert.match(result.stdout, /another passkey/);
+    assert.match(result.stdout, /could not read/);
+    assert.match(result.stdout, /manageauth --info suitescript-verify/);
+    removeAdvice(result.stdout);
     assert.equal(existsSync(projectJson(p)), false);
   });
 

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { deployApproval } from "./approval.ts";
@@ -340,7 +340,7 @@ const AUTH_ID = "suitescript-verify";
 const AUTH_ID_IN_USE = /authentication ID is already in use/i;
 
 /** How to replace the stored SDF login, and what that costs the other projects. */
-const REMOVE_STORED_LOGIN = `Every project on this machine deploys with that login, so removing it affects them all: they deploy with whatever this project registers next. To replace it, run npx suitecloud account:manageauth --remove ${AUTH_ID} with SUITECLOUD_CI_PASSKEY set to this project's passkey (SUITESCRIPT_VERIFY_PASSKEY), then run suitescript-verify setup-ci (or setup) again. See "Troubleshooting" in the README.`;
+const REPLACE_SDF_LOGIN = `Every project on this machine deploys with that login, so removing it affects them all: they deploy with whatever this project registers next. To replace it, run npx suitecloud account:manageauth --remove ${AUTH_ID} with SUITECLOUD_CI_PASSKEY set to this project's passkey (SUITESCRIPT_VERIFY_PASSKEY), then run suitescript-verify setup-ci (or setup) again. See "Troubleshooting" in the README.`;
 
 /** A fix to print when the SuiteCloud CLI's output shows a failure with a known cause. */
 const SUITECLOUD_HINTS: [RegExp, string][] = [
@@ -387,17 +387,28 @@ const CI_NOTES = [
 ].join("\n");
 
 /** The SDF login the SuiteCloud CLI already holds under {@link AUTH_ID}, as `account:manageauth --info` shows it. */
-interface StoredLogin {
+interface SdfLogin {
   account: string;
   role: string;
 }
 
-/** Reads `account:manageauth --info`'s text; undefined when it names no account. */
-function parseStoredLogin(output: string): StoredLogin | undefined {
+/** Reads `account:manageauth --info`'s text; undefined unless it names both the account and the role. */
+function parseSdfLogin(output: string): SdfLogin | undefined {
   const account = /^Account ID:[ \t]*(\S+)/m.exec(output)?.[1];
-  if (!account) return undefined;
-  const role = /^Role:[ \t]*(.+?)\s*$/m.exec(output)?.[1] ?? "unknown";
-  return { account, role };
+  const role = /^Role:[ \t]*(.+?)\s*$/m.exec(output)?.[1];
+  return account && role ? { account, role } : undefined;
+}
+
+/** `sdf/project.json` as an object, or empty when it is missing or not JSON: the SuiteCloud CLI generates it. */
+function readSdfProject(file: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -405,10 +416,7 @@ function parseStoredLogin(output: string): StoredLogin | undefined {
  * account or role. Another project on this machine may have registered the
  * SDF login: reuse it when it is for this project's account.
  */
-async function reuseStoredLogin(
-  config: Config,
-  account: string,
-): Promise<number> {
+async function reuseSdfLogin(config: Config, account: string): Promise<number> {
   const info = await suitecloud(
     process.cwd(),
     config,
@@ -416,30 +424,29 @@ async function reuseStoredLogin(
     // Its output names the account; keep it off the screen.
     { quiet: true },
   );
-  const stored = info.status === 0 ? parseStoredLogin(info.output) : undefined;
+  const stored = info.status === 0 ? parseSdfLogin(info.output) : undefined;
   if (stored && stored.account.toUpperCase() !== account.toUpperCase()) {
     // Never the other account's id: only that it differs.
     console.log(
-      `\nThe SuiteCloud CLI already holds the auth id ${AUTH_ID} for a different account, role ${stored.role}. ${REMOVE_STORED_LOGIN}`,
+      `\nThe SuiteCloud CLI already holds the auth id ${AUTH_ID} for a different account, role ${stored.role}. ${REPLACE_SDF_LOGIN}`,
     );
     return 1;
   }
   const file = join(config.sdfDir, "project.json");
   if (!stored) {
+    // A failed --info may say why, such as a passkey that cannot decrypt the logins.
+    if (info.status !== 0) printHints(info.output);
     console.log(
-      `\nThe SuiteCloud CLI already holds the auth id ${AUTH_ID}, and setup-ci could not read which account and role it is for. Check with npx suitecloud account:manageauth --info ${AUTH_ID}, with SUITECLOUD_CI_PASSKEY set to this project's passkey (SUITESCRIPT_VERIFY_PASSKEY). If it is for this project's account and the role this project's SDF certificate maps to, reuse it: write {"defaultAuthId": "${AUTH_ID}"} to ${relative(process.cwd(), file) || file}. Otherwise: ${REMOVE_STORED_LOGIN}`,
+      `\nThe SuiteCloud CLI already holds the auth id ${AUTH_ID}, and setup-ci could not read which account and role it is for. Check with npx suitecloud account:manageauth --info ${AUTH_ID}, with SUITECLOUD_CI_PASSKEY set to this project's passkey (SUITESCRIPT_VERIFY_PASSKEY). If it is for this project's account and the role this project's SDF certificate maps to, reuse it: write {"defaultAuthId": "${AUTH_ID}"} to ${relative(process.cwd(), file) || file}. Otherwise: ${REPLACE_SDF_LOGIN}`,
     );
     return 1;
   }
-  const project = existsSync(file)
-    ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>)
-    : {};
   writeFileSync(
     file,
-    `${JSON.stringify({ ...project, defaultAuthId: AUTH_ID }, null, 2)}\n`,
+    `${JSON.stringify({ ...readSdfProject(file), defaultAuthId: AUTH_ID }, null, 2)}\n`,
   );
   console.log(
-    `\nReusing the SDF login the SuiteCloud CLI already holds under the auth id ${AUTH_ID}: same account, role ${stored.role}. Every project on this machine shares it. If this project's SDF certificate maps to another role, see "Troubleshooting" in the README.\n`,
+    `\nReusing the SDF login the SuiteCloud CLI already holds under the auth id ${AUTH_ID}: same account, role ${stored.role}. If this project's SDF certificate maps to another role, replace the login. ${REPLACE_SDF_LOGIN}\n`,
   );
   console.log(CI_NOTES);
   return 0;
@@ -469,7 +476,7 @@ async function setupCi(args: string[]): Promise<number> {
     return 0;
   }
   if (AUTH_ID_IN_USE.test(output)) {
-    return reuseStoredLogin(config, creds.account);
+    return reuseSdfLogin(config, creds.account);
   }
   printHints(output);
   return status;

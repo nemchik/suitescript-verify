@@ -291,6 +291,11 @@ describe("cleanup", () => {
 
   it("turns the deployment off for real once the person types CLEANUP at the terminal", () => {
     const p = project();
+    // The reserved emptying action answers before the deploy.
+    p.script(
+      { body: { access_token: "t" }, status: 200 },
+      { body: { emptyScratch: { files: 0, records: 0 } }, status: 200 },
+    );
     const result = cli(
       p,
       ["cleanup", "--approved"],
@@ -299,7 +304,7 @@ describe("cleanup", () => {
     assert.equal(result.status, 0, result.all);
     assert.match(
       result.stdout,
-      /This turns the runner's, the Suitelet host's and the RESTlet host's deployments off\. Type CLEANUP to continue: /,
+      /This empties the scratch area, then turns the runner's, the Suitelet host's and the RESTlet host's deployments off and the execution roles inactive\. Type CLEANUP to continue: /,
     );
     const call = calls(p);
     assert.deepEqual(call.args, ["project:deploy"]);
@@ -1429,6 +1434,7 @@ describe("execution roles", () => {
       "",
       "LIST_CUSTJOB VIEW",
       "LIST_CUSTJOB VIEW, LIST_EMPLOYEE VIEW",
+      "LIST_FILECABINET FULL, customrecord_suitescript_verify_sc FULL",
     ]);
     for (const role of found) {
       assert.match(role.id, /^customrole_suitescript_verify_[0-9a-f]{8}$/);
@@ -1436,8 +1442,8 @@ describe("execution roles", () => {
       assert.equal(role.inactive, false);
       assert.match(role.xml, /<isinactive>F<\/isinactive>/);
     }
-    assert.equal(new Set(found.map((r) => r.id)).size, 3);
-    assert.equal(new Set(found.map((r) => r.name)).size, 3);
+    assert.equal(new Set(found.map((r) => r.id)).size, 4);
+    assert.equal(new Set(found.map((r) => r.name)).size, 4);
   });
 
   it("keeps ids and names within 40 characters for the longest runner id", () => {
@@ -1446,7 +1452,7 @@ describe("execution roles", () => {
     const id = "a".repeat(24);
     const result = cli(p, ["deploy"], { SUITESCRIPT_VERIFY_RUNNER_ID: id });
     assert.equal(result.status, 0, result.all);
-    assert.equal(execution(p).length, 2);
+    assert.equal(execution(p).length, 3);
     for (const role of execution(p)) {
       assert.ok(role.id.length <= 40, role.id);
       assert.ok(role.name.length <= 40, role.name);
@@ -1470,7 +1476,7 @@ describe("execution roles", () => {
     const other = cli(p, ["deploy"], { SUITESCRIPT_VERIFY_RUNNER_ID: "other" });
     assert.equal(other.status, 0, other.all);
     const second = execution(p).filter((r) => !r.inactive);
-    assert.equal(second.length, 2);
+    assert.equal(second.length, 3);
     assert.equal(
       second.some((r) => first.includes(r.id)),
       false,
@@ -1501,7 +1507,12 @@ describe("execution roles", () => {
     const used = found.filter((s) => s.deployed === "T");
     assert.deepEqual(
       used.map((s) => byId.get(s.runAs ?? "")?.permissions.join(",")),
-      ["", "LIST_CUSTJOB VIEW", "LIST_EMPLOYEE VIEW"],
+      [
+        "",
+        "LIST_CUSTJOB VIEW",
+        "LIST_EMPLOYEE VIEW",
+        "LIST_FILECABINET FULL,customrecord_suitescript_verify_sc FULL",
+      ],
     );
     for (const slot of found.filter((s) => s.deployed === "F")) {
       assert.equal(slot.runAs, used[0]?.runAs);
@@ -1531,7 +1542,11 @@ describe("execution roles", () => {
         .filter((r) => !r.inactive)
         .map((r) => r.permissions.join(","))
         .sort(),
-      ["", "LIST_EMPLOYEE VIEW"],
+      [
+        "",
+        "LIST_EMPLOYEE VIEW",
+        "LIST_FILECABINET FULL,customrecord_suitescript_verify_sc FULL",
+      ],
     );
     assert.equal(
       slots(p).some((s) => s.runAs === old.id),
@@ -1570,7 +1585,6 @@ describe("execution roles", () => {
       "LIST_CLASS",
       "LIST_LOCATION",
       "LIST_DEPARTMENT",
-      "LIST_CURRENCY",
     ].forEach((key, i) => {
       probe(p, `p${i}`, view(key));
     });

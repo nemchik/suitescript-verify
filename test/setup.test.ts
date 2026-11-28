@@ -167,8 +167,14 @@ function project(): Project {
   }
   write(dir, ".gitignore", "verification/.env.local\n");
   return {
+    // The read-only listings (doctor's footprint) change nothing, so they are left out.
     commands: () =>
-      existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [],
+      existsSync(log)
+        ? readFileSync(log, "utf8")
+            .trim()
+            .split("\n")
+            .filter((command) => !/^(file|object):list$/.test(command))
+        : [],
     dir,
     healthy: () => writeFileSync(script, deployed),
     home,

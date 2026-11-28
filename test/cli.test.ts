@@ -137,7 +137,7 @@ describe("help", () => {
     const out = cli(["help"], tmpdir()).stdout;
     assert.match(
       out,
-      /approve its install script: npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
+      /approve its install script\n\(npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli\)/,
     );
   });
 

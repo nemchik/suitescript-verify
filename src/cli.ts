@@ -137,19 +137,10 @@ async function initCommand(args: string[]): Promise<number> {
 
 function setupCommand(args: string[]): Promise<number> {
   return setup(process.cwd(), args, {
+    approval: (config) => deployApproval(config.probesDir, config.extraTags),
     configure: () => configure(args, true),
     deploy: async (config) => {
       prepareDeploy(config);
-      // The person typed DEPLOY; a writing probe needs the highest level too.
-      const { included, table, word } = deployApproval(
-        config.probesDir,
-        config.extraTags,
-      );
-      if (included) {
-        console.log(`
-${table}`);
-        await confirmWrite(word, "This deploys writing probes to the sandbox");
-      }
       return runSuitecloud(config, ["project:deploy"]);
     },
     doctor: () => doctor(args),

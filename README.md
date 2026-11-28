@@ -6,10 +6,12 @@
 
 Run probes in a NetSuite **sandbox** to verify what SuiteScript modules do, from a CLI that is safe to hand to an agent: sandbox only, a person approves every write at a terminal, and output is scrubbed of identifiers.
 
-**Note:** this package never accepts Oracle's SuiteCloud license. Install `@oracle/suitecloud-cli` in your project and accept the license yourself.
+**Note:** this package never accepts Oracle's SuiteCloud license. Install `@oracle/suitecloud-cli` in your project, approve its install script and accept the license yourself (see [Setup](#doing-it-by-hand), step 2).
 
 ```sh
 npm install --save-dev suitescript-verify @oracle/suitecloud-cli
+npm install-scripts approve @oracle/suitecloud-cli
+npm rebuild @oracle/suitecloud-cli
 npx suitescript-verify help
 ```
 
@@ -148,7 +150,18 @@ Install the SuiteCloud CLI and gitignore `verification/.env.local` first (steps 
     - The package imposes no layout for results. Where results pages live is your choice, set as `SUITESCRIPT_VERIFY_RESULTS_DIR` in the committed `.env` (a path inside the project).
     - `init` will not pick it for you: at a terminal it asks (suggesting `docs/verification/results`), and without one it needs `--results-dir <path>`, for example `init --results-dir docs/verification/results`.
     - A project that already sets the key is not asked again, and a command that needs the folder without the key stops and names it.
-2. **Install the SuiteCloud CLI** (`@oracle/suitecloud-cli`) in your project and accept Oracle's license yourself. On a desktop machine its postinstall opens the license. A headless machine needs the maintainer to accept it first, or an install with `--ignore-scripts` (see [Troubleshooting](#the-suitecloud-cli-postinstall-exits-3)).
+2. **Install the SuiteCloud CLI** (`@oracle/suitecloud-cli`) in your project, approve its install script and accept Oracle's license yourself:
+
+    ```sh
+    npm install --save-dev @oracle/suitecloud-cli
+    npm install-scripts approve @oracle/suitecloud-cli
+    npm rebuild @oracle/suitecloud-cli
+    ```
+
+    - The CLI's postinstall shows the license and downloads the SuiteCloud SDK jar. npm 12 blocks it until you approve it, and approving is yours, like the license: approve this package only, never every package's scripts. `npm rebuild` then runs it.
+    - npm 11 runs it during the install and warns; approve anyway, which clears the warning and readies the project for npm 12. An npm with no `install-scripts` command already ran it: skip the last two commands.
+    - The approval names the installed version, so after upgrading the CLI, approve and rebuild again.
+    - On a desktop machine the postinstall opens the license. A headless machine needs the maintainer to accept it first, or an install with `--ignore-scripts` (see [Troubleshooting](#the-suitecloud-cli-postinstall-exits-3)).
 3. **Gitignore `verification/.env.local`** before saving any value: it holds credentials.
 4. **Create the certificate pairs.** `suitescript-verify certificate` generates both key pairs outside the project with `openssl` (`--keys-dir`, default `~/.suitescript-verify`; `--only runner|sdf`; `--overwrite` or `--keep`).
 
@@ -648,9 +661,13 @@ A role without _Log in using OAuth 2.0 Access Tokens_ does not appear in the mac
 
 A refresh clears the token mappings and, presumably, the deployed runner. Redo the role, mapping and deploy steps.
 
+### npm says install scripts were blocked or are not covered by `allowScripts`
+
+npm 12 prints `1 package had install scripts blocked because they are not covered by allowScripts`, and npm 11 `1 package has install scripts not yet covered by allowScripts`, naming `@oracle/suitecloud-cli`. On npm 12 the CLI's postinstall did not run, so no license was shown and `doctor` fails "The SuiteCloud SDK jar is downloaded". Approve it and run it, as step 2 of [Doing it by hand](#doing-it-by-hand) shows: `npm install-scripts approve @oracle/suitecloud-cli`, then `npm rebuild @oracle/suitecloud-cli`. The approval names the installed version, so an upgraded CLI is blocked again until you approve it again.
+
 ### The SuiteCloud CLI postinstall exits 3
 
-On a headless machine, with `SUITECLOUD_CLI_ACCEPT_LICENSE` unset, the postinstall opens the license with `start`, `open` or `xdg-open`, which fails without a desktop. A desktop install is fine. A headless job needs the maintainer to accept the license, or an install with `--ignore-scripts`.
+On a headless machine, with `SUITECLOUD_CLI_ACCEPT_LICENSE` unset, the postinstall opens the license with `start`, `open` or `xdg-open`, which fails without a desktop. A desktop install is fine. A headless job needs the maintainer to accept the license, or an install with `--ignore-scripts`. On npm 12 the postinstall runs only once approved (see [the entry above](#npm-says-install-scripts-were-blocked-or-are-not-covered-by-allowscripts)).
 
 ### npm warns `install-scripts` and skips the SuiteCloud CLI postinstall
 

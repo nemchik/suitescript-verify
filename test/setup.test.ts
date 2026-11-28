@@ -602,6 +602,10 @@ describe("setup", () => {
       result.stdout,
       /npm install --save-dev @oracle\/suitecloud-cli/,
     );
+    assert.match(
+      result.stdout,
+      /npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
+    );
     assert.match(result.stdout, /accept it yourself/);
     assert.doesNotMatch(result.stdout, /Step 2 of 8/);
     assert.equal(existsSync(join(p.dir, "verification", ".env.local")), false);

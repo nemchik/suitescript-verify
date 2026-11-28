@@ -236,6 +236,10 @@ describe("init", () => {
     const out = cli(["init", ...suggested], empty()).stdout;
     assert.match(out, /To do/);
     assert.match(out, /@oracle\/suitecloud-cli/);
+    assert.match(
+      out,
+      /npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
+    );
     assert.match(out, /license/i);
     assert.match(out, /\.env\.local/);
     assert.match(out, /doctor/);
@@ -518,6 +522,13 @@ describe("doctor: Java, the SuiteCloud SDK and the login", () => {
     const missing = withHome(project, []);
     assert.match(line(missing, jar) ?? "", /^FAIL /);
     assert.match(missing, /accept Oracle's license yourself|license/i);
+    // npm 12 blocks the postinstall until the person approves it.
+    assert.match(
+      missing,
+      /npm install-scripts approve @oracle\/suitecloud-cli/,
+    );
+    assert.match(missing, /npm rebuild @oracle\/suitecloud-cli/);
+    assert.doesNotMatch(missing, /postinstall\.js/);
     const there = withHome(project, [".suitecloud-sdk/cli/cli-9.9.9.jar"]);
     assert.match(line(there, jar) ?? "", /^ok /);
     const other = withHome(project, [".suitecloud-sdk/cli/cli-1.0.0.jar"]);

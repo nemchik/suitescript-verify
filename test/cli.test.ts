@@ -267,6 +267,10 @@ describe("deploy", () => {
     const result = cli(["deploy"], fakeProject({ withCli: false }));
     assert.equal(result.status, 1);
     assert.match(result.stderr, /@oracle\/suitecloud-cli/);
+    assert.match(
+      result.stderr,
+      /npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
+    );
   });
 });
 

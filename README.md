@@ -167,9 +167,9 @@ Install the SuiteCloud CLI and gitignore `verification/.env.local` first (steps 
     - **In a OneWorld account** the role gets every subsidiary: the generated role names none, so it deploys in any account.
 6. **Save the settings.** `suitescript-verify passkey` generates the SuiteCloud passkey into `verification/.env.local`. `suitescript-verify env set NAME=value` saves any other key there (values are never printed; a different existing value is kept unless `--overwrite`). See [Settings](#settings) for the names.
 7. **Run `suitescript-verify doctor`** until every step passes. It checks the SuiteCloud CLI, Java 17 or 21, the SuiteCloud SDK jar and login, account, sandbox, certificates, passkey and project files, says which failing steps are the maintainer's own, and exits 1 while any fails. Its last step calls the deployed runner's self-check (see [Deploy](#deploy)), so before the first deploy it fails with "Deploy first"; every other step should pass by then.
-8. **`suitescript-verify setup-ci`** (for a pipeline) registers the SDF credentials (auth id `suitescript-verify`) with your project's SuiteCloud CLI, passing the passkey through the environment, never an argument. On success it prints the `SUITESCRIPT_VERIFY_` names the pipeline must supply as its own secrets, never a value. It writes no file, no credential variable and no license variable. Accepting Oracle's license in the pipeline is yours.
+8. **`suitescript-verify setup-ci`** (for a pipeline) registers the SDF credentials (auth id `suitescript-verify`) with your project's SuiteCloud CLI, passing the passkey through the environment, never an argument. On success it prints the `SUITESCRIPT_VERIFY_` names the pipeline must supply as its own secrets, never a value. It writes no credential variable and no license variable; the only file it writes itself is `sdf/project.json`, when it reuses an SDF login (below). Accepting Oracle's license in the pipeline is yours.
 
-**Note:** projects on one machine that register the same SDF auth id (this package always uses `suitescript-verify`) share one stored credential entry. That is harmless while their values match. `setup-ci` for another role does not replace the entry: it is refused (see [Troubleshooting](#setup-ci-fails-with-this-authentication-id-is-already-in-use)).
+**Note:** the SDF login is one per machine: every project on the machine registers it under the auth id `suitescript-verify` and deploys with it, and the SuiteCloud CLI keeps it encrypted with the passkey, so those projects must share one passkey (copy `SUITESCRIPT_VERIFY_PASSKEY` into each `.env.local`). When another project already registered it for the same account, `setup-ci` reuses it and prints its role. Removing or replacing it changes the login for every project on the machine (see [Troubleshooting](#setup-ci-fails-with-this-authentication-id-is-already-in-use)).
 
 **Note:** never put `SUITECLOUD_CI_PASSKEY` in your user-wide environment. It stops browser login in your other SuiteCloud projects. Keep the passkey in `.env.local`, where the package hands it to the CLI for its own child process only.
 
@@ -182,7 +182,7 @@ A machine-to-machine mapping cannot be changed after it is created, only revoked
 1. **Generate the new pairs into a new folder**: `certificate --keys-dir <new folder>` (with `--only runner|sdf` for one). Keep the old keys until their mappings are revoked.
 2. **Map each new public certificate** to its role, as in step 5 of [Doing it by hand](#doing-it-by-hand).
 3. **Save the new certificate ids**: `env set SUITESCRIPT_VERIFY_CERTIFICATE_ID=<id> --overwrite` (and `SUITESCRIPT_VERIFY_SDF_CERTIFICATE_ID`). `setup` asks for them only when it generated the pair itself.
-4. **For a new SDF role, register it again**: remove the old auth id first (see [Troubleshooting](#setup-ci-fails-with-this-authentication-id-is-already-in-use)), then run `setup-ci`.
+4. **For a new SDF role, register it again**: remove the old auth id first (see [Troubleshooting](#setup-ci-fails-with-this-authentication-id-is-already-in-use)), then run `setup-ci`. Without the removal, `setup-ci` reuses the old login and its old role. The other projects on the machine then deploy with the new login too.
 5. **Revoke the old mappings** once `doctor` passes.
 
 ### Keeping the tooling in a subfolder
@@ -618,11 +618,23 @@ The full message is "There was an error with the private key used to authenticat
 
 ### `setup-ci` fails with "This authentication ID is already in use"
 
-The SuiteCloud CLI already holds the auth id `suitescript-verify` for another role, typically the old SDF role after a role change, and `setup-ci` does not replace it. The person removes it, with `SUITECLOUD_CI_PASSKEY` set to the project's passkey: `npx suitecloud account:manageauth --remove suitescript-verify`. Then run `setup-ci` (or `setup`) again.
+The SuiteCloud CLI refuses any auth id it already holds, whatever its account or role, so this shows whenever an SDF login is stored on the machine, usually by another project. `setup-ci` then reads the stored login with `account:manageauth --info suitescript-verify`. Compare the role it reports with the role your SDF certificate maps to: `setup-ci` cannot know that role, so it compares the account only.
+
+| What `setup-ci` says                   | Cause                                                          | Fix                                                                                                                                                               |
+| -------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reusing the SDF login, with its role   | It is for this account: it wrote `sdf/project.json` and passed | None, if the role is the one your SDF certificate maps to; otherwise replace the login                                                                            |
+| A different account, with its role     | Another project registered it for another account              | Replace the login, or keep this project on another machine                                                                                                        |
+| It could not read the account and role | `--info` failed or printed something unexpected                | Run the `--info` command it prints; for this account and role, write `{"defaultAuthId": "suitescript-verify"}` to `sdf/project.json`, otherwise replace the login |
+
+To replace the login, the person removes it, with `SUITECLOUD_CI_PASSKEY` set to the project's passkey: `npx suitecloud account:manageauth --remove suitescript-verify`. Then run `setup-ci` (or `setup`) again. Every project on the machine deploys with this login, so check first: after the replacement they all deploy as the new account and role.
+
+### `setup-ci` or `deploy` fails with "The current passkey cannot decrypt the credentials file"
+
+The SuiteCloud CLI keeps every SDF login on the machine in one file, encrypted with one passkey, and this project's passkey is not that one, usually because another project on the machine generated its own. Copy `SUITESCRIPT_VERIFY_PASSKEY` from that project's `verification/.env.local` into this project's, by editing the file (`env set` does not set the passkey). Do not delete the credentials file as the message suggests: that removes the SDF login every other project on the machine deploys with.
 
 ### `deploy` fails with "You need the 'Bulk Manage Roles' permission"
 
-The full message is `PermissionViolationError: Permission Violation: You need the 'Bulk Manage Roles' permission to access this page.`, on the role object. The SDF login's role cannot deploy a role: give it Bulk Manage Roles, or use Administrator. The deploy runs as the role behind the auth id `setup-ci` registered, so after moving the SDF login to a new role (with a new pair, see [Changing a certificate's role](#changing-a-certificates-role)), run `setup-ci` again.
+The full message is `PermissionViolationError: Permission Violation: You need the 'Bulk Manage Roles' permission to access this page.`, on the role object. The SDF login's role cannot deploy a role: give it Bulk Manage Roles, or use Administrator. The deploy runs as the role behind the auth id `setup-ci` registered, so after moving the SDF login to a new role (with a new pair, see [Changing a certificate's role](#changing-a-certificates-role)), remove the stored login and run `setup-ci` again. Without the removal, `setup-ci` reuses the old login and its old role (see [Troubleshooting](#setup-ci-fails-with-this-authentication-id-is-already-in-use)).
 
 ### `doctor` fails with `Token request failed: HTTP 400 invalid_grant` after new certificates
 

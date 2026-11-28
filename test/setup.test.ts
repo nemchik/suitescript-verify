@@ -85,6 +85,9 @@ if (fails) {
   console.error(fails);
   process.exit(1);
 }
+if (command === "account:manageauth" && process.env.FAKE_SUITECLOUD_INFO) {
+  console.log(process.env.FAKE_SUITECLOUD_INFO);
+}
 if (command === "account:setup:ci") {
   fs.mkdirSync(path.join(os.homedir(), ".suitecloud-sdk"), { recursive: true });
   fs.writeFileSync(path.join(os.homedir(), ".suitecloud-sdk", "credentials_ci.p12"), "x");
@@ -517,7 +520,7 @@ describe("setup", () => {
     );
   });
 
-  it("prints the fix when setup-ci finds the auth id in use, and removes nothing itself", {
+  it("says how to check the auth id when setup-ci finds it in use but cannot read it, and removes nothing itself", {
     skip: !hasOpenssl ? "needs openssl" : needsJava,
   }, () => {
     const p = project();
@@ -532,12 +535,19 @@ describe("setup", () => {
       }),
     );
     assert.notEqual(result.status, 0);
+    // The fake's --info prints nothing, so the stored login's account is unknown.
+    assert.match(result.stdout, /could not read/);
+    assert.match(
+      result.stdout,
+      /suitecloud account:manageauth --info suitescript-verify[^\n]*passkey/i,
+    );
+    assert.match(result.stdout, /defaultAuthId/);
     assert.match(
       result.stdout,
       /suitecloud account:manageauth --remove suitescript-verify[^\n]*passkey/i,
     );
     assert.match(result.stdout, /then run [^\n]*setup[^\n]* again/);
-    assert.deepEqual(p.commands(), ["account:setup:ci"]);
+    assert.deepEqual(p.commands(), ["account:setup:ci", "account:manageauth"]);
   });
 
   it("names the missing Bulk Manage Roles permission when the deploy is refused for it", {
@@ -642,5 +652,94 @@ describe("init offers setup", () => {
       result.stdout,
       /npm install --save-dev @oracle\/suitecloud-cli/,
     );
+  });
+});
+
+describe("setup-ci finds the SDF login already registered", () => {
+  const inUse = JSON.stringify({
+    "account:setup:ci":
+      "This authentication ID is already in use. Choose a different authentication ID for this account-role combination.",
+  });
+  /** What `account:manageauth --info` prints for a stored CI login. */
+  const info = (accountId: string) =>
+    [
+      "Authentication ID: suitescript-verify",
+      "Account Name: Stored Company",
+      `Account ID: ${accountId}`,
+      "Role: Administrator",
+      "Domain: stored.example",
+      "Account Type: Sandbox",
+    ].join("\n");
+  const setupCi = (p: Project, env: Record<string, string>) =>
+    cli(p, ["setup-ci"], {
+      SUITESCRIPT_VERIFY_ACCOUNT: typed.account,
+      SUITESCRIPT_VERIFY_CERTIFICATE_ID: typed.certificateId,
+      SUITESCRIPT_VERIFY_CLIENT_ID: typed.clientId,
+      SUITESCRIPT_VERIFY_PASSKEY: "shared-passkey-1234",
+      SUITESCRIPT_VERIFY_PRIVATE_KEY_PATH: "runner-private.pem",
+      SUITESCRIPT_VERIFY_SDF_CERTIFICATE_ID: typed.sdfCertificateId,
+      SUITESCRIPT_VERIFY_SDF_PRIVATE_KEY_PATH: "sdf-private.pem",
+      ...env,
+    });
+  const projectJson = (p: Project) =>
+    join(p.dir, "verification", "sdf", "project.json");
+
+  it("reuses the login another project registered for the same account, and names its role", () => {
+    const p = project();
+    // The CLI prints the account upper case; the project may hold it lower case.
+    const result = setupCi(p, {
+      FAKE_SUITECLOUD_FAILS: inUse,
+      FAKE_SUITECLOUD_INFO: info(typed.account.toUpperCase()),
+      SUITESCRIPT_VERIFY_ACCOUNT: typed.account.toLowerCase(),
+    });
+    assert.equal(result.status, 0, result.all);
+    assert.deepEqual(JSON.parse(readFileSync(projectJson(p), "utf8")), {
+      defaultAuthId: "suitescript-verify",
+    });
+    assert.match(result.stdout, /Reusing the SDF login/);
+    assert.match(result.stdout, /role Administrator/);
+    assert.match(result.stdout, /SUITESCRIPT_VERIFY_SDF_CERTIFICATE_ID/);
+    // What --info printed stays out of the output.
+    assert.doesNotMatch(result.all, /Stored Company/);
+    assert.deepEqual(p.commands(), ["account:setup:ci", "account:manageauth"]);
+  });
+
+  /** The remove-and-register advice, warning that other projects share the login. */
+  const removeAdvice = (stdout: string) => {
+    assert.match(stdout, /every project on this machine/i);
+    assert.match(
+      stdout,
+      /suitecloud account:manageauth --remove suitescript-verify[^\n]*passkey/i,
+    );
+    assert.match(stdout, /then run [^\n]*setup-ci[^\n]* again/);
+  };
+
+  it("refuses a login for a different account, naming its role but not the account", () => {
+    const p = project();
+    const result = setupCi(p, {
+      FAKE_SUITECLOUD_FAILS: inUse,
+      FAKE_SUITECLOUD_INFO: info("9999999_SB1"),
+    });
+    assert.equal(result.status, 1, result.all);
+    assert.match(result.stdout, /a different account/);
+    assert.match(result.stdout, /role Administrator/);
+    removeAdvice(result.stdout);
+    assert.doesNotMatch(result.all, /9999999/);
+    assert.equal(existsSync(projectJson(p)), false);
+  });
+
+  it("says the machine's SDF logins use another passkey when the CLI cannot decrypt them", () => {
+    const p = project();
+    const result = setupCi(p, {
+      FAKE_SUITECLOUD_FAILS: JSON.stringify({
+        "account:setup:ci":
+          "The current passkey cannot decrypt the credentials file credentials_ci.p12. Try deleting the file and setting up your account again.",
+      }),
+    });
+    assert.equal(result.status, 1, result.all);
+    assert.match(result.stdout, /another passkey/);
+    assert.match(result.stdout, /SUITESCRIPT_VERIFY_PASSKEY[^\n]*\.env\.local/);
+    assert.match(result.stdout, /Do not delete the credentials file/);
+    assert.deepEqual(p.commands(), ["account:setup:ci"]);
   });
 });

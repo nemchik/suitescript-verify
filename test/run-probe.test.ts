@@ -1523,10 +1523,10 @@ describe("execution roles", () => {
       found.map((s) => s.id),
       Array.from(
         { length: found.length },
-        (_, i) => `customdeploy_suitescript_verify_s${i}`,
+        (_, i) => `customdeploy_suitescript_verify_s${i.toString(36)}`,
       ),
     );
-    assert.equal(found.length, 10);
+    assert.equal(found.length, 36);
     const byId = new Map(execution(p).map((r) => [r.id, r]));
     for (const slot of found) {
       assert.equal(slot.audience, "customrole_suitescript_verify");
@@ -1547,7 +1547,12 @@ describe("execution roles", () => {
     for (const slot of found.filter((s) => s.deployed === "F")) {
       assert.equal(slot.runAs, used[0]?.runAs);
     }
-    assert.doesNotMatch(hostXml(p), /customdeploy_suitescript_verify_sl"/);
+    // 2.x's one deployment had the id `_sl`: slot 21 now has it, and here it is an unused slot, switched off.
+    assert.equal(
+      found.find((s) => s.id === "customdeploy_suitescript_verify_sl")
+        ?.deployed,
+      "F",
+    );
   });
 
   it("switches every slot off in cleanup", () => {

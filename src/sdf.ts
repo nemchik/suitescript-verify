@@ -210,7 +210,12 @@ function generateScripts(
       .map((probe) => probe.slug)
       .sort()
       .join(",");
-  const runner = generateScript(restlets, template("runner.template.js"))
+  // The runner's own probes never write: the flag is there so it can refuse one that does.
+  const runner = generateScript(
+    restlets,
+    template("runner.template.js"),
+    (probe) => [isWriting(probe) || probe.permissions.length > 0],
+  )
     .replace(
       "/*SUITELET_ENTRIES*/",
       hostedEntries([...suitelets, ...forwarded], slotOf),

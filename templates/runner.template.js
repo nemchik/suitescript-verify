@@ -33,6 +33,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   runtime,
   https /*PROBE_NAMES*/,
 ) => {
+  /** Each probe the runner runs itself: its module, its parameters and whether it writes or declares a permission (never true: such a probe goes through its slot, and the runner refuses to run one directly). */
   const probes = new Map([
     /*PROBE_ENTRIES*/
   ]);
@@ -599,6 +600,12 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       if (checked.error) return { error: checked.error };
       if (!entry) {
         return viaSuitelet(name, checked.params, suitelet[1], suitelet[2]);
+      }
+      if (entry[2] === true) {
+        return {
+          error:
+            "refused: a probe that writes or declares a permission runs only through its execution role's slot, never directly in the runner",
+        };
       }
       // Usage is information only: the units this script has left just before
       // the probe's run() and just after it (once a returned Promise settles).

@@ -1682,6 +1682,27 @@ describe("RESTlet probes that return a Promise", () => {
   };
   const asked = { probe: "one" };
 
+  it("refuses to run a probe flagged as writing directly in the runner, running nothing", () => {
+    const p = project();
+    write(p.dir, "verification/probes/one.js", probeSource(restlet));
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    // A hand-made entry: the generator never puts a writing probe in the runner's own list.
+    const source = calls(p)
+      .runner.join("")
+      .replace(
+        "const probes = new Map([",
+        'const probes = new Map([["bad", [0, [], true]],',
+      );
+    let ran = 0;
+    const runner = load<Runner>(source, sandbox, {}, { run: () => ran++ });
+    const answer = runner.post({ probe: "bad" }) as Answer;
+    assert.match(
+      String(answer.error),
+      /runs only through its execution role's slot, never directly in the runner/,
+    );
+    assert.equal(ran, 0);
+  });
+
   it("waits for a returned Promise and reports what it resolves to", async () => {
     const runner = runnerWith(() => Promise.resolve({ found: [1, 2] }));
     const answer = runner.post(asked);

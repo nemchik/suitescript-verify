@@ -91,12 +91,7 @@ describe("track-modules", () => {
   it("reports each unclassified module once, combining all three sources", () => {
     const { status, summary, calls, stderr } = run([]);
     assert.equal(status, 0, stderr);
-    for (const name of [
-      "N/pgp",
-      "N/manufacturing/productionCharges",
-      "N/newunit",
-      "N/typesonly",
-    ]) {
+    for (const name of ["N/newunit", "N/typesonly"]) {
       assert.equal(
         summary.split(`\`${name}\``).length - 1,
         1,
@@ -111,12 +106,12 @@ describe("track-modules", () => {
 
   it("opens one issue per finding in scheduled mode and skips open duplicates", () => {
     const { status, calls, stderr } = run(["--open-issues"], {
-      open: ["Classify module N/pgp"],
+      open: ["Classify module N/typesonly"],
     });
     assert.equal(status, 0, stderr);
     const titles = creates(calls).map(titleOf);
     assert.ok(titles.includes("Classify module N/newunit"));
-    assert.ok(!titles.includes("Classify module N/pgp"));
+    assert.ok(!titles.includes("Classify module N/typesonly"));
     assert.equal(new Set(titles).size, titles.length);
   });
 

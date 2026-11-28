@@ -28,8 +28,9 @@ This README is the whole guide and ships with each published version. Read the c
 - [Setup](#setup): `init`, then the guided `setup`, or each step by hand
 - [Deploy](#deploy): put the runner in the sandbox
 - [Cleanup](#cleanup): what it leaves, and what it lists
-- [Probes](#probes): write and run them
+- [Probes](#probes): write and run them, and what the guardrails do not stop
 - [Settings](#settings): every `SUITESCRIPT_VERIFY_` key
+- [Upgrading from 2.x](#upgrading-from-2x): what 3.0 changes, in the order to act on it
 - [Upgrading from 1.x](#upgrading-from-1x): turn the old runner off first, then the role
 - [Troubleshooting](#troubleshooting): by symptom
 - [Adding a lesson](#adding-a-lesson)
@@ -50,7 +51,7 @@ Verify, or mark the claim **unverified**, whenever you depend on what the platfo
 - Never add a permission to the runner's role by hand: it holds only what logging in needs, and a probe declares what it needs with `@permission` and runs under an execution role (see [Permissions](#permissions)). No deploy removes a hand-added one.
 - Never run anything in production, never create credentials, and never run a real deploy or cleanup yourself: both need a person at a terminal.
 - Never tell the person to remap or reuse a certificate mapping: a machine-to-machine mapping cannot be changed, and a certificate cannot be used again. Any role change needs new key pairs and new mappings (see [Changing a certificate's role](#changing-a-certificates-role)).
-- Prompt the person to run a snippet by hand (the methods below) only when a probe cannot run: setup cannot pass, or the claim needs a person (see [Which method a claim needs](#which-method-a-claim-needs)). Give the exact snippet and say where to run it.
+- Send a write to a writing probe, never to a hand-run script (see [Permissions](#permissions)). Prompt the person to run a snippet by hand (the methods below) only when a probe cannot run: setup cannot pass, or the claim needs a person (see [Which method a claim needs](#which-method-a-claim-needs)). Give the exact snippet and say where to run it.
 - Before you write a batch of probes, read [Probes](#probes) and [Troubleshooting](#troubleshooting): each probe change costs a deploy, and one bad probe can take the whole runner down.
 
 ### Methods
@@ -59,7 +60,7 @@ Record the method, the NetSuite version (for example `2026.2`; Help > About), an
 
 | Method                          | Use it for                                                        | Limits                                                                                                                                                                                                |
 | ------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The runner (a deployed RESTlet) | RESTlet and Suitelet behavior                                     | Sandbox only; RESTlet and Suitelet probes only (a Suitelet probe runs in the Suitelet host, which the runner calls)                                                                                   |
+| The runner (a deployed RESTlet) | RESTlet and Suitelet behavior, reads and writes                   | Sandbox only; RESTlet and Suitelet probes only (a Suitelet probe runs in the Suitelet host, which the runner calls); a person approves every writing probe at deploy                                  |
 | Browser console                 | Client scripts                                                    | Runs in the browser's engine, so it says nothing about server-only behavior (`typeof performance` differs between the two)                                                                            |
 | Script debugger                 | Quick server checks (Customization > Scripting > Script Debugger) | Behaves differently from a deployed script in places (`util.nanoTime` throws there); confirm a surprising result with a deployed script                                                               |
 | A deployed script               | The authoritative server result                                   | Upload a script, create the Script record and a Deployment (status Testing, audience yourself) and call it; other script types can behave differently from a RESTlet, so test the type you care about |
@@ -78,15 +79,16 @@ For a deployed script, a minimal Suitelet opened from its deployment URL is enou
 
 ### Which method a claim needs
 
-Oracle's [SuiteScript 2.x Modules](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/chapter_4220488571.html) table says where each module runs (unverified, and possibly wrong in places: it lists `N/error` as server only). By it, probes reach every server-side module function that only reads, and a person reaches the rest. No module runs only in a server script type other than RESTlet or Suitelet, so Map/Reduce, Scheduled, User Event and the others add behavior of their own (entry points, context objects, governance, `runtime.executionContext`), not modules. Client code runs only in a browser, which the runner cannot drive: a headless browser needs a UI login, and the package never creates or stores one.
+Oracle's [SuiteScript 2.x Modules](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/chapter_4220488571.html) table says where each module runs (unverified, and possibly wrong in places: it lists `N/error` as server only). By it, probes reach every server-side module function, writes included once a person approves a writing probe at deploy (see [Deploy](#deploy)); a person reaches only what a probe cannot do: a redirect, and client code. No module runs only in a server script type other than RESTlet or Suitelet, so Map/Reduce, Scheduled, User Event and the others add behavior of their own (entry points, context objects, governance, `runtime.executionContext`), not modules. Client code runs only in a browser, which the runner cannot drive: a headless browser needs a UI login, and the package never creates or stores one.
 
-| A claim about                                                                                                   | Method                                                                                                         |
-| --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `N/scriptTypes/restlet`, or a server-side module function in no other row                                       | A RESTlet probe (or a Suitelet probe)                                                                          |
-| `N/ui/serverWidget` pages, or the response, headers and cookies a Suitelet sets                                 | A [Suitelet probe](#suitelet-probes)                                                                           |
-| A write (`record.save`, `task.submit`, `email.send`) or a redirect (`N/redirect`, `sendRedirect`)               | A deployed script, run by a person: probes only read, and a Suitelet probe [cannot redirect](#suitelet-probes) |
-| `N/currentRecord`, `N/ui/dialog`, `N/ui/message`, `N/portlet`, or the client side of a module that runs on both | The browser console, or a deployed Client script for its entry points, run by a person                         |
-| The behavior of Map/Reduce, Scheduled, User Event or any other type besides RESTlet and Suitelet                | A deployed script of that type, run by a person (the runner has no host for these types yet)                   |
+| A claim about                                                                                                   | Method                                                                                                                         |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `N/scriptTypes/restlet`, or a server-side module function in no other row                                       | A RESTlet probe (or a Suitelet probe)                                                                                          |
+| `N/ui/serverWidget` pages, or the response, headers and cookies a Suitelet sets                                 | A [Suitelet probe](#suitelet-probes)                                                                                           |
+| A write (`record.save`, `task.submit`, `email.send`)                                                            | A [writing probe](#permissions) (`@writes`, or a permission above `VIEW`), against the [scratch area](#the-scratch-area) first |
+| A redirect (`N/redirect`, `sendRedirect`)                                                                       | A deployed script, run by a person: a Suitelet probe [cannot redirect](#suitelet-probes)                                       |
+| `N/currentRecord`, `N/ui/dialog`, `N/ui/message`, `N/portlet`, or the client side of a module that runs on both | The browser console, or a deployed Client script for its entry points, run by a person                                         |
+| The behavior of Map/Reduce, Scheduled, User Event or any other type besides RESTlet and Suitelet                | A deployed script of that type, run by a person (the runner has no host for these types yet)                                   |
 
 ### Documenting a verification
 
@@ -245,6 +247,23 @@ A probe that does not write (no `@writes`, and no `@permission` above `VIEW`) ma
 - A probe with `@writes` or a level above `VIEW` is a writing probe and is not subject to the allowlist.
 - The guardrails stop mistakes, not a probe written to get around them. At NetSuite 2026.2 a sandbox run showed `search.save()` working under `VIEW`, so `N/search` is allowed anyway and saving a search is a write the guardrails do not stop. In the same run `email.send` worked with no permission, so `N/email` is writing.
 - A role made in the UI or by a deploy also holds Other Addresses (Full), so a probe that does not write can still do what that permission allows.
+
+### What the guardrails do not stop
+
+The guardrails stop mistakes, not a probe written to get around them. A person reads a probe and approves a deploy with writing probes: that approval, not the package, is what stands between a probe and the sandbox. What they do not stop:
+
+- **A probe that calls a host directly**, or reaches the sandbox some other way than through its declared permissions, is outside what the allowlist and the execution role check.
+- **Saving a search.** `N/search` is allowed by decision, though a sandbox run at 2026.2 showed `search.save()` working under `VIEW`.
+- **Other Addresses.** Every role a deploy writes holds _Other Addresses_ (Full), which a probe cannot lower.
+- **The whole File Cabinet.** Every writing probe's role holds Documents and Files (`LIST_FILECABINET`) at `FULL`, because NetSuite has no per-folder permission key. That covers the whole File Cabinet, not only the scratch folder: the scratch area is where a probe should write, not the only place it can.
+
+**What stays until a sandbox refresh.** Cleanup deletes what a probe created in the scratch area and what the host's cleanup finds, but it cannot undo these side effects of a write:
+
+- system notes and the audit trail of the records a probe touched;
+- Message records and mail a probe sent;
+- the log of deleted records.
+
+A refresh of the sandbox is the only thing that clears them.
 
 ### Running one
 
@@ -468,6 +487,17 @@ Every setting is a `SUITESCRIPT_VERIFY_` key. They layer from the committed `ver
 | `SUITESCRIPT_VERIFY_DOMAIN`               | local     | Optional NetSuite domain passed to the SuiteCloud CLI                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 "Local" keys go in `.env.local` or the process environment (a pipeline's secrets), never in the committed file.
+
+## Upgrading from 2.x
+
+3.0 lets a probe write, under a role of its own, so it changes the runner's role, where Suitelet probes run and what a deploy asks for. Upgrade in this order:
+
+1. **Switch off the old Suitelet deployment.** 2.x wrote one deployment of the host, `customdeploy_<runner id>_sl`, running as the runner's role. 3.0 writes ten slots (`_s0` to `_s9`) instead and no longer writes it, so it stays in the account, still running as the runner's role. Switch it off by hand (Customization > Scripting > Script Deployments, with Show Inactives checked), or leave it for a sandbox refresh. **Note:** whether `cleanup`'s inventory lists it is **unverified**.
+2. **Upgrade the package** (`npm install --save-dev suitescript-verify@3`) and check the scripts and docs that type a confirmation: `deploy --approved` now asks the highest level word (`VIEW` when no probe writes, otherwise `WRITES`, `CREATE`, `EDIT` or `FULL`), not `DEPLOY`. `setup` still asks `DEPLOY`, then the level word when a probe writes (see [Deploy](#deploy)).
+3. **Declare what each probe needs.** The runner's role now holds only `ADMI_LOGIN_OAUTH2` and `ADMI_RESTWEBSERVICES`, so a probe that relied on a permission of the runner's role needs `@permission <permkey> <level>` (see [Permissions](#permissions)). A probe with a level above `VIEW`, or `@writes`, is a writing probe and gets the [scratch area](#the-scratch-area). A probe that imports a writing module (`N/email`, `N/file`, `N/task`, `N/https`) now needs `@writes` or a level above `VIEW`, and an unknown module is refused (see [Modules](#modules)). A deploy allows at most nine different permission sets besides the scratch-only one.
+4. **Know where each probe runs.** A Suitelet probe runs in a slot under its execution role, never the runner's role. A RESTlet probe with a permission or `@writes` runs through its slot in the RESTlet host, so its `@timeout` cap drops from 300 to 45 seconds; a RESTlet probe with neither still runs in the runner with up to 300.
+5. **Deploy, then run `doctor`.** Dry-run `deploy` and read the table of writing probes, then the person runs `deploy --approved` and types the level word. Deploy from the same checkout each time: the deploy retires an execution role no probe declares any more by finding it in the generated `Objects` folder, so a fresh checkout leaves the old roles active (see [Permissions](#permissions)). Then rewrite each own probe's expectation from a fresh `run`.
+6. **Read the new `cleanup` output.** It now empties the scratch area first, then lists the footprint (what is safe to delete and what needs a new setup) and writes the execution roles inactive (see [Cleanup](#cleanup)). The side effects it cannot undo are listed under [What the guardrails do not stop](#what-the-guardrails-do-not-stop).
 
 ## Upgrading from 1.x
 

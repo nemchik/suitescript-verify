@@ -50,6 +50,10 @@ export const restletUrl = (account: string, runnerId: string) => {
   return `https://${host(account)}.restlets.api.netsuite.com/app/site/hosting/restlet.nl?script=${scriptId}&deploy=${deployId}`;
 };
 
+/** The REST Web Services SuiteQL endpoint. */
+export const suiteqlUrl = (account: string) =>
+  `https://${host(account)}.suitetalk.api.netsuite.com/services/rest/query/v1/suiteql`;
+
 const base64url = (data: Buffer | string) =>
   Buffer.from(data).toString("base64url");
 
@@ -59,6 +63,8 @@ export function clientAssertion(options: {
   clientId: string;
   now?: number;
   privateKeyPem: string;
+  /** The token's scope; `restlets` unless a caller needs another (SuiteQL needs `rest_webservices`). */
+  scope?: string;
   tokenEndpoint: string;
 }): string {
   const key = createPrivateKey(options.privateKeyPem);
@@ -75,7 +81,7 @@ export function clientAssertion(options: {
     exp: iat + 55 * 60,
     iat,
     iss: options.clientId,
-    scope: "restlets",
+    scope: options.scope ?? "restlets",
   };
   const input = `${base64url(JSON.stringify(header))}.${base64url(JSON.stringify(claims))}`;
   const signature = sign("sha256", Buffer.from(input), {

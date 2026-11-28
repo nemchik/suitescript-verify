@@ -30,6 +30,7 @@ import {
   planSlots,
   runnerRolePermissions,
   type Slot,
+  scratchSetKey,
 } from "./roles.ts";
 import {
   scratchFolderName,
@@ -207,6 +208,12 @@ function generateScripts(
     .replace("%%SUITELET_SCRIPT_ID%%", host.scriptId)
     // The self-check slot: the one running as no permissions.
     .replace("%%SUITELET_DEPLOY_ID%%", slots[0]?.deploymentId ?? "")
+    // The slot of the scratch-only set: cleanup's emptying action runs through it.
+    .replace(
+      "%%SCRATCH_DEPLOY_ID%%",
+      slots.find((slot) => slot.key === scratchSetKey(runnerId))
+        ?.deploymentId ?? "",
+    )
     .replace("%%PACKAGE_VERSION%%", packageVersion)
     .replace(
       "%%PERMISSIONS%%",
@@ -233,6 +240,7 @@ function generateScripts(
     .replace("%%RESTLET_DEPLOY_ID%%", restletNames.deployId)
     .replace("%%RESTLET_SCRIPT_ID%%", restletNames.scriptId)
     .replace("/*SLOT_ENTRIES*/", slotEntries(slots))
+    .replace("%%SCRATCH_SET%%", scratchSetKey(runnerId))
     .replace("%%PACKAGE_VERSION%%", packageVersion)
     .replace("%%PROBES%%", slugList(suitelets));
   const restletHostScript = generateScript(
@@ -452,7 +460,8 @@ export function buildSdfProject(
   for (const role of current.values()) {
     writeFileSync(
       join(src, "Objects", `${role.id}.xml`),
-      executionRoleObject(role, false),
+      // Cleanup writes every execution role inactive; the next deploy makes the current ones active again.
+      executionRoleObject(role, !deployed),
     );
   }
   writeFileSync(

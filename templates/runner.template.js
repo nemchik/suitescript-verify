@@ -21,7 +21,10 @@
  * and body (NetSuite's trailing HTML comments dropped, cut at 64 KB).
  *
  * It refuses to run unless the account is a sandbox. A body with `selfCheck`
- * (never a probe name) asks for the self-check instead, which only reads.
+ * (never a probe name) asks for the self-check instead, which only reads. A
+ * body with `emptyScratch` (also never a probe name) is cleanup's reserved
+ * action: the Suitelet host's scratch-only slot deletes every scratch record
+ * and file, and the runner returns what it deleted.
  *
  * @NApiVersion 2.1
  * @NScriptType Restlet
@@ -49,6 +52,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   /** The host: its script, and the slot that answers the self-check (the one that runs as no permissions). Each probe has its own slot. */
   const host = {
     deploymentId: "%%SUITELET_DEPLOY_ID%%",
+    scratchDeploymentId: "%%SCRATCH_DEPLOY_ID%%",
     scriptId: "%%SUITELET_SCRIPT_ID%%",
   };
   const cut = (text) => String(text).slice(0, 500);
@@ -429,6 +433,41 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     return answer.selfCheck;
   };
 
+  /** The reserved emptying action (cleanup's): the host's scratch-only slot deletes every scratch item; a failed or unexpected answer is reported, never thrown. */
+  const emptyScratch = () => {
+    if (runtime.envType !== runtime.EnvType.SANDBOX) {
+      return { error: "refused: the runner only runs in a sandbox" };
+    }
+    let reply;
+    try {
+      reply = https.requestSuitelet({
+        deploymentId: host.scratchDeploymentId,
+        scriptId: host.scriptId,
+        urlParams: { emptyScratch: "1" },
+      });
+    } catch (e) {
+      const { message, name: kind } = e || {};
+      return { error: `the Suitelet host call failed: ${kind}: ${message}` };
+    }
+    const status = reply ? reply.code : undefined;
+    const text = reply && reply.body !== undefined ? String(reply.body) : "";
+    let answer;
+    try {
+      answer = JSON.parse(text);
+    } catch (_) {
+      answer = undefined;
+    }
+    if (status !== 200 || !answer || typeof answer !== "object") {
+      return {
+        error: `the Suitelet host answered HTTP ${status}: ${cut(text)}`,
+      };
+    }
+    if (answer.error) {
+      return { error: `the Suitelet host refused: ${cut(answer.error)}` };
+    }
+    return { emptyScratch: answer.emptyScratch };
+  };
+
   /** Whether a value is a thenable (has a `then` method), such as a Promise; a throwing getter is not one. */
   const isThenable = (value) => {
     if (value === null) return false;
@@ -533,6 +572,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   return {
     post(body) {
       if (body && body.selfCheck !== undefined) return selfCheck();
+      if (body && body.emptyScratch !== undefined) return emptyScratch();
       if (runtime.envType !== runtime.EnvType.SANDBOX) {
         return { error: "refused: the runner only runs in a sandbox" };
       }

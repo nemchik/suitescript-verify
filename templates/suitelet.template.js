@@ -17,7 +17,9 @@
  * by `suitescript-verify deploy`. It refuses to run unless the account is a
  * sandbox, and checks the parameters again against each probe's declarations.
  * A request with `selfCheck` (never a probe name) asks for its self-check,
- * which only reads.
+ * which only reads. A request with `emptyScratch` (also never a probe name)
+ * deletes every scratch record and file, and only in the slot whose role holds
+ * just the scratch permissions; it is cleanup's reserved emptying action.
  *
  * A writing probe also gets `context.scratch = { recordType, folderId, prefix }`
  * from the scratch area (`./scratch`, shared with the RESTlet host): the host
@@ -71,6 +73,8 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch"], (
     deploymentId: "%%RESTLET_DEPLOY_ID%%",
     scriptId: "%%RESTLET_SCRIPT_ID%%",
   };
+  /** The text of the set that holds only the scratch permissions: the one slot that may empty the scratch area (cleanup's reserved action). */
+  const SCRATCH_SET = "%%SCRATCH_SET%%";
   const MARKER = "X-SSV-Mode";
   /**
    * The host's report of the probe's own headers, for an `own` answer: the
@@ -419,6 +423,21 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch"], (
         });
       }
       const sent = request.parameters || {};
+      if (sent.emptyScratch !== undefined) {
+        if (slots.get(currentSlot()) !== SCRATCH_SET) {
+          return answer(response, {
+            error:
+              "refused: only the slot of the scratch-only set empties the scratch area",
+          });
+        }
+        try {
+          return answer(response, { emptyScratch: scratch.open().empty() });
+        } catch (e) {
+          return answer(response, {
+            error: `the scratch area is not available: ${e?.name}: ${e?.message}`,
+          });
+        }
+      }
       const name = typeof sent.probe === "string" ? sent.probe : "";
       const forwarded = restletProbes.get(name);
       if (forwarded) {

@@ -116,6 +116,21 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
         return finished;
       },
       context,
+      /** Deletes every scratch record and file, whatever run made it (cleanup's emptying action). Never throws; returns what it deleted. */
+      empty() {
+        const errors = [];
+        let records = 0;
+        let files = 0;
+        try {
+          records = remove(RECORD_TYPE, filters(BASE), () => false, errors);
+          files = remove("file", inFolder(BASE), () => false, errors);
+        } catch (e) {
+          errors.push(`${e?.name}: ${e?.message}`);
+        }
+        return errors.length === 0
+          ? { files, records }
+          : { error: errors.join("; "), files, records };
+      },
       /** Deletes scratch items older than the longest timeout plus the margin. Never throws; returns what it deleted. */
       sweep() {
         const errors = [];

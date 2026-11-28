@@ -1,0 +1,236 @@
+import type { Config } from "./config.ts";
+import type { Check } from "./doctor.ts";
+import { scriptNames } from "./netsuite.ts";
+import { isRunnable, listProbes } from "./probes.ts";
+import { slotCount, slotDeploymentId } from "./roles.ts";
+import { callSuiteql } from "./run.ts";
+import { scratchFolderName, scratchRecordId } from "./scratch.ts";
+import { requireSandbox, suitecloud } from "./shared.ts";
+
+/**
+ * What one runner id has put in the sandbox, read with the SuiteCloud CLI's
+ * read-only `object:list` and `file:list` through the SDF login. The list has
+ * two parts: what the next deploy recreates, and what deleting means setting
+ * up again.
+ */
+export interface Footprint {
+  /** Deployments of the scripts found: the runner's, the Suitelet host's slots and the RESTlet host's. */
+  deployments: string[];
+  /** The runner's files in its folder (the scratch folder's apart), a stale probe file marked. */
+  files: { path: string; stale: boolean }[];
+  /** Execution roles found: the generated roles that hold a probe's permissions. */
+  executionRoles: string[];
+  /** Whether the runner's role is in the account. */
+  runnerRole: boolean;
+  scratchFiles: string[];
+  scratchRecord: boolean;
+  scripts: string[];
+}
+
+/** The object types `object:list` is asked for: the scripts, the scratch record type and the roles. */
+const objectTypes = ["restlet", "suitelet", "customrecordtype", "role"];
+
+/** Every custom object id (`customscript_…`, `customrole_…`, `customrecord_…`) in the CLI's output, lower-cased. */
+export const objectIds = (output: string): Set<string> =>
+  new Set(
+    [...output.matchAll(/\b(custom(?:script|role|record)_[a-z0-9_]+)\b/gi)].map(
+      (match) => (match[1] ?? "").toLowerCase(),
+    ),
+  );
+
+/** Every File Cabinet path in the CLI's output (lines or words that start with `/SuiteScripts/`). */
+export const filePaths = (output: string): string[] =>
+  [...output.matchAll(/(\/SuiteScripts\/[^\s"',]+)/g)].map(
+    (match) => match[1] ?? "",
+  );
+
+const folderOf = (config: Config) =>
+  `/SuiteScripts/${scriptNames(config.runnerId, "rl").folder}`;
+
+/** Whether `id` is one of this runner id's execution roles (never the runner's own role). */
+export const isExecutionRoleId = (config: Config, id: string) =>
+  id !== config.roleId &&
+  new RegExp(`^customrole_${config.runnerId.slice(0, 20)}_[0-9a-f]{8}$`).test(
+    id,
+  );
+
+/** The slugs of the probes this project would deploy now. */
+const currentSlugs = (config: Config) =>
+  new Set(
+    listProbes(config.probesDir, config.extraTags)
+      .filter(isRunnable)
+      .map((probe) => probe.slug),
+  );
+
+/** Runs a read-only listing command, quietly; undefined when it failed. */
+async function list(config: Config, args: string[]) {
+  try {
+    const { output, status } = await suitecloud(process.cwd(), config, args, {
+      quiet: true,
+    });
+    return status === 0 ? output : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The probe files in the account's probes folder that no probe in this project has now. */
+export async function staleProbeFiles(
+  config: Config,
+): Promise<string[] | undefined> {
+  const folder = `${folderOf(config)}/probes`;
+  const output = await list(config, ["file:list", "--folder", folder]);
+  if (output === undefined) return undefined;
+  const slugs = currentSlugs(config);
+  return filePaths(output).filter((path) => {
+    const slug = /\/probes\/([^/]+)\.js$/.exec(path)?.[1];
+    return slug !== undefined && !slugs.has(slug);
+  });
+}
+
+/** Reads the footprint of this runner id; undefined when a listing failed. */
+export async function readFootprint(
+  config: Config,
+): Promise<Footprint | undefined> {
+  const folder = folderOf(config);
+  const objects = await list(config, ["object:list", "--type", ...objectTypes]);
+  const root = await list(config, ["file:list", "--folder", folder]);
+  const probes = await list(config, [
+    "file:list",
+    "--folder",
+    `${folder}/probes`,
+  ]);
+  const scratch = await list(config, [
+    "file:list",
+    "--folder",
+    `${folder}/${scratchFolderName}`,
+  ]);
+  if (
+    objects === undefined ||
+    root === undefined ||
+    probes === undefined ||
+    scratch === undefined
+  ) {
+    return undefined;
+  }
+  const ids = objectIds(objects);
+  const names = (type: "rl" | "sl" | "rh") =>
+    scriptNames(config.runnerId, type);
+  const scripts = (["rl", "sl", "rh"] as const)
+    .map((type) => names(type).scriptId)
+    .filter((id) => ids.has(id));
+  const has = (type: "rl" | "sl" | "rh") => ids.has(names(type).scriptId);
+  const deployments = [
+    ...(has("rl") ? [names("rl").deployId] : []),
+    ...(has("sl")
+      ? Array.from({ length: slotCount }, (_, i) =>
+          slotDeploymentId(config.runnerId, i),
+        )
+      : []),
+    ...(has("rh") ? [names("rh").deployId] : []),
+  ];
+  const slugs = currentSlugs(config);
+  const scratchPrefix = `${folder}/${scratchFolderName}/`;
+  const probeFiles = filePaths(probes).map((path) => ({
+    path,
+    stale: !slugs.has(/\/probes\/([^/]+)\.js$/.exec(path)?.[1] ?? ""),
+  }));
+  return {
+    deployments,
+    executionRoles: [...ids]
+      .filter((id) => isExecutionRoleId(config, id))
+      .sort(),
+    files: [
+      ...filePaths(root)
+        .filter((path) => !path.startsWith(scratchPrefix))
+        .map((path) => ({ path, stale: false })),
+      ...probeFiles,
+    ],
+    runnerRole: ids.has(config.roleId),
+    scratchFiles: filePaths(scratch),
+    scratchRecord: ids.has(scratchRecordId(config.runnerId)),
+    scripts,
+  };
+}
+
+/** What deleting each of these costs: the second list's entries after the runner's role. */
+const setupAgain = [
+  "the certificate mappings (the runner's and the SDF login's): revoking one removes that access; setting up again means new certificates and a new mapping, each a maintainer's step (Setup > Integration > Manage Authentication > OAuth 2.0 Client Credentials (M2M) Setup)",
+  "the integration record: its client id goes with it, so setting up again means a new record, a new client id in .env.local and a new mapping",
+  "Oracle's SuiteCloud Development Integration: Oracle's own record, which every SDF login in the account uses; deleting it breaks them all until the maintainer sets it up again (suitescript-verify setup-ci)",
+];
+
+/** The inventory as `cleanup` prints it, in the order a deletion must go. */
+export function formatFootprint(config: Config, found: Footprint): string {
+  const none = (items: unknown[]) => (items.length > 0 ? "" : " (none found)");
+  const lines = [
+    `Footprint of the runner id "${config.runnerId}" in the sandbox (read with object:list and file:list).`,
+    "",
+    "Safe to delete, because the next deploy recreates it (in deletion order):",
+    `  Deployments${none(found.deployments)}:`,
+    ...found.deployments.map((id) => `    ${id}`),
+    `  Scripts${none(found.scripts)}:`,
+    ...found.scripts.map((id) => `    ${id}`),
+    `  Files${none(found.files)}:`,
+    ...found.files.map(
+      ({ path, stale }) =>
+        `    ${path}${stale ? "  (stale probe file: no probe in this project has it)" : ""}`,
+    ),
+    "  Scratch record type and folder:",
+    `    ${found.scratchRecord ? scratchRecordId(config.runnerId) : "(no scratch record type found)"}`,
+    `    ${folderOf(config)}/${scratchFolderName}${found.scratchFiles.length > 0 ? ` (holds ${found.scratchFiles.length} file(s))` : ""}`,
+    `  Execution roles${none(found.executionRoles)}:`,
+    ...found.executionRoles.map((id) => `    ${id}`),
+    "",
+    "Deleting these means setting up again:",
+    `  - the runner's role ${config.roleId}${found.runnerRole ? "" : " (not found)"}: the next deploy writes it again, but the maintainer must add it to the certificate mapping's role list again`,
+    ...setupAgain.map((text) => `  - ${text}`),
+  ];
+  return lines.join("\n");
+}
+
+/** The count line and the warnings `doctor` adds once the deployed runner passes its self-check. */
+export async function footprintChecks(config: Config): Promise<Check[]> {
+  const checks: Check[] = [];
+  const stale = await staleProbeFiles(config);
+  let inactive: number | undefined;
+  let warnings: string[] | undefined;
+  try {
+    const creds = requireSandbox(config);
+    const upper = config.runnerId.slice(0, 20).toUpperCase();
+    const roles = await callSuiteql(
+      creds,
+      `SELECT scriptid, isinactive FROM role WHERE scriptid LIKE 'CUSTOMROLE_${upper}_%'`,
+    );
+    inactive = roles.filter(
+      (row) =>
+        row.isinactive === "T" &&
+        isExecutionRoleId(config, String(row.scriptid).toLowerCase()),
+    ).length;
+    const records = await callSuiteql(
+      creds,
+      "SELECT scriptid FROM customrecordtype WHERE accesstype = 'NONENEEDED' AND isinactive = 'F'",
+    );
+    warnings = records
+      .map((row) => String(row.scriptid).toLowerCase())
+      .filter((id) => id !== scratchRecordId(config.runnerId))
+      .sort();
+  } catch {
+    // Reported below as not read.
+  }
+  const count = (value: number | undefined) =>
+    value === undefined ? "not read" : String(value);
+  checks.push({
+    name: `Stale probe files: ${count(stale?.length)}; inactive execution roles: ${count(inactive)} (cleanup leaves roles inactive and the next deploy makes current ones active)`,
+    ok: true,
+  });
+  for (const id of warnings ?? []) {
+    checks.push({
+      name: `Custom record type ${id} needs no permission to access`,
+      next: "Any role can read and write its records. Set its access to use a permission list if it holds anything that is not meant for every role. Nothing here changed it.",
+      ok: true,
+      warn: true,
+    });
+  }
+  return checks;
+}

@@ -57,6 +57,10 @@ export const permissionSetKey = (set: ProbePermission[]) =>
     .map(({ level, permkey }) => `${permkey}:${level}`)
     .join(",");
 
+/** The text of the set that holds only the scratch permissions: the slot with this set is the one cleanup empties the scratch area through. */
+export const scratchSetKey = (runnerId: string) =>
+  permissionSetKey(scratchPermissions(runnerId));
+
 /** An execution role: a role the deploy writes for one permission set. */
 export interface ExecutionRole {
   /** The role's script id, `customrole_<runner id, up to 20 characters>_<hash>`: at most 40 characters. */
@@ -111,7 +115,8 @@ export interface Slot {
  * once, in the order of its text, with the set of no permissions always first
  * (slot 0) so the host answers the self-check even with no probes. A set that
  * no probe declares leaves its slot unused, switched off and running as the
- * role of no permissions. More sets than slots is an error.
+ * role of no permissions. The set of only the scratch permissions always has
+ * a slot too (cleanup's emptying action runs through it), used or not. More sets than slots is an error.
  */
 export function planSlots(
   runnerId: string,
@@ -122,7 +127,14 @@ export function planSlots(
   const sets = new Map<
     string,
     { probes: string[]; restlet: boolean; set: ProbePermission[] }
-  >([["", { probes: [], restlet: false, set: [] }]]);
+  >([
+    ["", { probes: [], restlet: false, set: [] }],
+    // The scratch-only set, always planned: cleanup empties the scratch area through it.
+    [
+      scratchSetKey(runnerId),
+      { probes: [], restlet: false, set: scratchPermissions(runnerId) },
+    ],
+  ]);
   for (const probe of probes) {
     const set = permissionSet(probe, runnerId);
     const key = permissionSetKey(set);

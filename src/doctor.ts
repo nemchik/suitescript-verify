@@ -32,6 +32,8 @@ export interface Check {
   name: string;
   ok: boolean;
   next?: string;
+  /** A warning: shown as `warn`, never failing the doctor. */
+  warn?: boolean;
   owner?: Owner;
 }
 
@@ -307,7 +309,10 @@ export function runChecks(
 export function formatChecks(checks: Check[]): string {
   const lines = checks.map((c) =>
     c.ok
-      ? `ok   ${c.name}`
+      ? c.warn
+        ? `warn ${c.name}
+     ${c.next ?? ""}`
+        : `ok   ${c.name}`
       : `FAIL ${c.name}\n     ${c.owner === "maintainer" ? "Maintainer's own step" : "Agent can do this"}: ${c.next ?? ""}`,
   );
   const failed = checks.filter((c) => !c.ok);

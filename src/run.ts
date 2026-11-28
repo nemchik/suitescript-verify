@@ -6,6 +6,7 @@ import {
   type KnownIds,
   restletUrl,
   scrub,
+  suiteqlUrl,
   tokenUrl,
 } from "./netsuite.ts";
 import {
@@ -166,11 +167,51 @@ export function patientDispatcher(): object | undefined {
 }
 
 /**
- * Gets a token with the runner's certificate (OAuth 2.0 client credentials)
- * and posts `body` to the deployed runner. Returns the runner's answer as text;
- * a failed token request, a failed call or a non-OK status is a UsageError
- * whose message is scrubbed of the configured ids. With `waitSeconds`, it
- * stops waiting for the runner after that long and throws a RunnerTimeout.
+ * Gets an OAuth 2.0 client-credentials token with the runner's certificate for
+ * `scope`. A failed token request is a UsageError whose message is scrubbed of
+ * the configured ids.
+ */
+async function accessToken(creds: Creds, scope?: string): Promise<string> {
+  const safe = (text: string) => scrub(text, knownIds(creds)).text;
+  const endpoint = tokenUrl(creds.account);
+  const assertion = clientAssertion({
+    certificateId: creds.certificateId,
+    clientId: creds.clientId,
+    privateKeyPem: readFileSync(creds.privateKeyPath, "utf8"),
+    ...(scope === undefined ? {} : { scope }),
+    tokenEndpoint: endpoint,
+  });
+  const tokenResponse = await fetch(endpoint, {
+    body: new URLSearchParams({
+      client_assertion: assertion,
+      client_assertion_type:
+        "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+      grant_type: "client_credentials",
+    }),
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    method: "POST",
+  });
+  const tokenBody = (await tokenResponse.json().catch(() => ({}))) as {
+    access_token?: string;
+    error?: string;
+    error_description?: string;
+  };
+  if (!tokenResponse.ok || !tokenBody.access_token) {
+    throw new UsageError(
+      safe(
+        `Token request failed: HTTP ${tokenResponse.status} ${tokenBody.error ?? ""} ${tokenBody.error_description ?? ""}`.trim(),
+      ),
+    );
+  }
+  return tokenBody.access_token;
+}
+
+/**
+ * Gets a token and posts `body` to the deployed runner. Returns the runner's
+ * answer as text; a failed token request, a failed call or a non-OK status is
+ * a UsageError whose message is scrubbed of the configured ids. With
+ * `waitSeconds`, it stops waiting for the runner after that long and throws a
+ * RunnerTimeout.
  */
 export async function callRunner(
   creds: Creds,
@@ -179,43 +220,15 @@ export async function callRunner(
   waitSeconds?: number,
 ): Promise<string> {
   const safe = (text: string) => scrub(text, knownIds(creds)).text;
-  const endpoint = tokenUrl(creds.account);
-  const assertion = clientAssertion({
-    certificateId: creds.certificateId,
-    clientId: creds.clientId,
-    privateKeyPem: readFileSync(creds.privateKeyPath, "utf8"),
-    tokenEndpoint: endpoint,
-  });
   try {
-    const tokenResponse = await fetch(endpoint, {
-      body: new URLSearchParams({
-        client_assertion: assertion,
-        client_assertion_type:
-          "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-        grant_type: "client_credentials",
-      }),
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      method: "POST",
-    });
-    const tokenBody = (await tokenResponse.json().catch(() => ({}))) as {
-      access_token?: string;
-      error?: string;
-      error_description?: string;
-    };
-    if (!tokenResponse.ok || !tokenBody.access_token) {
-      throw new UsageError(
-        safe(
-          `Token request failed: HTTP ${tokenResponse.status} ${tokenBody.error ?? ""} ${tokenBody.error_description ?? ""}`.trim(),
-        ),
-      );
-    }
+    const token = await accessToken(creds);
     const dispatcher = patientDispatcher();
     const response = await fetch(restletUrl(creds.account, runnerId), {
       body: JSON.stringify(body),
       // biome-ignore lint/suspicious/noExplicitAny: undici's Dispatcher type is not exposed by Node
       ...(dispatcher ? ({ dispatcher } as any) : {}),
       headers: {
-        authorization: `Bearer ${tokenBody.access_token}`,
+        authorization: `Bearer ${token}`,
         "content-type": "application/json",
       },
       method: "POST",
@@ -238,6 +251,43 @@ ${safe(text.slice(0, 500))}`,
     if ((error as Error).name === "TimeoutError") throw new RunnerTimeout();
     throw new UsageError(
       safe(`The request failed: ${(error as Error).message}`),
+    );
+  }
+}
+
+/**
+ * Runs a read-only SuiteQL query through REST Web Services with the runner's
+ * certificate, and returns its rows. A failure is a UsageError whose message is
+ * scrubbed of the configured ids.
+ */
+export async function callSuiteql(
+  creds: Creds,
+  query: string,
+): Promise<Record<string, unknown>[]> {
+  const safe = (text: string) => scrub(text, knownIds(creds)).text;
+  try {
+    const token = await accessToken(creds, "rest_webservices");
+    const response = await fetch(suiteqlUrl(creds.account), {
+      body: JSON.stringify({ q: query }),
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        prefer: "transient",
+      },
+      method: "POST",
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      throw new UsageError(
+        `The SuiteQL call failed: HTTP ${response.status} ${safe(text.slice(0, 300))}`,
+      );
+    }
+    const rows = (JSON.parse(text) as { items?: unknown }).items;
+    return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  } catch (error) {
+    if (error instanceof UsageError) throw error;
+    throw new UsageError(
+      safe(`The SuiteQL request failed: ${(error as Error).message}`),
     );
   }
 }

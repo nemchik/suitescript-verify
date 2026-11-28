@@ -704,6 +704,24 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.deepEqual(p.commands(), ["account:setup:ci", "account:manageauth"]);
   });
 
+  it("keeps the rest of an existing project.json when it reuses the login", () => {
+    const p = project();
+    write(
+      p.dir,
+      "verification/sdf/project.json",
+      JSON.stringify({ defaultAuthId: "older-login", other: "kept" }),
+    );
+    const result = setupCi(p, {
+      FAKE_SUITECLOUD_FAILS: inUse,
+      FAKE_SUITECLOUD_INFO: info(typed.account),
+    });
+    assert.equal(result.status, 0, result.all);
+    assert.deepEqual(JSON.parse(readFileSync(projectJson(p), "utf8")), {
+      defaultAuthId: "suitescript-verify",
+      other: "kept",
+    });
+  });
+
   /** The remove-and-register advice, warning that other projects share the login. */
   const removeAdvice = (stdout: string) => {
     assert.match(stdout, /every project on this machine/i);

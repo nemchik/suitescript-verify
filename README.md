@@ -618,7 +618,7 @@ The full message is "There was an error with the private key used to authenticat
 
 ### `setup-ci` fails with "This authentication ID is already in use"
 
-The SuiteCloud CLI refuses any auth id it already holds, whatever its account or role, so this shows whenever an SDF login is stored on the machine, usually by another project. `setup-ci` then reads the stored login with `account:manageauth --info suitescript-verify`. Compare the role it reports with the role your SDF certificate maps to: `setup-ci` cannot know that role, so it compares the account only.
+The SuiteCloud CLI refuses any auth id it already holds, whatever its account or role, so this shows whenever an SDF login is stored on the machine, usually by another project. A run at 2.0.0 showed it for a second project with the same account, role and SDF certificate. `setup-ci` then reads the stored login with `account:manageauth --info suitescript-verify`, expecting its `Account ID:` and `Role:` lines. That format is **unverified**: it comes from the SuiteCloud CLI's code (4.1.1), not yet from a run. Compare the role it reports with the role your SDF certificate maps to: `setup-ci` cannot know that role, so it compares the account only.
 
 | What `setup-ci` says                   | Cause                                                          | Fix                                                                                                                                                               |
 | -------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -634,7 +634,7 @@ The SuiteCloud CLI keeps every SDF login on the machine in one file, encrypted w
 
 ### `deploy` fails with "You need the 'Bulk Manage Roles' permission"
 
-The full message is `PermissionViolationError: Permission Violation: You need the 'Bulk Manage Roles' permission to access this page.`, on the role object. The SDF login's role cannot deploy a role: give it Bulk Manage Roles, or use Administrator. The deploy runs as the role behind the auth id `setup-ci` registered, so after moving the SDF login to a new role (with a new pair, see [Changing a certificate's role](#changing-a-certificates-role)), remove the stored login and run `setup-ci` again. Without the removal, `setup-ci` reuses the old login and its old role. The removal changes the login for every project on the machine (see [Troubleshooting](#setup-ci-fails-with-this-authentication-id-is-already-in-use)).
+The full message is `PermissionViolationError: Permission Violation: You need the 'Bulk Manage Roles' permission to access this page.`, on the role object. The SDF login's role cannot deploy a role: give it Bulk Manage Roles, or use Administrator. The deploy runs as the role behind the auth id `setup-ci` registered, so after moving the SDF login to a new role (with a new pair, see [Changing a certificate's role](#changing-a-certificates-role)), remove the stored login first and run `setup-ci` again (step 4 there says why).
 
 ### `doctor` fails with `Token request failed: HTTP 400 invalid_grant` after new certificates
 

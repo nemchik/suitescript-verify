@@ -1,8 +1,8 @@
 import type { Config } from "./config.ts";
 import type { Check } from "./doctor.ts";
-import { scriptNames } from "./netsuite.ts";
+import { type ScriptType, scriptNames } from "./netsuite.ts";
 import { isRunnable, listProbes } from "./probes.ts";
-import { slotCount, slotDeploymentId } from "./roles.ts";
+import { runnerPrefix, slotCount, slotDeploymentId } from "./roles.ts";
 import { callSuiteql } from "./run.ts";
 import { scratchFolderName, scratchRecordId } from "./scratch.ts";
 import { requireSandbox, suitecloud } from "./shared.ts";
@@ -50,7 +50,7 @@ const folderOf = (config: Config) =>
 /** Whether `id` is one of this runner id's execution roles (never the runner's own role). */
 export const isExecutionRoleId = (config: Config, id: string) =>
   id !== config.roleId &&
-  new RegExp(`^customrole_${config.runnerId.slice(0, 20)}_[0-9a-f]{8}$`).test(
+  new RegExp(`^customrole_${runnerPrefix(config.runnerId)}_[0-9a-f]{8}$`).test(
     id,
   );
 
@@ -61,6 +61,9 @@ const currentSlugs = (config: Config) =>
       .filter(isRunnable)
       .map((probe) => probe.slug),
   );
+
+/** The slug of a probe file's path in the account's probes folder, if it is one. */
+const probeSlugOf = (path: string) => /\/probes\/([^/]+)\.js$/.exec(path)?.[1];
 
 /** Runs a read-only listing command, quietly; undefined when it failed. */
 async function list(config: Config, args: string[]) {
@@ -83,7 +86,7 @@ export async function staleProbeFiles(
   if (output === undefined) return undefined;
   const slugs = currentSlugs(config);
   return filePaths(output).filter((path) => {
-    const slug = /\/probes\/([^/]+)\.js$/.exec(path)?.[1];
+    const slug = probeSlugOf(path);
     return slug !== undefined && !slugs.has(slug);
   });
 }
@@ -114,12 +117,11 @@ export async function readFootprint(
     return undefined;
   }
   const ids = objectIds(objects);
-  const names = (type: "rl" | "sl" | "rh") =>
-    scriptNames(config.runnerId, type);
+  const names = (type: ScriptType) => scriptNames(config.runnerId, type);
   const scripts = (["rl", "sl", "rh"] as const)
     .map((type) => names(type).scriptId)
     .filter((id) => ids.has(id));
-  const has = (type: "rl" | "sl" | "rh") => ids.has(names(type).scriptId);
+  const has = (type: ScriptType) => ids.has(names(type).scriptId);
   const deployments = [
     ...(has("rl") ? [names("rl").deployId] : []),
     ...(has("sl")
@@ -133,7 +135,7 @@ export async function readFootprint(
   const scratchPrefix = `${folder}/${scratchFolderName}/`;
   const probeFiles = filePaths(probes).map((path) => ({
     path,
-    stale: !slugs.has(/\/probes\/([^/]+)\.js$/.exec(path)?.[1] ?? ""),
+    stale: !slugs.has(probeSlugOf(path) ?? ""),
   }));
   return {
     deployments,
@@ -155,9 +157,9 @@ export async function readFootprint(
 
 /** What deleting each of these costs: the second list's entries after the runner's role. */
 const setupAgain = [
-  "the certificate mappings (the runner's and the SDF login's): revoking one removes that access; setting up again means new certificates and a new mapping, each a maintainer's step (Setup > Integration > Manage Authentication > OAuth 2.0 Client Credentials (M2M) Setup)",
-  "the integration record: its client id goes with it, so setting up again means a new record, a new client id in .env.local and a new mapping",
-  "Oracle's SuiteCloud Development Integration: Oracle's own record, which every SDF login in the account uses; deleting it breaks them all until the maintainer sets it up again (suitescript-verify setup-ci)",
+  "the certificate mappings (the runner's and the SDF login's): revoking one removes that access; setting up again means a new key pair and mapping, and `setup-ci` again for the SDF pair, each a maintainer's step (Setup > Integration > Manage Authentication > OAuth 2.0 Client Credentials (M2M) Setup)",
+  "the integration record: its client id goes with it, so setting up again means a new client id in .env.local and both mappings",
+  "Oracle's SuiteCloud Development Integration: Oracle's own record, which every SDF login in the account uses; deleting it breaks them all until the maintainer sets it up again, which is the one-time browser login (suitescript-verify setup-ci)",
 ];
 
 /** The inventory as `cleanup` prints it, in the order a deletion must go. */
@@ -183,7 +185,7 @@ export function formatFootprint(config: Config, found: Footprint): string {
     ...found.executionRoles.map((id) => `    ${id}`),
     "",
     "Deleting these means setting up again:",
-    `  - the runner's role ${config.roleId}${found.runnerRole ? "" : " (not found)"}: the next deploy writes it again, but the maintainer must add it to the certificate mapping's role list again`,
+    `  - the runner's role ${config.roleId}${found.runnerRole ? "" : " (not found)"}: the next deploy writes it again, but setting up again means a new role created by hand, a new key pair and a new mapping`,
     ...setupAgain.map((text) => `  - ${text}`),
   ];
   return lines.join("\n");
@@ -195,9 +197,10 @@ export async function footprintChecks(config: Config): Promise<Check[]> {
   const stale = await staleProbeFiles(config);
   let inactive: number | undefined;
   let warnings: string[] | undefined;
+  let unread: string | undefined;
   try {
     const creds = requireSandbox(config);
-    const upper = config.runnerId.slice(0, 20).toUpperCase();
+    const upper = runnerPrefix(config.runnerId).toUpperCase();
     const roles = await callSuiteql(
       creds,
       `SELECT scriptid, isinactive FROM role WHERE scriptid LIKE 'CUSTOMROLE_${upper}_%'`,
@@ -211,12 +214,9 @@ export async function footprintChecks(config: Config): Promise<Check[]> {
       creds,
       "SELECT scriptid FROM customrecordtype WHERE accesstype = 'NONENEEDED' AND isinactive = 'F'",
     );
-    warnings = records
-      .map((row) => String(row.scriptid).toLowerCase())
-      .filter((id) => id !== scratchRecordId(config.runnerId))
-      .sort();
-  } catch {
-    // Reported below as not read.
+    warnings = records.map((row) => String(row.scriptid).toLowerCase()).sort();
+  } catch (error) {
+    unread = error instanceof Error ? error.message : String(error);
   }
   const count = (value: number | undefined) =>
     value === undefined ? "not read" : String(value);
@@ -224,7 +224,25 @@ export async function footprintChecks(config: Config): Promise<Check[]> {
     name: `Stale probe files: ${count(stale?.length)}; inactive execution roles: ${count(inactive)} (cleanup leaves roles inactive and the next deploy makes current ones active)`,
     ok: true,
   });
+  if (unread !== undefined) {
+    checks.push({
+      name: `Custom record types and inactive execution roles could not be read: ${unread}`,
+      next: "The warnings about record types that need no permission were not checked. Run doctor again once the SuiteQL query works.",
+      ok: true,
+      warn: true,
+    });
+  }
+  const scratchId = scratchRecordId(config.runnerId);
   for (const id of warnings ?? []) {
+    if (id === scratchId) {
+      checks.push({
+        name: `The scratch record type ${id} needs no permission to access`,
+        next: "Any role can read and write its records, so a probe that does not write could change them. It is meant to be protected by a permission list: deploy again to restore it. Nothing here changed it.",
+        ok: true,
+        warn: true,
+      });
+      continue;
+    }
     checks.push({
       name: `Custom record type ${id} needs no permission to access`,
       next: "Any role can read and write its records. Set its access to use a permission list if it holds anything that is not meant for every role. Nothing here changed it.",

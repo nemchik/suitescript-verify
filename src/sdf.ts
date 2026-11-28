@@ -31,6 +31,7 @@ import {
   runnerRolePermissions,
   type Slot,
   scratchSetKey,
+  slotChar,
 } from "./roles.ts";
 import {
   scratchFolderName,
@@ -193,6 +194,15 @@ function generateScripts(
   );
   const forwarded = probes.filter(isRestletHosted);
   const suitelets = probes.filter(isSuitelet);
+  /** What a host's table keeps of a probe besides its parameters: its set's text and permkeys, and whether it writes. */
+  const hostExtra = (probe: Probe): [string, string[], boolean] => {
+    const set = permissionSet(probe, runnerId);
+    return [
+      permissionSetKey(set),
+      set.map(({ permkey }) => permkey),
+      isWriting(probe),
+    ];
+  };
   const host = scriptNames(runnerId, "sl");
   const restletNames = scriptNames(runnerId, "rh");
   const slugList = (list: Probe[]) =>
@@ -227,14 +237,7 @@ function generateScripts(
   const hostScript = generateScript(
     suitelets,
     template("suitelet.template.js"),
-    (probe) => {
-      const set = permissionSet(probe, runnerId);
-      return [
-        permissionSetKey(set),
-        set.map(({ permkey }) => permkey),
-        isWriting(probe),
-      ];
-    },
+    hostExtra,
   )
     .replace("/*RESTLET_ENTRIES*/", forwardedEntries(forwarded, runnerId))
     .replace("%%RESTLET_DEPLOY_ID%%", restletNames.deployId)
@@ -246,14 +249,7 @@ function generateScripts(
   const restletHostScript = generateScript(
     forwarded,
     template("restlethost.template.js"),
-    (probe) => {
-      const set = permissionSet(probe, runnerId);
-      return [
-        permissionSetKey(set),
-        set.map(({ permkey }) => permkey),
-        isWriting(probe),
-      ];
-    },
+    hostExtra,
   ).replace("/*SLOT_ENTRIES*/", slotEntries(slots));
   const hash = createHash("sha256")
     .update(runner)
@@ -324,7 +320,7 @@ const suiteletObject = (
         .map((slot) =>
           template("sdf/suitelet-deployment.xml")
             .replaceAll("%%DEPLOY_ID%%", slot.deploymentId)
-            .replaceAll("%%TITLE%%", `${names.title} s${slot.index}`)
+            .replaceAll("%%TITLE%%", `${names.title} s${slotChar(slot.index)}`)
             .replace("%%DEPLOYED%%", deployed && slot.used ? "T" : "F")
             .replaceAll("%%ROLE_ID%%", runnerRoleId)
             .replaceAll("%%RUN_AS_ROLE%%", slot.role.id),

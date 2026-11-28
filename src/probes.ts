@@ -235,7 +235,7 @@ export function parseProbe(
     ...parseTimeout(
       block,
       scriptType,
-      permissions.permissions.length > 0 || tags("writes").length > 0,
+      needsExecutionRole(permissions.permissions, tags("writes").length > 0),
     ),
     imports: probeImports(source),
     scriptType,
@@ -264,19 +264,23 @@ export const isRestlet = (probe: Probe) =>
 /** A Suitelet probe runs in the Suitelet host, which the runner calls. */
 export const isSuitelet = (probe: Probe) => isSuiteletType(probe.scriptType);
 
-/** A RESTlet probe that declares a permission or writes (`@writes`; every writing probe holds the scratch permissions): it runs in the RESTlet host, reached through its set's Suitelet slot. */
+/** Whether a probe that declares these permissions and `@writes` runs under an execution role: it declares a permission or writes (every writing probe holds the scratch permissions). */
+const needsExecutionRole = (permissions: readonly unknown[], writes: boolean) =>
+  permissions.length > 0 || writes;
+
+/** A RESTlet probe that declares a permission or writes (`@writes`): it runs in the RESTlet host, reached through its set's Suitelet slot. */
 export const isRestletHosted = (probe: Probe) =>
-  isRestlet(probe) && (probe.permissions.length > 0 || probe.writes);
+  isRestlet(probe) && needsExecutionRole(probe.permissions, probe.writes);
 
 /** A probe that goes through a Suitelet host slot: a Suitelet probe, or a RESTlet probe with a permission. */
 export const needsSlot = (probe: Probe) =>
   isSuitelet(probe) || isRestletHosted(probe);
 
 /** The most seconds this probe's `@timeout` may declare. */
-export const ceilingOf = (probe: Probe) =>
+export const timeoutCeilingOf = (probe: Probe) =>
   timeoutCeiling(
     probe.scriptType,
-    probe.permissions.length > 0 || probe.writes,
+    needsExecutionRole(probe.permissions, probe.writes),
   );
 
 /** A probe the runner can run, itself or through a script host. */

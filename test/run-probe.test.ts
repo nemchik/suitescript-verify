@@ -1575,7 +1575,7 @@ describe("execution roles", () => {
 
   it("refuses a deploy whose probes declare more permission sets than the host has slots", () => {
     const p = project();
-    [
+    const keys = [
       "LIST_CUSTJOB",
       "LIST_EMPLOYEE",
       "LIST_CONTACT",
@@ -1585,12 +1585,19 @@ describe("execution roles", () => {
       "LIST_CLASS",
       "LIST_LOCATION",
       "LIST_DEPARTMENT",
-    ].forEach((key, i) => {
-      probe(p, `p${i}`, view(key));
-    });
+    ];
+    // Every pair of keys is its own set: 36 sets, and with the empty set and
+    // the scratch set, 38 for the host's 36 slots.
+    let n = 0;
+    for (const [i, a] of keys.entries()) {
+      for (const b of keys.slice(i + 1)) probe(p, `p${n++}`, view(a), view(b));
+    }
     const result = cli(p, ["deploy"]);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /11 different sets of permissions/);
+    assert.match(
+      result.stderr,
+      /38 different sets of permissions, and the Suitelet host has 36 slots/,
+    );
     assert.equal(existsSync(join(p.dir, "calls.json")), false);
   });
 });
@@ -2022,8 +2029,8 @@ describe("Suitelet probes", () => {
     withProbe(p, suitelet, "page");
     assert.equal(cli(p, ["cleanup"]).status, 0);
     const objects = calls(p).objects.join("");
-    // The runner, the host's ten slots and the RESTlet host.
-    assert.equal(objects.match(/<isdeployed>F<\/isdeployed>/g)?.length, 12);
+    // The runner, the host's 36 slots and the RESTlet host.
+    assert.equal(objects.match(/<isdeployed>F<\/isdeployed>/g)?.length, 38);
     assert.doesNotMatch(objects, /<isdeployed>T/);
   });
 

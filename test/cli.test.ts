@@ -677,7 +677,7 @@ describe("SUITESCRIPT_VERIFY_RUNNER_ID", () => {
     const hostValues = [
       ...host.matchAll(/scriptid="([^"]+)"|<(?:name|title)>([^<]+)</g),
     ].map((m) => m[1] ?? m[2] ?? "");
-    // The host's script, and each of its ten slots with the slot's own title.
+    // The host's script, and each of its 36 slots with the slot's own title.
     assert.deepEqual(
       hostValues
         .filter(
@@ -693,8 +693,8 @@ describe("SUITESCRIPT_VERIFY_RUNNER_ID", () => {
     assert.deepEqual(
       hostValues.filter((value) => /customdeploy_.*_s\d$/.test(value)).sort(),
       Array.from(
-        { length: 10 },
-        (_, i) => `customdeploy_aaaaaaaaaaaaaaaaaaaaaaaa_s${i}`,
+        { length: 36 },
+        (_, i) => `customdeploy_aaaaaaaaaaaaaaaaaaaaaaaa_s${i.toString(36)}`,
       ),
     );
     for (const value of hostValues) assert.ok(value.length <= 40, value);

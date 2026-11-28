@@ -6,11 +6,10 @@ import { UsageError } from "./shared.ts";
 /**
  * The runner's role and the execution roles (ADR 0005): which permission sets
  * probes declare, the role each set runs under and the Suitelet host slot that
- * role is reached through. Later tickets extend this module: a probe's
- * `permissionSet` is where levels above VIEW or the scratch area's permissions
- * join the set, `planSlots` takes the probes that need a slot (a RESTlet
- * probe with a permission also goes through its set's slot), and
- * `slotCount` is the only limit on how many sets one deploy can hold.
+ * role is reached through. `permissionSet` is a probe's declared permissions
+ * plus the scratch area's for a writing probe, `planSlots` gives each distinct
+ * set a slot (a RESTlet probe with a permission goes through its set's slot
+ * too), and `slotCount` is the only limit on how many sets one deploy can hold.
  */
 
 /** What the runner's role holds: logging in with a token and calling a RESTlet. Never a probe's permissions. */
@@ -20,15 +19,21 @@ export const runnerRolePermissions: readonly ProbePermission[] = [
 ];
 
 /**
- * The Suitelet host's deployment slots, `_s0` to `_s9`: a slot suffix is as
+ * The Suitelet host's deployment slots, `_s0` to `_sz`: a slot suffix is as
  * long as `_sl`, so a slot's id fits the platform's 40 characters with a runner
- * id of up to 24, which allows one digit.
+ * id of up to 24, which allows one character, a digit or a lowercase letter.
  */
-export const slotCount = 10;
+export const slotCount = 36;
+
+/** The one character that names slot `index` in its deployment id: `0` to `9`, then `a` to `z`. */
+export const slotChar = (index: number) => index.toString(36);
 
 /** The id of the host's deployment in slot `index`. */
 export const slotDeploymentId = (runnerId: string, index: number) =>
-  `customdeploy_${runnerId}_s${index}`;
+  `customdeploy_${runnerId}_s${slotChar(index)}`;
+
+/** The first 20 characters of a runner id: what an execution role's id and a scratch name carry, so each fits the platform's 40. */
+export const runnerPrefix = (runnerId: string) => runnerId.slice(0, 20);
 
 const byKey = (a: ProbePermission, b: ProbePermission) =>
   a.permkey < b.permkey ? -1 : a.permkey > b.permkey ? 1 : 0;
@@ -87,7 +92,7 @@ export function executionRole(
     .digest("hex")
     .slice(0, 8);
   return {
-    id: `customrole_${runnerId.slice(0, 20)}_${hash}`,
+    id: `customrole_${runnerPrefix(runnerId)}_${hash}`,
     name: `${executionRoleNamePrefix}${hash} ${runnerId.slice(0, 22)}`,
     permissions: [...set].sort(byKey),
   };

@@ -561,7 +561,7 @@ describe("doctor's footprint lines", () => {
     },
   ];
 
-  it("counts stale probe files and inactive execution roles, and warns for each record type needing no permission, never the scratch one", () => {
+  it("counts stale probe files and inactive execution roles, and warns for each record type needing no permission, the scratch one in its own louder words", () => {
     const p = healthy(answers);
     write(
       p.dir,
@@ -579,9 +579,30 @@ describe("doctor's footprint lines", () => {
       result.stdout,
       /warn Custom record type customrecord_open_one needs no permission/,
     );
-    assert.doesNotMatch(result.stdout, /warn [^\n]*_sc /);
-    assert.equal((result.stdout.match(/^warn /gm) ?? []).length, 1);
+    assert.match(
+      result.stdout,
+      new RegExp(
+        `warn The scratch record type customrecord_${runnerId}_sc needs no permission[^\n]*\n[^\n]*deploy again`,
+      ),
+    );
+    assert.equal((result.stdout.match(/^warn /gm) ?? []).length, 2);
     // A warning is not a failed check.
+    assert.doesNotMatch(result.stdout, /^FAIL (Custom record|Stale probe)/m);
+  });
+
+  it("says the record types and inactive roles could not be read, with the reason, when the SuiteQL fails, and doctor still passes", () => {
+    const p = healthy([
+      {
+        answer: { body: { title: "boom" }, status: 500 },
+        contains: "FROM role",
+      },
+    ]);
+    const result = cli(p, ["doctor"]);
+    assert.match(
+      result.stdout,
+      /warn Custom record types and inactive execution roles could not be read: /,
+    );
+    assert.match(result.stdout, /inactive execution roles: not read/);
     assert.doesNotMatch(result.stdout, /^FAIL (Custom record|Stale probe)/m);
   });
 });

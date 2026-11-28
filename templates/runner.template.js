@@ -226,15 +226,25 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   /** The PERMISSIONS header's name, lower-cased: the execution role's levels for an `own` answer. */
   const PERMISSIONS = "x-ssv-permissions";
 
-  /** The execution role's levels from the host: a map of permission key to level name, or undefined (never trusted when it is anything else). */
+  /** The execution role's levels from the host: a map of permission key to level name (or `UNREADABLE: reason`), or undefined (never trusted when it is anything else). */
   const hostLevels = (value) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       return undefined;
     }
     const levels = {};
     for (const key of Object.keys(value)) {
-      if (typeof value[key] !== "string") return undefined;
-      levels[key] = value[key];
+      const level = value[key];
+      if (!/^[A-Za-z0-9_]{1,80}$/.test(key) || typeof level !== "string") {
+        return undefined;
+      }
+      // Only a level name, or the host's reason it could not read one.
+      if (
+        !["NONE", "VIEW", "CREATE", "EDIT", "FULL"].includes(level) &&
+        !level.startsWith("UNREADABLE: ")
+      ) {
+        return undefined;
+      }
+      levels[key] = level.slice(0, 200);
     }
     return levels;
   };

@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import { isWriting, type Probe, type ProbePermission } from "./probes.ts";
+import {
+  isWriting,
+  type Probe,
+  type ProbePermission,
+  permissionLevels,
+} from "./probes.ts";
 import { scratchPermissions } from "./scratch.ts";
 import { UsageError } from "./shared.ts";
 
@@ -53,6 +58,32 @@ export function permissionSet(
     for (const p of scratchPermissions(runnerId)) held.set(p.permkey, p);
   }
   return [...held.values()].sort(byKey);
+}
+
+/** What a role can hold of a permission when read back: no level, or one of NetSuite's. */
+export const heldLevels: readonly string[] = ["NONE", ...permissionLevels];
+
+/**
+ * The levels the runner reports for a probe, keeping only what the role could
+ * have been asked: a key the probe's set holds, with a level name or an
+ * `UNREADABLE: ...` reason. Anything else is dropped, so nothing unexpected is
+ * ever printed or written into a results page. Undefined when no entry is left.
+ */
+export function readLevels(
+  value: unknown,
+  allowed: readonly string[],
+): Record<string, string> | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const levels: Record<string, string> = {};
+  for (const [key, level] of Object.entries(value)) {
+    if (!allowed.includes(key) || typeof level !== "string") continue;
+    if (heldLevels.includes(level)) levels[key] = level;
+    else if (level.startsWith("UNREADABLE: "))
+      levels[key] = level.slice(0, 200);
+  }
+  return Object.keys(levels).length > 0 ? levels : undefined;
 }
 
 /** A set as one string, `KEY:LEVEL` per permission, sorted: the same set always gives the same text, and no set gives `""`. */

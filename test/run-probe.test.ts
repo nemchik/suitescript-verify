@@ -1005,7 +1005,11 @@ describe("run", () => {
 
     it("prints the execution role's levels and carries them in the Results section", () => {
       const p = project();
-      withProbe(p);
+      withProbe(
+        p,
+        `${restlet}
+ * @permission LIST_CUSTJOB VIEW`,
+      );
       p.script(
         ...ok({
           permissions: { LIST_CUSTJOB: "NONE" },
@@ -1023,6 +1027,32 @@ describe("run", () => {
         results ?? "",
         /Permissions \(.*\):\s+```json\s+\{\s+"LIST_CUSTJOB": "NONE"/,
       );
+    });
+
+    it("prints and records only the levels of the keys the probe's role holds, with level names", () => {
+      const p = project();
+      withProbe(
+        p,
+        `${restlet}
+ * @permission LIST_CUSTJOB VIEW`,
+      );
+      p.script(
+        ...ok({
+          permissions: {
+            ADMI_SOMETHING_ELSE: "FULL",
+            LIST_CUSTJOB: "NONE",
+            LIST_EMPLOYEE: "EVERYTHING",
+          },
+          result: { ok: true },
+          scriptType: "Suitelet",
+          version: "2026.2",
+        }),
+      );
+      const result = cli(p, ["run", "one", "--draft"]);
+      assert.equal(result.status, 0, result.all);
+      assert.match(result.stdout, /"permissions": \{\s+"LIST_CUSTJOB": "NONE"/);
+      assert.doesNotMatch(result.all, /ADMI_SOMETHING_ELSE|EVERYTHING/);
+      assert.doesNotMatch(readFileSync(page(p), "utf8"), /ADMI_SOMETHING_ELSE/);
     });
 
     it("refuses without a results folder, names the key and writes nothing", () => {
@@ -2479,6 +2509,55 @@ describe("Suitelet probes", () => {
           };
           assert.deepEqual(answer.permissions, levels);
         }
+      });
+
+      it("drops a levels report with a key or a level outside what a role holds, rather than trusting it", () => {
+        const p = project();
+        for (const permissions of [
+          { "not a key": "VIEW" },
+          { LIST_CUSTJOB: "SUPERUSER" },
+          { LIST_CUSTJOB: "<script>alert(1)</script>" },
+        ]) {
+          const runner = load<Runner>(
+            deployAll(p),
+            sandbox,
+            {
+              requestSuitelet: () => ({
+                body: JSON.stringify({ permissions, result: 1 }),
+                code: 200,
+                headers: wrapped,
+              }),
+            },
+            { run: () => "restlet" },
+          );
+          assert.equal(
+            "permissions" in (runner.post({ probe: "both" }) as object),
+            false,
+            JSON.stringify(permissions),
+          );
+        }
+      });
+
+      it("keeps an UNREADABLE reason, as the host found it", () => {
+        const p = project();
+        const permissions = { LIST_CUSTJOB: "UNREADABLE: Error: no user" };
+        const runner = load<Runner>(
+          deployAll(p),
+          sandbox,
+          {
+            requestSuitelet: () => ({
+              body: JSON.stringify({ permissions, result: 1 }),
+              code: 200,
+              headers: wrapped,
+            }),
+          },
+          { run: () => "restlet" },
+        );
+        assert.deepEqual(
+          (runner.post({ probe: "both" }) as { permissions: unknown })
+            .permissions,
+          permissions,
+        );
       });
 
       it("drops a levels report that is not a map of strings, rather than trusting it", () => {

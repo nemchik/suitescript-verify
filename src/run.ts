@@ -31,6 +31,7 @@ import {
   withOwnResponse,
 } from "./response.ts";
 import { resultsDraft } from "./results.ts";
+import { permissionSet, readLevels } from "./roles.ts";
 import {
   type Creds,
   positionals,
@@ -377,6 +378,12 @@ export async function runProbe(
   }
   if (usage) body.usage = usage;
   else delete body.usage;
+  const levels = readLevels(
+    body.permissions,
+    permissionSet(probe, config.runnerId).map(({ permkey }) => permkey),
+  );
+  if (levels) body.permissions = levels;
+  else delete body.permissions;
   // A Suitelet probe that wrote its own response is reported as that response, not a result.
   const own = "response" in body ? ownResponse(body.response) : undefined;
   if (own) body.response = own;

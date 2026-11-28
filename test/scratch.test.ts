@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { fakeAccount } from "./fixtures/fake-account.ts";
 
 /**
  * The scratch area: what a deploy writes for it, the permissions writing
@@ -158,52 +159,6 @@ const runtimeAt = (deploymentId: string) => ({
   Permission: { CREATE: 2, EDIT: 3, FULL: 4, NONE: 0, VIEW: 1 },
   version: "2026.2",
 });
-
-type Item = { folder?: number; id: string; kind: string; name: string };
-
-/** A fake account's scratch area: items with names, and fake `N/file`, `N/record` and `N/search` over them. */
-function fakeAccount() {
-  const items: Item[] = [];
-  let next = 1;
-  const add = (kind: string, name: string, folder?: number) => {
-    items.push({ folder, id: String(next++), kind, name });
-  };
-  const remove = (kind: string, id: string) => {
-    const at = items.findIndex((i) => i.kind === kind && i.id === id);
-    if (at === -1) throw Object.assign(new Error("gone"), { name: "GONE" });
-    items.splice(at, 1);
-  };
-  const file = {
-    delete: ({ id }: { id: string }) => remove("file", id),
-    load: ({ id }: { id: string }) => {
-      if (!id.endsWith("/scratch/readme.txt")) throw new Error(`no ${id}`);
-      return { folder: 77 };
-    },
-  };
-  const record = {
-    delete: ({ id, type }: { id: string; type: string }) => remove(type, id),
-  };
-  const search = {
-    create: ({ filters, type }: { filters: unknown[]; type: string }) => ({
-      run: () => ({
-        each: (cb: (row: unknown) => boolean) => {
-          const flat = filters.flat(2) as string[];
-          const start = flat[flat.indexOf("startswith") + 1] ?? "";
-          const folder = flat.includes("folder")
-            ? flat[flat.indexOf("anyof") + 1]
-            : undefined;
-          for (const item of [...items]) {
-            if (item.kind !== type || !item.name.startsWith(start)) continue;
-            if (folder !== undefined && String(item.folder) !== folder)
-              continue;
-            cb({ getValue: () => item.name, id: item.id });
-          }
-        },
-      }),
-    }),
-  };
-  return { add, items, modules: [file, record, search] };
-}
 
 const hex = "[0-9a-f]{8}";
 const prefixPattern = new RegExp(`^ssv-[0-9a-z]{8}${hex}-$`);
@@ -434,6 +389,7 @@ describe("the Suitelet host's scratch area", () => {
     account.add(recordType, runName(60_000, "new-record"));
     account.add("file", runName(10 * 60_000, "old-file"), 77);
     account.add("file", runName(60_000, "new-file"), 77);
+    // Named like no run's, with no created date to go by: not the sweep's to judge.
     account.add(recordType, "ssv-not-a-run-name");
     const answer = await ask(host(1), "page");
     assert.deepEqual(answer.scratch.sweep, { files: 1, records: 1 });
@@ -441,6 +397,39 @@ describe("the Suitelet host's scratch area", () => {
       account.items.map((i) => i.name.replace(/^ssv-\w{16}-/, "")).sort(),
       ["new-file", "new-record", "ssv-not-a-run-name"],
     );
+  });
+
+  it("sweeps an item whose name carries no run time by its created date, and never the marker file", async () => {
+    const { account, host } = setup(() => "ok");
+    const day = 24 * 3_600_000;
+    const dated = (
+      kind: string,
+      name: string,
+      ageMs: number,
+      folder?: number,
+    ) => {
+      const item = account.add(kind, name, folder);
+      item.created = new Date(Date.now() - ageMs).toISOString();
+      return item;
+    };
+    dated(recordType, "old by date", 3 * day);
+    dated(recordType, "new by date", 60_000);
+    // Inside the day the time zone may add.
+    dated(recordType, "a few hours", 3 * 3_600_000);
+    dated("file", "old-file.txt", 3 * day, 77);
+    dated("file", "new-file.txt", 60_000, 77);
+    dated("file", "elsewhere.txt", 3 * day, 5);
+    // The marker file is old and unprefixed, and must stay.
+    dated("file", "readme.txt", 30 * day, 77).id = "marker";
+    const answer = await ask(host(1), "page");
+    assert.deepEqual(answer.scratch.sweep, { files: 1, records: 1 });
+    assert.deepEqual(account.items.map((i) => i.name).sort(), [
+      "a few hours",
+      "elsewhere.txt",
+      "new by date",
+      "new-file.txt",
+      "readme.txt",
+    ]);
   });
 
   it("reports a delete that fails without replacing the probe's answer", async () => {

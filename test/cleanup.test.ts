@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { fakeAccount, scratchFolder } from "./fixtures/fake-account.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 /**
@@ -234,56 +235,21 @@ describe("cleanup's emptying action", () => {
     );
     assert.equal(cli(p, ["deploy"]).status, 0);
     // A fake account: items, and fake N/file, N/record and N/search over them.
-    type Item = { folder?: number; id: string; kind: string; name: string };
-    const items: Item[] = [
-      {
-        id: "1",
-        kind: `customrecord_${runnerId}_sc`,
-        name: "ssv-0000000000000000-old",
-      },
-      {
-        id: "2",
-        kind: `customrecord_${runnerId}_sc`,
-        name: "ssv-zzzzzzzz00000000-new",
-      },
-      { folder: 77, id: "3", kind: "file", name: "ssv-0000000000000000-a.txt" },
-      { folder: 77, id: "4", kind: "file", name: "readme.txt" },
-      { folder: 5, id: "5", kind: "file", name: "ssv-elsewhere" },
-    ];
-    const remove = (kind: string, id: string) => {
-      const at = items.findIndex((i) => i.kind === kind && i.id === id);
-      items.splice(at, 1);
-    };
-    const modules = [
-      {
-        delete: ({ id }: { id: string }) => remove("file", id),
-        load: () => ({ folder: 77 }),
-      },
-      {
-        delete: ({ id, type }: { id: string; type: string }) =>
-          remove(type, id),
-      },
-      {
-        create: ({ filters, type }: { filters: unknown[]; type: string }) => ({
-          run: () => ({
-            each: (cb: (row: unknown) => boolean) => {
-              const flat = filters.flat(2) as string[];
-              const start = flat[flat.indexOf("startswith") + 1] ?? "";
-              const inFolder = flat.includes("folder")
-                ? flat[flat.indexOf("anyof") + 1]
-                : undefined;
-              for (const item of [...items]) {
-                if (item.kind !== type || !item.name.startsWith(start))
-                  continue;
-                if (inFolder !== undefined && String(item.folder) !== inFolder)
-                  continue;
-                cb({ getValue: () => item.name, id: item.id });
-              }
-            },
-          }),
-        }),
-      },
-    ];
+    const account = fakeAccount("4");
+    const { items, modules } = account;
+    const kind = `customrecord_${runnerId}_sc`;
+    account.add(kind, "ssv-0000000000000000-old");
+    account.add(kind, "ssv-zzzzzzzz00000000-new");
+    // Named like no run's: the emptying action deletes it all the same.
+    account.add(kind, "typed by hand");
+    account.add("file", "readme.txt", scratchFolder);
+    account.add("file", "ssv-0000000000000000-a.txt", scratchFolder);
+    account.add("file", "dropped-in.csv", scratchFolder);
+    const sub = account.add("folder", "a subfolder", scratchFolder);
+    account.add("file", "inside.txt", Number(sub.id));
+    const deeper = account.add("folder", "deeper", Number(sub.id));
+    account.add("file", "deep.txt", Number(deeper.id));
+    account.add("file", "ssv-elsewhere", 5);
     const scratch = load<unknown>(calls(p).scratch.join(""), ...modules);
     const runtimeAt = (deploymentId: string) => ({
       EnvType: { SANDBOX: "SANDBOX" },
@@ -322,10 +288,14 @@ describe("cleanup's emptying action", () => {
       const refused = ask(slot(i).toUpperCase());
       assert.match(refused.error, /only the slot of the scratch-only set/);
     }
-    assert.equal(items.length, 5);
+    assert.equal(items.length, 11);
     const answer = ask(scratchSlot);
-    assert.deepEqual(answer.emptyScratch, { files: 1, records: 2 });
-    // Everything named ssv- is gone, in the folder and in the record type; nothing else is.
+    assert.deepEqual(answer.emptyScratch, {
+      files: 4,
+      folders: 2,
+      records: 3,
+    });
+    // Every record and file is gone, whatever its name, subfolders included; the marker file and a file elsewhere stay.
     assert.deepEqual(items.map((i) => i.name).sort(), [
       "readme.txt",
       "ssv-elsewhere",

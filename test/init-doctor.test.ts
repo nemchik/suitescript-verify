@@ -238,7 +238,7 @@ describe("init", () => {
     assert.match(out, /@oracle\/suitecloud-cli/);
     assert.match(
       out,
-      /npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
+      /approve its install script: npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
     );
     assert.match(out, /license/i);
     assert.match(out, /\.env\.local/);

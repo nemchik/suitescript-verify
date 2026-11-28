@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { type Config, resultsDirGuidance, resultsDirKey } from "./config.ts";
-import { approveCliPostinstall, isSandboxAccount, names } from "./doctor.ts";
+import { cliPostinstallApproval, isSandboxAccount, names } from "./doctor.ts";
 import { applyEnvUpdate, planEnvUpdate } from "./envfile.ts";
 
 /** A refusal or mistake to report to the person; the message holds no secret. */
@@ -51,7 +51,7 @@ function suitecloudEntry(project: string): string {
   );
   if (!existsSync(entry)) {
     throw new UsageError(
-      `Install @oracle/suitecloud-cli in this project (npm install --save-dev @oracle/suitecloud-cli, then ${approveCliPostinstall}), and accept Oracle's license yourself.`,
+      `Install @oracle/suitecloud-cli in this project with npm install --save-dev @oracle/suitecloud-cli, then approve its install script: ${cliPostinstallApproval}. Accept Oracle's license yourself.`,
     );
   }
   return entry;

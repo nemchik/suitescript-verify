@@ -133,6 +133,14 @@ describe("help", () => {
     assert.match(result.stdout, /deploy/);
   });
 
+  it("says to approve the SuiteCloud CLI's install script", () => {
+    const out = cli(["help"], tmpdir()).stdout;
+    assert.match(
+      out,
+      /approve its install script: npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
+    );
+  });
+
   it("is what a bare run and --help show", () => {
     assert.equal(cli([], tmpdir()).stdout, cli(["--help"], tmpdir()).stdout);
   });
@@ -269,7 +277,7 @@ describe("deploy", () => {
     assert.match(result.stderr, /@oracle\/suitecloud-cli/);
     assert.match(
       result.stderr,
-      /npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
+      /approve its install script: npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
     );
   });
 });

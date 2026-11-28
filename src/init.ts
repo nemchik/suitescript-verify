@@ -8,7 +8,7 @@ import {
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Config, insideProject, resultsDirKey } from "./config.ts";
-import { approveCliPostinstall } from "./doctor.ts";
+import { cliPostinstallApproval } from "./doctor.ts";
 import { UsageError } from "./shared.ts";
 
 /** The README shipped with the running package, wherever the package manager put it. */
@@ -106,7 +106,7 @@ export function init(
     `${results.ignoredNote}${created ? "Created" : "Kept"} ${envFile} and the folders ${dirs.map((dir) => shown(project, dir)).join(", ")}. No credentials were created.`,
     "",
     "To do (each step is yours, the maintainer's; suitescript-verify setup walks you through them at your own terminal):",
-    `1. Install the SuiteCloud CLI: npm install --save-dev @oracle/suitecloud-cli, then ${approveCliPostinstall}. Read Oracle's license and accept it yourself; this package never does.`,
+    `1. Install the SuiteCloud CLI: npm install --save-dev @oracle/suitecloud-cli, then approve its install script: ${cliPostinstallApproval}. Read Oracle's license and accept it yourself; this package never does.`,
     `2. Add ${local} to .gitignore before saving any value: it holds credentials.`,
     `3. Generate the private keys outside the repository. In a sandbox, in one visit, create the integration record, the runner's role (only its name and the id ${config.roleId}, assigned to yourself) and both certificate mappings: the SDF certificate to a role that can deploy, the runner certificate to the new role.`,
     `4. Save the account, client id, certificate ids, key paths and a passkey in ${local}. Setup is described in the installed package README: ${shown(project, readme)}`,

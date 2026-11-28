@@ -13,6 +13,7 @@ import {
   suggestedResultsDir,
 } from "./config.ts";
 import {
+  cliPostinstallApproval,
   formatChecks,
   inVerificationFolder,
   names,
@@ -64,8 +65,9 @@ Commands:
 Every command takes --dir <path> to move the verification folder (default verification).
 
 Probes run in a NetSuite sandbox only. The package never accepts Oracle's SuiteCloud license:
-install @oracle/suitecloud-cli in your project, approve its install script (npm install-scripts
-approve @oracle/suitecloud-cli, then npm rebuild @oracle/suitecloud-cli) and accept the license yourself.`;
+install @oracle/suitecloud-cli in your project, approve its install script
+(${cliPostinstallApproval})
+and accept the license yourself.`;
 
 const dirFlag = (args: string[]) => flagValue(args, "--dir");
 

@@ -12,12 +12,12 @@ import {
 } from "./config.ts";
 
 /**
- * Approving and rebuilding the SuiteCloud CLI runs its postinstall, which
+ * The commands that approve and run the SuiteCloud CLI's postinstall, which
  * shows Oracle's license and downloads the SDK jar. npm 12 blocks that script
  * until the person approves it; approving is theirs, like the license.
  */
-export const approveCliPostinstall =
-  "npm install-scripts approve @oracle/suitecloud-cli, then npm rebuild @oracle/suitecloud-cli (an npm without install-scripts already ran it during the install)";
+export const cliPostinstallApproval =
+  "npm install-scripts approve @oracle/suitecloud-cli, then npm rebuild @oracle/suitecloud-cli";
 
 /** Who does the next step. The maintainer's own steps are never an agent's. */
 export type Owner = "maintainer" | "agent";
@@ -169,7 +169,7 @@ export function runChecks(
       ),
     ),
     "maintainer",
-    `Run npm install --save-dev @oracle/suitecloud-cli, then ${approveCliPostinstall}. Read Oracle's license and accept it yourself. This package never accepts it.`,
+    `Run npm install --save-dev @oracle/suitecloud-cli, then approve its install script: ${cliPostinstallApproval}. Read Oracle's license and accept it yourself. This package never accepts it.`,
     "cli",
   );
 
@@ -189,7 +189,7 @@ export function runChecks(
     "The SuiteCloud SDK jar is downloaded",
     jarName !== "" && existsSync(join(sdkRoot, "cli", jarName)),
     "maintainer",
-    `The CLI's postinstall has not run: npm 12 blocks it until you approve it. In your project, run ${approveCliPostinstall}, and read and accept Oracle's license yourself when it asks. This package never accepts it. After upgrading the CLI, approve and rebuild again. A headless machine needs a desktop install, or the maintainer to accept the license first.`,
+    `The CLI's postinstall downloads the jar. Most likely it did not run: npm 12 blocks it until you approve its install script. In your project, run ${cliPostinstallApproval}, then read and accept Oracle's license yourself when it asks. This package never accepts it. After upgrading the CLI, approve and rebuild again. A headless machine needs a desktop install, or the maintainer to accept the license first.`,
   );
 
   add(

@@ -604,7 +604,7 @@ describe("setup", () => {
     );
     assert.match(
       result.stdout,
-      /npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
+      /approve its install script: npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
     );
     assert.match(result.stdout, /accept it yourself/);
     assert.doesNotMatch(result.stdout, /Step 2 of 8/);

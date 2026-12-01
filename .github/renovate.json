@@ -1,26 +1,10 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "baseBranchPatterns": ["$default"],
   "extends": [
-    "config:best-practices",
+    "github>nemchik/renovate-config",
     "config:js-lib",
-    "customManagers:biomeVersions",
-    "customManagers:githubActionsVersions",
-    ":automergeDigest",
-    ":automergeLinters",
-    ":automergePr",
-    ":automergeRequireAllStatusChecks",
-    ":automergeStableNonMajor",
-    ":automergeTesters",
-    ":automergeTypes",
-    ":disableRateLimiting",
-    ":enableVulnerabilityAlerts",
-    ":renovatePrefix"
+    ":disableRateLimiting"
   ],
-  "lockFileMaintenance": {
-    "automerge": true,
-    "enabled": true
-  },
   "packageRules": [
     {
       "description": "Runtime dependencies ship to consumers, so updating them releases a fix. Everything else is a chore.",

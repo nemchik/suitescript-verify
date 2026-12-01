@@ -54,7 +54,7 @@ Commands:
   passkey [--overwrite | --keep]       Generate the SuiteCloud passkey into .env.local
   env set NAME=value [--overwrite | --keep]
                                        Save a setting in .env.local
-  setup-ci                             Register the SDF credentials (account:setup:ci)
+  setup-ci                             Register the SDF login (account:setup:ci)
   deploy [--approved]                  Dry-run the runner deployment; --approved deploys, from your own terminal
   run <probe> [--param name=value ...] [--draft]              Run one RESTlet or Suitelet probe through the runner; --draft writes a results page
   cleanup [--approved]                 List what the runner id left in the sandbox; --approved empties the scratch area, switches the deployments off and the execution roles inactive (dry run without it)
@@ -346,7 +346,7 @@ const REPLACE_SDF_LOGIN = `Every project on this machine deploys with that login
 const SUITECLOUD_HINTS: [RegExp, string][] = [
   [
     /passkey cannot decrypt the credentials file/i,
-    "The SuiteCloud CLI keeps this machine's SDF logins in one file, encrypted with another passkey, usually the passkey of another project on this machine: every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. See \"Troubleshooting\" in the README.",
+    "The SuiteCloud CLI keeps this machine's SDF logins in one file under one passkey, and this project's passkey cannot decrypt it: it was most likely registered with another passkey, usually another project's on this machine, and every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. See \"Troubleshooting\" in the README.",
   ],
   [
     /'Bulk Manage Roles' permission/i,
@@ -471,7 +471,7 @@ async function setupCi(args: string[]): Promise<number> {
   ]);
   if (status === 0) {
     console.log(
-      `\nRegistered the SDF credentials with the SuiteCloud CLI.\n${CI_NOTES}`,
+      `\nRegistered the SDF login with the SuiteCloud CLI.\n${CI_NOTES}`,
     );
     return 0;
   }

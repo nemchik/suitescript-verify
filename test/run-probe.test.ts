@@ -544,7 +544,7 @@ describe("the SuiteCloud license", () => {
 });
 
 describe("setup-ci", () => {
-  it("registers the SDF credentials through the project's CLI", () => {
+  it("registers the SDF login through the project's CLI", () => {
     const p = project();
     const result = cli(p, ["setup-ci"]);
     assert.equal(result.status, 0, result.all);

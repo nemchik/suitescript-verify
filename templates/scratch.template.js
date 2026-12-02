@@ -169,7 +169,12 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
         finished =
           errors.length === 0
             ? { files, records }
-            : { error: errors.join("; "), files, records };
+            : {
+                error: errors.join("; "),
+                failed: errors.length,
+                files,
+                records,
+              };
         return finished;
       },
       context,
@@ -194,7 +199,13 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
         }
         return errors.length === 0
           ? { files, folders, records }
-          : { error: errors.join("; "), files, folders, records };
+          : {
+              error: errors.join("; "),
+              failed: errors.length,
+              files,
+              folders,
+              records,
+            };
       },
       /** Deletes scratch items older than the longest timeout plus the margin, read from the run's name or else the item's created date; never the marker file. Never throws; returns what it deleted. */
       sweep() {
@@ -215,7 +226,12 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
         }
         return errors.length === 0
           ? { files, records }
-          : { error: errors.join("; "), files, records };
+          : {
+              error: errors.join("; "),
+              failed: errors.length,
+              files,
+              records,
+            };
       },
     };
   };

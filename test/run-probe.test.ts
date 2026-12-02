@@ -1031,6 +1031,64 @@ describe("run", () => {
       );
     });
 
+    it("warns beside the output when the scratch cleanup or sweep failed, and says nothing when they went fine", () => {
+      const withScratch = (scratch: unknown) => {
+        const p = project();
+        withProbe(p, restlet);
+        p.script(...ok({ result: { ok: true }, scratch, version: "2026.2" }));
+        return cli(p, ["run", "one"]);
+      };
+      const failed = withScratch({
+        cleanup: {
+          error: "record 7: Error: locked",
+          failed: 2,
+          files: 1,
+          records: 0,
+        },
+        sweep: {
+          error: "file 9: Error: gone",
+          failed: 1,
+          files: 0,
+          records: 0,
+        },
+      });
+      assert.equal(failed.status, 0, failed.all);
+      assert.match(
+        failed.stdout,
+        /WARNING: the scratch cleanup after this run failed, so 2 scratch item\(s\) may still be in the sandbox \(record 7: Error: locked\)\. The next write run's sweep removes anything old enough, and `cleanup` removes the rest\./,
+      );
+      assert.match(
+        failed.stdout,
+        /WARNING: the scratch sweep before this run failed, so 1 scratch item\(s\) from earlier runs/,
+      );
+      // The report is a warning, never part of the printed output.
+      assert.doesNotMatch(failed.stdout, /"scratch"/);
+      const fine = withScratch({
+        cleanup: { files: 1, records: 2 },
+        sweep: { files: 0, records: 0 },
+      });
+      assert.equal(fine.status, 0, fine.all);
+      assert.doesNotMatch(fine.stdout, /WARNING|scratch/i);
+    });
+
+    it("puts the scratch warning beside a runner error too", () => {
+      const p = project();
+      withProbe(p, restlet);
+      p.script(
+        ...ok({
+          error: "the Suitelet host refused: boom",
+          scratch: { cleanup: { error: "record 7: locked", failed: 1 } },
+        }),
+      );
+      const result = cli(p, ["run", "one"]);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /The runner reported an error: .*boom/);
+      assert.match(
+        result.stderr,
+        /WARNING: the scratch cleanup after this run failed/,
+      );
+    });
+
     it("prints and records only the levels of the keys the probe's role holds, with level names", () => {
       const p = project();
       withProbe(
@@ -1712,17 +1770,22 @@ describe("RESTlet probes that return a Promise", () => {
   };
   const asked = { probe: "one" };
 
-  it("refuses to run a probe flagged as writing directly in the runner, running nothing", () => {
+  it("refuses to run a probe listed as running behind a slot directly in the runner, running nothing", () => {
     const p = project();
     write(p.dir, "verification/probes/one.js", probeSource(restlet));
     assert.equal(cli(p, ["deploy"]).status, 0);
-    // A hand-made entry: the generator never puts a writing probe in the runner's own list.
+    // A hand-made pair of entries: the generator never lists a probe both as the runner's own and as running behind a slot.
     const source = calls(p)
       .runner.join("")
       .replace(
         "const probes = new Map([",
-        'const probes = new Map([["bad", [0, [], true]],',
+        'const probes = new Map([["bad", [0, []]],',
+      )
+      .replace(
+        "const suitelets = new Map(\n    [",
+        'const suitelets = new Map(\n    [["bad", [], "slot", false, []],',
       );
+    assert.match(source, /\["bad", \[\], "slot"/);
     let ran = 0;
     const runner = load<Runner>(source, sandbox, {}, { run: () => ran++ });
     const answer = runner.post({ probe: "bad" }) as Answer;
@@ -2028,6 +2091,7 @@ describe("the runner's copies of the hosts' shared helpers", () => {
     "lostAwait",
     "rejection",
     "usageEntry",
+    "heldLevel",
   ]) {
     it(`keeps ${name} identical in the runner and the shared module`, () => {
       assert.equal(
@@ -2593,6 +2657,57 @@ describe("Suitelet probes", () => {
             JSON.stringify(permissions),
           );
         }
+      });
+
+      it("passes on the scratch report the host answered with, for a wrapped answer, an own one and a refused one, keeping only whole counts and a cut error", () => {
+        const p = project();
+        const report = {
+          cleanup: { error: "x".repeat(900), failed: 2, files: 1, records: 3 },
+          secret: "dropped",
+          sweep: { failed: -1, files: 0, records: 0, token: "dropped" },
+        };
+        const kept = {
+          cleanup: { error: "x".repeat(500), failed: 2, files: 1, records: 3 },
+          sweep: { files: 0, records: 0 },
+        };
+        const answers = [
+          {
+            body: JSON.stringify({ result: 1, scratch: report }),
+            code: 200,
+            headers: wrapped,
+          },
+          {
+            body: "hi",
+            code: 200,
+            headers: {
+              "content-type": "text/plain",
+              "x-ssv-mode": "own",
+              "x-ssv-scratch": JSON.stringify(report),
+            },
+          },
+          {
+            body: JSON.stringify({ error: "refused", scratch: report }),
+            code: 200,
+            headers: wrapped,
+          },
+          {
+            body: JSON.stringify({ result: 1, scratch: "nope" }),
+            code: 200,
+            headers: wrapped,
+          },
+        ];
+        const runner = load<Runner>(
+          deployAll(p),
+          sandbox,
+          { requestSuitelet: () => answers.shift() },
+          { run: () => "restlet" },
+        );
+        const scratchOf = () =>
+          (runner.post({ probe: "both" }) as { scratch?: unknown }).scratch;
+        assert.deepEqual(scratchOf(), kept);
+        assert.deepEqual(scratchOf(), kept);
+        assert.deepEqual(scratchOf(), kept);
+        assert.equal(scratchOf(), undefined);
       });
 
       it("keeps an UNREADABLE reason, as the host found it", () => {
@@ -3301,13 +3416,37 @@ describe("Suitelet probes", () => {
 
       it("reports the role's level for each key the probe declares, read with getPermission", () => {
         const p = project();
-        const host = hostAs(p, 1, { LIST_CUSTJOB: 1 });
+        const host = hostAs(p, 1, { LIST_CUSTJOB: 1, LIST_EMPLOYEE: 1 });
         const answer = call(host, { probe: "two" });
         assert.deepEqual(answer.permissions, {
           LIST_CUSTJOB: "VIEW",
-          LIST_EMPLOYEE: "NONE",
+          LIST_EMPLOYEE: "VIEW",
         });
         assert.equal(answer.result, "ok");
+      });
+
+      it("refuses when the role it runs under does not hold the set at the declared levels, running nothing", () => {
+        const p = project();
+        let ran = 0;
+        const levels: Record<string, number>[] = [
+          {},
+          { LIST_CUSTJOB: 1 },
+          { LIST_CUSTJOB: 1, LIST_EMPLOYEE: 2 },
+        ];
+        for (const held of levels) {
+          const answer = call(
+            hostAs(p, 1, held, () => ran++),
+            {
+              probe: "two",
+            },
+          );
+          assert.match(
+            String(answer.error),
+            /does not hold LIST_\w+ at VIEW, so it is not the probe's execution role/,
+          );
+          assert.ok(answer.permissions);
+        }
+        assert.equal(ran, 0);
       });
 
       it("reports no levels for a probe that declares nothing", () => {
@@ -3316,7 +3455,7 @@ describe("Suitelet probes", () => {
         assert.deepEqual(answer.permissions, {});
       });
 
-      it("reports a level it cannot read as it found it, never throwing", () => {
+      it("reports a level it cannot read as it found it in a refusal, never throwing", () => {
         const p = project();
         write(
           p.dir,
@@ -3340,7 +3479,9 @@ describe("Suitelet probes", () => {
           },
           { run: () => "ok" },
         );
-        assert.deepEqual(call(host, { probe: "two" }).permissions, {
+        const answer = call(host, { probe: "two" });
+        assert.match(String(answer.error), /does not hold LIST_CUSTJOB/);
+        assert.deepEqual(answer.permissions, {
           LIST_CUSTJOB: "UNREADABLE: SSS_X: bad key",
         });
       });

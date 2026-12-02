@@ -221,13 +221,14 @@ async function deploy(args: string[]): Promise<number> {
 
 /**
  * The reserved emptying action: the runner has its scratch-only slot delete
- * every scratch record and file. Throws a UsageError when it cannot say it did.
+ * every scratch record and file. Throws a UsageError when it cannot say it did
+ * (`cleanup` warns and goes on to switch everything off).
  */
 async function emptyScratch(config: Config) {
   const creds = requireSandbox(config);
   const failure = (why: string) =>
     new UsageError(
-      `Could not empty the scratch area (${why}), so nothing was switched off. The deployed runner may predate this cleanup or may already be off: run deploy --approved, then cleanup --approved again.`,
+      `Could not empty the scratch area (${why}). The deployed runner may predate this cleanup or may already be off.`,
     );
   let text: string;
   try {
@@ -276,7 +277,17 @@ async function cleanup(args: string[]): Promise<number> {
       ? `\n${formatFootprint(config, found)}\n`
       : "\nCould not read the runner's footprint with object:list and file:list (check the SDF login with doctor).\n",
   );
-  if (approved) await emptyScratch(config);
+  if (approved) {
+    try {
+      await emptyScratch(config);
+    } catch (error) {
+      if (!(error instanceof UsageError)) throw error;
+      // A runner that cannot empty the area must still be switched off.
+      console.log(
+        `WARNING: ${error.message} Scratch items may remain (the inventory above lists what it could read); delete them yourself. Switching the deployments off anyway.\n`,
+      );
+    }
+  }
   buildRunner(config, false);
   return runSuitecloud(config, [
     "project:deploy",

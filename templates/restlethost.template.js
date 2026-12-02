@@ -72,9 +72,11 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
   const {
     findLostAwait,
     isThenable,
+    levelRefusal,
     levelsFor,
     lostAwait,
     rejection,
+    slotMismatch,
     usageEntry,
   } = shared;
 
@@ -89,27 +91,13 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
       const [probe, declared, set, keys, writing] = entry;
       const slot = String(body.slot === undefined ? "" : body.slot);
       if (slots.get(slot.toLowerCase()) !== set) {
-        return {
-          error:
-            "refused: the probe's set of permissions does not match the slot it was reached through",
-        };
+        return slotMismatch();
       }
       const checked = checkParams(body, declared);
       if (checked.error) return { error: checked.error };
-      // The slot name comes from the request, so the role itself is checked
-      // too: it must hold each permission of the set at the level it declares.
       const levels = levelsFor(keys);
-      const lacking = set
-        .split(",")
-        .filter(Boolean)
-        .map((entry) => entry.split(":"))
-        .find(([key, level]) => levels[key] !== level);
-      if (lacking !== undefined) {
-        return {
-          error: `refused: the role this host runs under does not hold ${lacking[0]} at ${lacking[1]}, so it is not the probe's execution role`,
-          permissions: levels,
-        };
-      }
+      const refusal = levelRefusal(set, levels);
+      if (refusal !== undefined) return refusal;
       let area;
       let swept;
       if (writing) {

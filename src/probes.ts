@@ -92,27 +92,51 @@ export const maxTimeoutSeconds = 300;
  */
 export const suiteletMaxTimeoutSeconds = 45;
 
-/** Whether a declared `@scriptType` is Suitelet, in any case. */
-const isSuiteletType = (scriptType: string) =>
-  scriptType.toLowerCase() === "suitelet";
+/** What a probe's `@timeout` and its timeout message depend on: where the probe runs. */
+type Route = {
+  /** The most seconds `@timeout` may declare: NetSuite cuts the probe off there. */
+  ceiling: number;
+  /** The kind of probe, as a timeout message names it. */
+  label: string;
+  /** Why the ceiling is what it is, when it is below the usual one. */
+  why: string;
+};
+
+/** The parts of a probe that decide where it runs; `parseTimeout` needs them before the probe exists. */
+type Placement = Pick<Probe, "permissions" | "scriptType" | "writes">;
 
 /**
- * The most `@timeout` may declare for a declared `@scriptType`: NetSuite cuts
- * the probe off there. It takes the tag's text, since `parseTimeout` runs before
- * the probe exists.
+ * Where a probe runs decides its ceiling and how to word it: a Suitelet probe
+ * and a RESTlet probe reached through a slot (it declares a permission or
+ * `@writes`) go through requestSuitelet and requestRestlet; any other RESTlet
+ * probe runs in the runner itself.
  */
-export const timeoutCeiling = (scriptType: string, throughSlot = false) =>
-  isSuiteletType(scriptType) ||
-  (throughSlot && scriptType.toLowerCase() === "restlet")
-    ? suiteletMaxTimeoutSeconds
-    : maxTimeoutSeconds;
+export const routeOf = (probe: Placement): Route => {
+  if (isSuitelet(probe)) {
+    return {
+      ceiling: suiteletMaxTimeoutSeconds,
+      label: "a Suitelet probe",
+      why: " for a Suitelet probe, since requestSuitelet gave up at about 45 seconds in a sandbox at 2026.2",
+    };
+  }
+  if (isRestletHosted(probe)) {
+    return {
+      ceiling: suiteletMaxTimeoutSeconds,
+      label: "a RESTlet probe that declares a permission or @writes",
+      why: " for a RESTlet probe that declares a permission or @writes, since it runs through requestSuitelet and requestRestlet, which gave up at about 45 and 46 seconds in a sandbox at 2026.2",
+    };
+  }
+  return { ceiling: maxTimeoutSeconds, label: "a RESTlet probe", why: "" };
+};
+
+/** The most seconds this probe's `@timeout` may declare. */
+export const timeoutCeiling = (probe: Placement) => routeOf(probe).ceiling;
 
 function parseTimeout(
   block: string,
-  scriptType: string,
-  throughSlot: boolean,
+  probe: Placement,
 ): Pick<Probe, "timeoutProblems" | "timeoutSeconds"> {
-  const ceiling = timeoutCeiling(scriptType, throughSlot);
+  const { ceiling, why } = routeOf(probe);
   const fallback = Math.min(defaultTimeoutSeconds, ceiling);
   const values = [
     ...block.matchAll(/^[ \t]*\*?[ \t]*@timeout\b[ \t]*(.*)$/gm),
@@ -128,11 +152,6 @@ function parseTimeout(
   if (more.length > 0) return problem("@timeout is declared more than once");
   const seconds = /^[0-9]+$/.test(value) ? Number(value) : Number.NaN;
   if (!(seconds >= 1 && seconds <= ceiling)) {
-    const why = isSuiteletType(scriptType)
-      ? " for a Suitelet probe, since requestSuitelet gave up at about 45 seconds in a sandbox at 2026.2"
-      : ceiling === suiteletMaxTimeoutSeconds
-        ? " for a RESTlet probe that declares a permission or @writes, since it runs through requestSuitelet and requestRestlet, which gave up at about 45 and 46 seconds in a sandbox at 2026.2"
-        : "";
     return problem(
       `@timeout "${value}" must be a whole number of seconds from 1 to ${ceiling}${why}: @timeout <seconds>`,
     );
@@ -232,11 +251,11 @@ export function parseProbe(
   return {
     ...parseParams(block),
     ...permissions,
-    ...parseTimeout(
-      block,
+    ...parseTimeout(block, {
+      permissions: permissions.permissions,
       scriptType,
-      needsExecutionRole(permissions.permissions, tags("writes").length > 0),
-    ),
+      writes: tags("writes").length > 0,
+    }),
     imports: probeImports(source),
     scriptType,
     slug,
@@ -258,32 +277,29 @@ export function listProbes(
     .map((slug) => parseProbe(slug, read(join(dir, `${slug}.js`)), extraTags));
 }
 
-export const isRestlet = (probe: Probe) =>
+/** Whether a declared `@scriptType` is Suitelet, in any case. */
+const isSuiteletType = (scriptType: string) =>
+  scriptType.toLowerCase() === "suitelet";
+
+export const isRestlet = (probe: Pick<Probe, "scriptType">) =>
   probe.scriptType.toLowerCase() === "restlet";
 
 /** A Suitelet probe runs in the Suitelet host, which the runner calls. */
-export const isSuitelet = (probe: Probe) => isSuiteletType(probe.scriptType);
+export const isSuitelet = (probe: Pick<Probe, "scriptType">) =>
+  isSuiteletType(probe.scriptType);
 
 /** Whether a probe that declares these permissions and `@writes` runs under an execution role: it declares a permission or writes (every writing probe holds the scratch permissions). */
 export const needsExecutionRole = (
-  permissions: readonly unknown[],
-  writes: boolean,
-) => permissions.length > 0 || writes;
+  probe: Pick<Probe, "permissions" | "writes">,
+) => probe.permissions.length > 0 || probe.writes;
 
 /** A RESTlet probe that declares a permission, or `@writes` with or without one: it runs in the RESTlet host, reached through its set's Suitelet slot. */
-export const isRestletHosted = (probe: Probe) =>
-  isRestlet(probe) && needsExecutionRole(probe.permissions, probe.writes);
+export const isRestletHosted = (probe: Placement) =>
+  isRestlet(probe) && needsExecutionRole(probe);
 
 /** A probe that goes through a Suitelet host slot: a Suitelet probe, or a RESTlet probe that declares a permission or `@writes`. */
 export const needsSlot = (probe: Probe) =>
   isSuitelet(probe) || isRestletHosted(probe);
-
-/** The most seconds this probe's `@timeout` may declare. */
-export const timeoutCeilingOf = (probe: Probe) =>
-  timeoutCeiling(
-    probe.scriptType,
-    needsExecutionRole(probe.permissions, probe.writes),
-  );
 
 /** A probe the runner can run, itself or through a script host. */
 export const isRunnable = (probe: Probe) =>

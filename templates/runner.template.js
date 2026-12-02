@@ -33,7 +33,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   runtime,
   https /*PROBE_NAMES*/,
 ) => {
-  /** Each probe the runner runs itself: its module, its parameters and whether it writes or declares a permission (never true: such a probe goes through its slot, and the runner refuses to run one directly). */
+  /** Each probe the runner runs itself: its module and its parameters. A probe that writes or declares a permission is never here: it goes through its slot. */
   const probes = new Map([
     /*PROBE_ENTRIES*/
   ]);
@@ -224,6 +224,8 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
 
   /** The USAGE header's name, lower-cased: the host's reading for an `own` answer. */
   const USAGE = "x-ssv-usage";
+  /** The SCRATCH header's name, lower-cased: the scratch area's sweep and cleanup report for an `own` answer. */
+  const SCRATCH = "x-ssv-scratch";
   /** The PERMISSIONS header's name, lower-cased: the execution role's levels for an `own` answer. */
   const PERMISSIONS = "x-ssv-permissions";
 
@@ -249,6 +251,51 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       }
     }
     return Object.keys(levels).length > 0 ? levels : undefined;
+  };
+
+  /**
+   * One report of the scratch area (`{ files, records, failed?, error? }`) as
+   * the host gave it: each count only as a whole number, `error` as text cut
+   * short, anything else dropped. The CLI applies the same rule (`readScratch`
+   * in `src/scratch.ts`).
+   */
+  const scratchReport = (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return undefined;
+    }
+    const report = {};
+    for (const key of ["failed", "files", "records"]) {
+      const count = value[key];
+      if (Number.isInteger(count) && count >= 0) report[key] = count;
+    }
+    if (typeof value.error === "string") report.error = cut(value.error);
+    return report;
+  };
+
+  /** The scratch area's `{ cleanup, sweep }` from the host, each an allowlisted report, or undefined when there is none. */
+  const hostScratch = (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return undefined;
+    }
+    const report = {};
+    for (const key of ["cleanup", "sweep"]) {
+      const one = scratchReport(value[key]);
+      if (one) report[key] = one;
+    }
+    return Object.keys(report).length > 0 ? report : undefined;
+  };
+
+  /** The scratch report from the host's X-SSV-Scratch header (an `own` answer), or undefined. */
+  const headerScratch = (headers) => {
+    const key = Object.keys(headers).find(
+      (name) => name.toLowerCase() === SCRATCH,
+    );
+    if (key === undefined) return undefined;
+    try {
+      return hostScratch(JSON.parse([].concat(headers[key])[0]));
+    } catch (_) {
+      return undefined;
+    }
   };
 
   /** The levels from the host's X-SSV-Permissions header (an `own` answer), or undefined. */
@@ -320,8 +367,9 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       ...(restletReading ? { "RESTlet host": restletReading } : {}),
       RESTlet: usageEntry(before, after),
     });
-    const failWithUsage = (error, reading, restletReading) => ({
+    const failWithUsage = (error, reading, restletReading, scratch) => ({
       error,
+      ...(scratch ? { scratch } : {}),
       usage: usageOf(reading, restletReading),
     });
     const status = reply ? reply.code : undefined;
@@ -334,10 +382,12 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       markerKey === undefined ? undefined : [].concat(headers[markerKey])[0];
     if (marker === "own") {
       const levels = headerLevels(headers, allowed);
+      const scratch = headerScratch(headers);
       return {
         probe: name,
         ...(levels ? { permissions: levels } : {}),
         response: ownResponse(status, headers, text),
+        ...(scratch ? { scratch } : {}),
         scriptType,
         usage: usageOf(headerUsage(headers)),
         version: String(runtime.version),
@@ -371,13 +421,16 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
         `the Suitelet host refused: ${cut(answer.error)}`,
         hostReading(answer.usage),
         hostReading(answer.restletUsage),
+        hostScratch(answer.scratch),
       );
     }
     const levels = hostLevels(answer.permissions, allowed);
+    const scratch = hostScratch(answer.scratch);
     return {
       probe: name,
       ...(levels ? { permissions: levels } : {}),
       result: answer.result,
+      ...(scratch ? { scratch } : {}),
       scriptType,
       usage: usageOf(
         hostReading(answer.usage),
@@ -608,7 +661,9 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
           suitelet[3],
         );
       }
-      if (entry[2] === true) {
+      // The backstop: a name that is also listed as running behind a slot
+      // is a probe that writes or declares a permission, so it never runs here.
+      if (suitelet) {
         return {
           error:
             "refused: a probe that writes or declares a permission runs only through its execution role's slot, never directly in the runner",

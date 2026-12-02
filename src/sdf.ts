@@ -16,7 +16,6 @@ import {
   isSuitelet,
   isWriting,
   listProbes,
-  needsExecutionRole,
   needsSlot,
   type Probe,
   type ProbePermission,
@@ -216,12 +215,8 @@ function generateScripts(
       .map((probe) => probe.slug)
       .sort()
       .join(",");
-  // The runner's own probes never run under an execution role (a permission of any level, VIEW included, or `@writes` puts one there): the flag is there so it can refuse one that does.
-  const runner = generateScript(
-    restlets,
-    template("runner.template.js"),
-    (probe) => [needsExecutionRole(probe.permissions, probe.writes)],
-  )
+  // The runner's own probes never run under an execution role: a permission of any level, VIEW included, or `@writes` sends a probe behind a slot.
+  const runner = generateScript(restlets, template("runner.template.js"))
     .replace(
       "/*SUITELET_ENTRIES*/",
       hostedEntries([...suitelets, ...forwarded], slotOf, runnerId),

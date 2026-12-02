@@ -12,18 +12,16 @@ import {
 import {
   anchored,
   differingPaths,
-  isRestletHosted,
   isRunnable,
   isSlug,
-  isSuitelet,
   listDifferences,
   listProbes,
   type Probe,
   read,
   readExpect,
+  routeOf,
   sortKeys,
   tagProblems,
-  timeoutCeilingOf,
 } from "./probes.ts";
 import {
   ownResponse,
@@ -32,6 +30,7 @@ import {
 } from "./response.ts";
 import { resultsDraft } from "./results.ts";
 import { permissionSet, readLevels } from "./roles.ts";
+import { readScratch, scratchWarnings } from "./scratch.ts";
 import {
   type Creds,
   positionals,
@@ -125,7 +124,7 @@ export const graceSeconds = 15;
 
 /** Whether a probe's limit is the most its script type allows, where NetSuite answers itself. */
 const atCeiling = (probe: Probe) =>
-  probe.timeoutSeconds >= timeoutCeilingOf(probe);
+  probe.timeoutSeconds >= routeOf(probe).ceiling;
 
 /** How long the CLI waits for a probe, in seconds: its limit, plus the grace at its ceiling. */
 export const secondsToWait = (probe: Probe) =>
@@ -135,8 +134,8 @@ export const secondsToWait = (probe: Probe) =>
 export const timedOutMessage = (probe: Probe) =>
   `${probe.slug} timed out after ${secondsToWait(probe)} seconds, so there is no result. It may still be running in NetSuite. ${
     atCeiling(probe)
-      ? `Its limit is the most ${isSuitelet(probe) ? "a Suitelet probe" : isRestletHosted(probe) ? "a RESTlet probe that declares a permission or @writes" : "a RESTlet probe"} allows: split it, or narrow what it reads.`
-      : `To give it more time, declare @timeout <seconds> (up to ${timeoutCeilingOf(probe)}) in its JSDoc block.`
+      ? `Its limit is the most ${routeOf(probe).label} allows: split it, or narrow what it reads.`
+      : `To give it more time, declare @timeout <seconds> (up to ${routeOf(probe).ceiling}) in its JSDoc block.`
   }`;
 
 /** Raised when the runner did not answer within the probe's time limit. */
@@ -356,6 +355,7 @@ export async function runProbe(
     permissions?: Record<string, string>;
     response?: unknown;
     result?: unknown;
+    scratch?: unknown;
     usage?: unknown;
     version?: string;
   };
@@ -365,6 +365,9 @@ export async function runProbe(
     throw new UsageError("The runner's answer was not JSON.");
   }
   const usage: Usage | undefined = readUsage(body.usage);
+  // A failed scratch cleanup or sweep is a warning beside the output, never part of it.
+  const scratchNotes = scratchWarnings(readScratch(body.scratch));
+  delete body.scratch;
   if (body.error) {
     // The usage and any governance warning go beside the error, already scrubbed with the rest.
     const warning = governanceWarning(usage);
@@ -373,6 +376,7 @@ export async function runProbe(
         `The runner reported an error: ${body.error}`,
         ...(usage ? [`Usage: ${JSON.stringify(usage)}`] : []),
         ...(warning ? [warning] : []),
+        ...scratchNotes,
       ].join("\n"),
     );
   }
@@ -391,6 +395,7 @@ export async function runProbe(
   console.log(JSON.stringify(sortKeys(body), null, 2));
   const warning = governanceWarning(usage);
   if (warning) console.log(`\n${warning}`);
+  for (const note of scratchNotes) console.log(`\n${note}`);
 
   let status = 0;
   const expected = readExpect(probe.slug, config.probesDir);

@@ -71,7 +71,8 @@ fs.writeFileSync(path.join(dir, "calls.json"), JSON.stringify({
   runner: read2("restlet.js"),
   scratch: read2("scratch.js"),
   suitelet: read2("suitelet.js"),
-}));`;
+}));
+process.exit(Number(process.env.FAKE_DEPLOY_STATUS || 0));`;
 
 type Project = {
   dir: string;
@@ -150,12 +151,11 @@ function cli(
 }
 
 /** Runs the command at a fake terminal that types CLEANUP. */
-const approvedCleanup = (p: Project) =>
-  cli(
-    p,
-    ["cleanup", "--approved"],
-    fakeTerminal(["CLEANUP"], { NODE_OPTIONS: p.env.NODE_OPTIONS ?? "" }),
-  );
+const approvedCleanup = (p: Project, extra: Record<string, string> = {}) =>
+  cli(p, ["cleanup", "--approved"], {
+    ...fakeTerminal(["CLEANUP"], { NODE_OPTIONS: p.env.NODE_OPTIONS ?? "" }),
+    ...extra,
+  });
 
 const calls = (p: Project) =>
   JSON.parse(readFileSync(join(p.dir, "calls.json"), "utf8")) as {
@@ -201,16 +201,49 @@ describe("cleanup's emptying action", () => {
     assert.deepEqual(calls(p).args, ["project:deploy", "--dryrun"]);
   });
 
-  it("stops before switching anything off when the runner cannot empty the area", () => {
+  it("warns, then still switches everything off, when the runner cannot empty the area (a runner that predates the action)", () => {
     const p = project();
     p.script({
       restlet: { body: { error: "unknown probe", known: [] }, status: 200 },
       token,
     });
     const result = approvedCleanup(p);
+    // The exit status is the switch-off deploy's: the warning alone does not fail the command.
+    assert.equal(result.status, 0, result.all);
+    assert.match(
+      result.stdout,
+      /WARNING: Could not empty the scratch area \(.*unknown probe.*\)\. .*Scratch items may remain \(the inventory above lists what it could read\).*Switching the deployments off anyway\./s,
+    );
+    assert.deepEqual(calls(p).args, ["project:deploy"]);
+  });
+
+  it("warns, then switches everything off, when the emptying action reports a failure", () => {
+    const p = project();
+    p.script({
+      restlet: {
+        body: { emptyScratch: { error: "file 5: Error: locked", failed: 1 } },
+        status: 200,
+      },
+      token,
+    });
+    const result = approvedCleanup(p);
+    assert.equal(result.status, 0, result.all);
+    assert.match(
+      result.stdout,
+      /WARNING: Could not empty .*file 5: Error: locked/,
+    );
+    assert.deepEqual(calls(p).args, ["project:deploy"]);
+  });
+
+  it("exits non-zero only when the switch-off deploy itself fails", () => {
+    const p = project();
+    p.script({
+      restlet: { body: { error: "unknown probe", known: [] }, status: 200 },
+      token,
+    });
+    const result = approvedCleanup(p, { FAKE_DEPLOY_STATUS: "1" });
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /Could not empty the scratch area/);
-    assert.equal(existsSync(join(p.dir, "calls.json")), false);
+    assert.match(result.stdout, /WARNING: Could not empty/);
   });
 
   it("deletes every scratch record and file in the scratch-only slot, and refuses every other slot", () => {

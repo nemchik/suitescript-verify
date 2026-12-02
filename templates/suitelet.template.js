@@ -214,9 +214,11 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
   const {
     findLostAwait,
     isThenable,
+    levelRefusal,
     levelsFor,
     lostAwait,
     rejection,
+    slotMismatch,
     usageEntry,
   } = shared;
   /** The deployment this request reached, lower case, as `runtime.getCurrentScript().deploymentId` names it. */
@@ -348,10 +350,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
         const [declared, set] = forwarded;
         const slot = currentSlot();
         if (slots.get(slot) !== set) {
-          return answer(response, {
-            error:
-              "refused: the probe's set of permissions does not match the slot it was reached through",
-          });
+          return answer(response, slotMismatch());
         }
         const checked = checkParams(sent.params, declared);
         if (checked.error) return answer(response, { error: checked.error });
@@ -366,13 +365,16 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
       }
       const [probe, declared, set, keys, writing] = entry;
       if (slots.get(currentSlot()) !== set) {
-        return answer(response, {
-          error:
-            "refused: the probe's set of permissions does not match the slot it was reached through",
-        });
+        return answer(response, slotMismatch());
       }
       const checked = checkParams(sent.params, declared);
       if (checked.error) return answer(response, { error: checked.error });
+      // The slot name comes from the request, so the role itself is checked
+      // too, before anything is written: it must hold each permission of the
+      // set at exactly the level it declares.
+      const levels = levelsFor(keys);
+      const refusal = levelRefusal(set, levels);
+      if (refusal !== undefined) return answer(response, refusal);
       let area;
       let swept;
       if (writing) {
@@ -386,7 +388,6 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
         }
       }
       const recorded = recorder();
-      const levels = levelsFor(keys);
       const view = Object.freeze({
         method: request.method,
         parameters: Object.freeze({ ...checked.params }),
@@ -447,6 +448,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
                 }
               : {
                   error: lostAwait(lost),
+                  ...(scratchReport ? { scratch: scratchReport } : {}),
                 },
           );
         };

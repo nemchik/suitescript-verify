@@ -46,8 +46,8 @@ const byKey = (a: ProbePermission, b: ProbePermission) =>
 /**
  * The permissions a probe runs with: what it declares plus, for a writing
  * probe, FULL on the scratch area (which wins over a lower level it declares
- * for the same key), sorted by key. This is the one place a later ticket adds
- * to a probe's set.
+ * for the same key), sorted by key. Every set a role is written for or a host checks
+ * comes from here, so the scratch permissions are added in this one place.
  */
 export function permissionSet(
   probe: Pick<Probe, "permissions" | "writes">,

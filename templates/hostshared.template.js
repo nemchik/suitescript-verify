@@ -116,12 +116,38 @@ define(["N/runtime"], (runtime) => {
     return levels;
   };
 
+  /** The refusal both hosts give when a probe's set of permissions is not the one its slot holds. */
+  const slotMismatch = () => ({
+    error:
+      "refused: the probe's set of permissions does not match the slot it was reached through",
+  });
+  /**
+   * The refusal for a role that does not hold each permission of the probe's
+   * set (`KEY:LEVEL,...`) at exactly the declared level, or undefined when it
+   * does. The slot name comes from the request, so both hosts check the role
+   * itself too: it must be the probe's execution role.
+   */
+  const levelRefusal = (set, levels) => {
+    const lacking = set
+      .split(",")
+      .filter(Boolean)
+      .map((entry) => entry.split(":"))
+      .find(([key, level]) => levels[key] !== level);
+    if (lacking === undefined) return undefined;
+    return {
+      error: `refused: the role this host runs under does not hold ${lacking[0]} at ${lacking[1]}, so it is not the probe's execution role`,
+      permissions: levels,
+    };
+  };
+
   return {
     findLostAwait,
     isThenable,
+    levelRefusal,
     levelsFor,
     lostAwait,
     rejection,
+    slotMismatch,
     usageEntry,
   };
 });

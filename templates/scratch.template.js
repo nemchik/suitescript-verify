@@ -136,10 +136,12 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
       ["name", "startswith", start],
     ];
     /**
-     * Whether a sweep spares an item: one not old enough. The age is read from
-     * a run's name; an item not named like a run's falls back to its created
-     * date (which the account formats, so one that cannot be read is spared,
-     * and a day is added for the time zone).
+     * Whether a sweep spares an item: one not old enough. The rule: an item
+     * named like a run goes once it is older than the longest timeout plus the
+     * margin, by the time in its name. An item not named like a run (rare: the
+     * README tells authors to use the prefix) is judged by its created date,
+     * and a day of slack is added, because the account's date format and time
+     * zone are unknown here; a date that cannot be read spares the item.
      */
     const spared = (item) => {
       const match = NAME.exec(item.name);

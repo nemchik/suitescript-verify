@@ -20,7 +20,7 @@ export const scratchFolderName = "scratch";
  */
 export const scratchMarkerFile = "readme.txt";
 
-/** The permission key a role needs for the File Cabinet folder: Documents and Files (the permission list has no per-folder key). */
+/** The permission key a role needs for the File Cabinet folder: Documents and Files (no per-folder key was found in the permission list; unverified). */
 export const scratchFolderPermissionKey = "LIST_FILECABINET";
 
 /** The permissions every writing probe's set holds, whatever it declares: FULL on the scratch record type and the scratch folder. */
@@ -52,7 +52,7 @@ const count = (value: unknown) =>
     ? value
     : undefined;
 
-const readReport = (value: unknown): ScratchReport | undefined => {
+export const readReport = (value: unknown): ScratchReport | undefined => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined;
   }

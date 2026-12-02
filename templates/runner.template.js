@@ -443,7 +443,9 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   /**
    * What the deploy baked in: the package version, the build fingerprint (a
    * hash of the generated scripts and probes, shared with the host), every
-   * probe and each permission written to the runner's role.
+   * probe and the permissions the deploy wrote to the runner's own role (the
+   * token-login and REST web services ones). A probe's permissions are never
+   * written there: they go to its execution role.
    */
   const deployment = {
     build: "%%BUILD%%",

@@ -101,18 +101,18 @@ const isSuiteletType = (scriptType: string) =>
  * the probe off there. It takes the tag's text, since `parseTimeout` runs before
  * the probe exists.
  */
-export const timeoutCeiling = (scriptType: string, hasPermission = false) =>
+export const timeoutCeiling = (scriptType: string, throughSlot = false) =>
   isSuiteletType(scriptType) ||
-  (hasPermission && scriptType.toLowerCase() === "restlet")
+  (throughSlot && scriptType.toLowerCase() === "restlet")
     ? suiteletMaxTimeoutSeconds
     : maxTimeoutSeconds;
 
 function parseTimeout(
   block: string,
   scriptType: string,
-  hasPermission: boolean,
+  throughSlot: boolean,
 ): Pick<Probe, "timeoutProblems" | "timeoutSeconds"> {
-  const ceiling = timeoutCeiling(scriptType, hasPermission);
+  const ceiling = timeoutCeiling(scriptType, throughSlot);
   const fallback = Math.min(defaultTimeoutSeconds, ceiling);
   const values = [
     ...block.matchAll(/^[ \t]*\*?[ \t]*@timeout\b[ \t]*(.*)$/gm),
@@ -265,14 +265,16 @@ export const isRestlet = (probe: Probe) =>
 export const isSuitelet = (probe: Probe) => isSuiteletType(probe.scriptType);
 
 /** Whether a probe that declares these permissions and `@writes` runs under an execution role: it declares a permission or writes (every writing probe holds the scratch permissions). */
-const needsExecutionRole = (permissions: readonly unknown[], writes: boolean) =>
-  permissions.length > 0 || writes;
+export const needsExecutionRole = (
+  permissions: readonly unknown[],
+  writes: boolean,
+) => permissions.length > 0 || writes;
 
-/** A RESTlet probe that declares a permission or writes (`@writes`): it runs in the RESTlet host, reached through its set's Suitelet slot. */
+/** A RESTlet probe that declares a permission, or `@writes` with or without one: it runs in the RESTlet host, reached through its set's Suitelet slot. */
 export const isRestletHosted = (probe: Probe) =>
   isRestlet(probe) && needsExecutionRole(probe.permissions, probe.writes);
 
-/** A probe that goes through a Suitelet host slot: a Suitelet probe, or a RESTlet probe with a permission. */
+/** A probe that goes through a Suitelet host slot: a Suitelet probe, or a RESTlet probe that declares a permission or `@writes`. */
 export const needsSlot = (probe: Probe) =>
   isSuitelet(probe) || isRestletHosted(probe);
 

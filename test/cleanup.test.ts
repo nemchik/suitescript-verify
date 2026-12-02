@@ -523,29 +523,6 @@ describe("doctor's footprint lines", () => {
       answer: {
         body: {
           items: [
-            {
-              isinactive: "T",
-              scriptid: `CUSTOMROLE_${runnerId.toUpperCase()}_0123ABCD`,
-            },
-            {
-              isinactive: "T",
-              scriptid: `CUSTOMROLE_${runnerId.toUpperCase()}_89ABCDEF`,
-            },
-            {
-              isinactive: "F",
-              scriptid: `CUSTOMROLE_${runnerId.toUpperCase()}_FFFFFFFF`,
-            },
-            { isinactive: "T", scriptid: "CUSTOMROLE_SUITESCRIPT_VERIFY" },
-          ],
-        },
-        status: 200,
-      },
-      contains: "FROM role",
-    },
-    {
-      answer: {
-        body: {
-          items: [
             { scriptid: "CUSTOMRECORD_OPEN_ONE" },
             { scriptid: `CUSTOMRECORD_${runnerId.toUpperCase()}_SC` },
           ],
@@ -565,10 +542,26 @@ describe("doctor's footprint lines", () => {
         [`${folder}/probes`]: `${folder}/probes/gone.js\n${folder}/probes/old.js\n`,
       }),
     );
+    // Two execution roles retired by an earlier deploy or cleanup, one active, and the runner's role: only the retired ones count, read from the generated folder with no account call.
+    for (const [id, inactive] of [
+      [`customrole_${runnerId}_0123abcd`, "T"],
+      [`customrole_${runnerId}_89abcdef`, "T"],
+      [`customrole_${runnerId}_ffffffff`, "F"],
+    ] as const) {
+      write(
+        p.dir,
+        `verification/sdf/src/Objects/${id}.xml`,
+        `<role scriptid="${id}"><name>ssv exec</name><isinactive>${inactive}</isinactive></role>`,
+      );
+    }
     const result = cli(p, ["doctor"]);
     assert.match(
       result.stdout,
       /ok {3}Stale probe files: 2; inactive execution roles: 2/,
+    );
+    assert.equal(
+      p.requests().some((r) => r.body.includes("FROM role")),
+      false,
     );
     assert.match(
       result.stdout,
@@ -585,19 +578,43 @@ describe("doctor's footprint lines", () => {
     assert.doesNotMatch(result.stdout, /^FAIL (Custom record|Stale probe)/m);
   });
 
-  it("says the record types and inactive roles could not be read, with the reason, when the SuiteQL fails, and doctor still passes", () => {
+  it("says the record types could not be read, with the reason, when the SuiteQL fails, and doctor still passes", () => {
     const p = healthy([
       {
         answer: { body: { title: "boom" }, status: 500 },
-        contains: "FROM role",
+        contains: "FROM customrecordtype",
       },
     ]);
     const result = cli(p, ["doctor"]);
+    assert.match(result.stdout, /warn Custom record types could not be read: /);
     assert.match(
       result.stdout,
-      /warn Custom record types and inactive execution roles could not be read: /,
+      /Stale probe files: 0; inactive execution roles: 0/,
     );
-    assert.match(result.stdout, /inactive execution roles: not read/);
     assert.doesNotMatch(result.stdout, /^FAIL (Custom record|Stale probe)/m);
+  });
+
+  it("still prints the count line when the self-check fails (the runner is off after cleanup)", () => {
+    const p = project();
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    p.script({
+      restlet: { body: { title: "gone" }, status: 404 },
+      token,
+    });
+    write(
+      p.dir,
+      "files.json",
+      JSON.stringify({
+        [`${folder}/probes`]: `${folder}/probes/gone.js
+`,
+      }),
+    );
+    const result = cli(p, ["doctor"]);
+    assert.equal(result.status, 1, result.all);
+    assert.match(result.stdout, /FAIL /);
+    assert.match(
+      result.stdout,
+      /Stale probe files: 1; inactive execution roles: \d+/,
+    );
   });
 });

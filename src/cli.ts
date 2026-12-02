@@ -96,7 +96,7 @@ async function doctor(args: string[]): Promise<number> {
   if (!inVerificationFolder(project, config)) {
     const selfCheck = await selfCheckStep(config);
     checks.push(selfCheck);
-    if (selfCheck.ok) checks.push(...(await footprintChecks(config)));
+    checks.push(...(await footprintChecks(config)));
   }
   console.log(formatChecks(checks));
   return config.problems.length === 0 && checks.every((c) => c.ok) ? 0 : 1;

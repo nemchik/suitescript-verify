@@ -1,3 +1,5 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Config } from "./config.ts";
 import type { Check } from "./doctor.ts";
 import { type ScriptType, scriptNames } from "./netsuite.ts";
@@ -191,42 +193,46 @@ export function formatFootprint(config: Config, found: Footprint): string {
   return lines.join("\n");
 }
 
-/** The count line and the warnings `doctor` adds once the deployed runner passes its self-check. */
+/**
+ * The execution roles this checkout's generated `Objects` folder holds written
+ * inactive: roles a deploy retired or `cleanup` switched off. Read from the
+ * folder with no account call, so it reflects this checkout only.
+ */
+export function inactiveExecutionRoles(config: Config): number {
+  const objects = join(config.sdfDir, "src", "Objects");
+  if (!existsSync(objects)) return 0;
+  return readdirSync(objects).filter(
+    (file) =>
+      file.endsWith(".xml") &&
+      isExecutionRoleId(config, file.replace(/\.xml$/, "")) &&
+      readFileSync(join(objects, file), "utf8").includes(
+        "<isinactive>T</isinactive>",
+      ),
+  ).length;
+}
+
+/** The count line and the warnings `doctor` adds, whether or not the deployed runner passes its self-check. */
 export async function footprintChecks(config: Config): Promise<Check[]> {
   const checks: Check[] = [];
   const stale = await staleProbeFiles(config);
-  let inactive: number | undefined;
   let warnings: string[] | undefined;
   let unread: string | undefined;
   try {
-    const creds = requireSandbox(config);
-    const upper = runnerPrefix(config.runnerId).toUpperCase();
-    const roles = await callSuiteql(
-      creds,
-      `SELECT scriptid, isinactive FROM role WHERE scriptid LIKE 'CUSTOMROLE_${upper}_%'`,
-    );
-    inactive = roles.filter(
-      (row) =>
-        row.isinactive === "T" &&
-        isExecutionRoleId(config, String(row.scriptid).toLowerCase()),
-    ).length;
     const records = await callSuiteql(
-      creds,
+      requireSandbox(config),
       "SELECT scriptid FROM customrecordtype WHERE accesstype = 'NONENEEDED' AND isinactive = 'F'",
     );
     warnings = records.map((row) => String(row.scriptid).toLowerCase()).sort();
   } catch (error) {
     unread = error instanceof Error ? error.message : String(error);
   }
-  const count = (value: number | undefined) =>
-    value === undefined ? "not read" : String(value);
   checks.push({
-    name: `Stale probe files: ${count(stale?.length)}; inactive execution roles: ${count(inactive)} (cleanup leaves roles inactive and the next deploy makes current ones active)`,
+    name: `Stale probe files: ${stale === undefined ? "not read" : stale.length}; inactive execution roles: ${inactiveExecutionRoles(config)} (counted in this checkout's generated folder; cleanup leaves roles inactive and the next deploy makes current ones active)`,
     ok: true,
   });
   if (unread !== undefined) {
     checks.push({
-      name: `Custom record types and inactive execution roles could not be read: ${unread}`,
+      name: `Custom record types could not be read: ${unread}`,
       next: "The warnings about record types that need no permission were not checked. Run doctor again once the SuiteQL query works.",
       ok: true,
       warn: true,

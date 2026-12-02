@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { fakeAccount, scratchFolder } from "./fixtures/fake-account.ts";
+import { load } from "./fixtures/load.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 /**
@@ -166,15 +167,6 @@ const calls = (p: Project) =>
     scratch: string[];
     suitelet: string[];
   };
-
-function load<T>(source: string, ...modules: unknown[]): T {
-  let factory: ((...m: unknown[]) => T) | undefined;
-  new Function("define", source)((_deps: string[], f: typeof factory) => {
-    factory = f;
-  });
-  if (!factory) throw new Error("no define");
-  return factory(...modules);
-}
 
 const token = { body: { access_token: "tok-abc" }, status: 200 };
 const runnerId = "suitescript_verify";

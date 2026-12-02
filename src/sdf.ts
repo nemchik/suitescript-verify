@@ -193,6 +193,7 @@ function generateScripts(
   restletHost: string;
   runner: string;
   scratch: string;
+  shared: string;
 } {
   const restlets = probes.filter(
     (probe) => isRestlet(probe) && !isRestletHosted(probe),
@@ -244,6 +245,8 @@ function generateScripts(
     .replace("%%MAX_AGE_SECONDS%%", String(scratchMaxAgeSeconds))
     .replace("%%SCRATCH_RECORD%%", scratchRecordId(runnerId))
     .replace("%%SCRATCH_MARKER%%", scratchMarkerPath(runnerId));
+  // The helpers both hosts share: no placeholders, deployed as their own file.
+  const shared = template("hostshared.template.js");
   const hostScript = generateScript(
     suitelets,
     template("suitelet.template.js"),
@@ -265,7 +268,8 @@ function generateScripts(
     .update(runner)
     .update(hostScript)
     .update(restletHostScript)
-    .update(scratch);
+    .update(scratch)
+    .update(shared);
   for (const { slug } of probes) {
     hash.update(`\0${slug}\0${read(join(probesDir, `${slug}.js`))}`);
   }
@@ -276,6 +280,7 @@ function generateScripts(
     restletHost: restletHostScript,
     runner: runner.replace(BUILD, build),
     scratch,
+    shared,
   };
 }
 
@@ -498,11 +503,13 @@ export function buildSdfProject(
     host.file,
     restletHost.file,
     "scratch.js",
+    "hostshared.js",
   ];
   writeFileSync(join(folder, names.file), scripts.runner);
   writeFileSync(join(folder, host.file), scripts.host);
   writeFileSync(join(folder, restletHost.file), scripts.restletHost);
   writeFileSync(join(folder, "scratch.js"), scripts.scratch);
+  writeFileSync(join(folder, "hostshared.js"), scripts.shared);
   mkdirSync(join(folder, scratchFolderName), { recursive: true });
   writeFileSync(
     join(folder, scratchFolderName, scratchMarkerFile),

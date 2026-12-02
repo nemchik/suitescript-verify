@@ -29,9 +29,10 @@
  * @NApiVersion 2.1
  * @NScriptType Restlet
  */
-define(["N/runtime" /*PROBE_PATHS*/, "./scratch"], (
+define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
   runtime /*PROBE_NAMES*/,
   scratch,
+  shared,
 ) => {
   /** Each probe: its module, its parameters, the text of its permission set, the keys it declares and whether it writes. */
   const probes = new Map([
@@ -67,112 +68,15 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch"], (
     return { params };
   };
 
-  /** Whether a value is a thenable (has a `then` method), such as a Promise; a throwing getter is not one. */
-  const isThenable = (value) => {
-    if (value === null) return false;
-    if (typeof value !== "object" && typeof value !== "function") return false;
-    try {
-      return typeof value.then === "function";
-    } catch (_) {
-      return false;
-    }
-  };
-
-  /**
-   * The path to the first Promise (any thenable) nested in a result, or
-   * undefined: the same check as the runner's (a copy: the two are deployed
-   * as separate scripts, and a test fails if they drift apart), since a nested Promise always
-   * serializes as `{}` and means a probe forgot to await. A path reads
-   * `page.items[1].cursor`; a cycle is visited once.
-   */
-  const findLostAwait = (value, path = "", seen = new Set()) => {
-    if (value === null || typeof value !== "object" || seen.has(value)) {
-      return undefined;
-    }
-    seen.add(value);
-    for (const key of Object.keys(value)) {
-      let child;
-      try {
-        child = value[key];
-      } catch (_) {
-        continue;
-      }
-      const at = Array.isArray(value)
-        ? `${path}[${key}]`
-        : path
-          ? `${path}.${key}`
-          : key;
-      if (isThenable(child)) return at;
-      const found = findLostAwait(child, at, seen);
-      if (found !== undefined) return found;
-    }
-    return undefined;
-  };
-
-  /** What a rejection reports: `REJECTS: <name>: <message>` for an error, else the rejected value as text. */
-  const rejection = (e) => {
-    try {
-      if (
-        e !== null &&
-        typeof e === "object" &&
-        typeof e.name === "string" &&
-        typeof e.message === "string"
-      ) {
-        return `REJECTS: ${e.name}: ${e.message}`;
-      }
-      return `REJECTS: ${String(e)}`;
-    } catch (_) {
-      return "REJECTS: (a value that cannot be shown)";
-    }
-  };
-  /** A script's usage entry. `exceeded: true` is added when the caught error's `name` is SSS_USAGE_LIMIT_EXCEEDED (never parsed from text: a NetSuite error is not an Error) or the after reading is 0. */
-  const usageEntry = (before, after, caught) => {
-    let hit = false;
-    try {
-      hit =
-        caught !== null &&
-        typeof caught === "object" &&
-        caught.name === "SSS_USAGE_LIMIT_EXCEEDED";
-    } catch (_) {
-      hit = false;
-    }
-    return hit || after === 0
-      ? { after, before, exceeded: true }
-      : { after, before };
-  };
-  const lostAwait = (path) => {
-    return `the result holds a Promise that was not awaited at ${path}`;
-  };
-
-  /** The level the running role holds of a permission, by its name in `runtime.Permission`; a key it cannot read is reported, never thrown. */
-  const heldLevel = (user, name) => {
-    try {
-      const held = user.getPermission({ name });
-      const level = Object.keys(runtime.Permission).find(
-        (key) => runtime.Permission[key] === held,
-      );
-      return level === undefined ? String(held) : level;
-    } catch (e) {
-      const { message, name: kind } = e || {};
-      return `UNREADABLE: ${kind}: ${message}`;
-    }
-  };
-  /** The execution role's levels for the keys a probe declares: what the role really holds, read with getPermission. */
-  const levelsFor = (keys) => {
-    const levels = {};
-    let user;
-    try {
-      user = runtime.getCurrentUser();
-    } catch (_) {
-      user = undefined;
-    }
-    for (const key of keys) {
-      levels[key] = user
-        ? heldLevel(user, key)
-        : "UNREADABLE: the current user is not available";
-    }
-    return levels;
-  };
+  // Shared with the other host: `./hostshared`.
+  const {
+    findLostAwait,
+    isThenable,
+    levelsFor,
+    lostAwait,
+    rejection,
+    usageEntry,
+  } = shared;
 
   return {
     post(body) {

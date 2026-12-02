@@ -22,6 +22,7 @@ import {
   secondsToWait,
   timedOutMessage,
 } from "../src/run.ts";
+import { load } from "./fixtures/load.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -198,6 +199,7 @@ describe("deploy builds the runner from the probes", () => {
     assert.deepEqual(call.files.map((f) => f.replaceAll("\\", "/")).sort(), [
       "SuiteScripts",
       "SuiteScripts/suitescript-verify",
+      "SuiteScripts/suitescript-verify/hostshared.js",
       "SuiteScripts/suitescript-verify/probes",
       "SuiteScripts/suitescript-verify/probes/one.js",
       "SuiteScripts/suitescript-verify/restlet.js",
@@ -1670,16 +1672,6 @@ describe("execution roles", () => {
   });
 });
 
-/** Loads a generated script with a stubbed `define`, handing its factory the given modules. */
-function load<T>(source: string, ...modules: unknown[]): T {
-  let factory: ((...m: unknown[]) => T) | undefined;
-  new Function("define", source)((_deps: string[], f: typeof factory) => {
-    factory = f;
-  });
-  if (!factory) throw new Error("no define");
-  return factory(...modules);
-}
-
 /** Loads the generated Suitelet host with `N/https` stubbed out, handing its factory the runtime and then its probes' modules. */
 function loadHost<T>(
   source: string,
@@ -2016,9 +2008,10 @@ describe("a RESTlet probe's usage", () => {
   });
 });
 
-describe("the three templates' shared helpers", () => {
-  // The runner and the Suitelet host deploy as separate scripts, so each keeps
-  // its own copy of these helpers. The copies must not drift apart.
+describe("the runner's copies of the hosts' shared helpers", () => {
+  // The runner deploys as its own script, so it keeps its own copy of the
+  // helpers the two hosts load from `hostshared.js`. The copies must not drift
+  // apart.
   const source = (file: string) =>
     readFileSync(join(root, "templates", file), "utf8").replaceAll(
       "\r\n",
@@ -2036,17 +2029,21 @@ describe("the three templates' shared helpers", () => {
     "rejection",
     "usageEntry",
   ]) {
-    it(`keeps ${name} identical in all three`, () => {
+    it(`keeps ${name} identical in the runner and the shared module`, () => {
       assert.equal(
         helper(source("runner.template.js"), name),
-        helper(source("suitelet.template.js"), name),
-      );
-      assert.equal(
-        helper(source("runner.template.js"), name),
-        helper(source("restlethost.template.js"), name),
+        helper(source("hostshared.template.js"), name),
       );
     });
   }
+
+  it("leaves neither host a copy of what the shared module holds", () => {
+    for (const file of ["suitelet.template.js", "restlethost.template.js"]) {
+      for (const name of ["isThenable", "findLostAwait", "usageEntry"]) {
+        assert.doesNotMatch(source(file), new RegExp(`const ${name} = `), file);
+      }
+    }
+  });
 });
 
 describe("Suitelet probes", () => {
@@ -2071,6 +2068,7 @@ describe("Suitelet probes", () => {
         .filter((f) => f.endsWith(".js"))
         .sort(),
       [
+        "SuiteScripts/suitescript-verify/hostshared.js",
         "SuiteScripts/suitescript-verify/probes/one.js",
         "SuiteScripts/suitescript-verify/probes/page.js",
         "SuiteScripts/suitescript-verify/restlet.js",

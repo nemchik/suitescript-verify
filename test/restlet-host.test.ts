@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { load } from "./fixtures/load.ts";
 
 /**
  * RESTlet probes that declare a permission run runner -> slot -> RESTlet host.
@@ -133,15 +134,6 @@ const calls = (p: Project) =>
     runner: string[];
     suitelet: string[];
   };
-
-function load<T>(source: string, ...modules: unknown[]): T {
-  let factory: ((...m: unknown[]) => T) | undefined;
-  new Function("define", source)((_deps: string[], f: typeof factory) => {
-    factory = f;
-  });
-  if (!factory) throw new Error("no define");
-  return factory(...modules);
-}
 
 const restlet = "@scriptType Restlet";
 const gated = [restlet, "@permission LIST_CUSTJOB VIEW"];

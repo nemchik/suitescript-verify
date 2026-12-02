@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { fakeAccount } from "./fixtures/fake-account.ts";
+import { load } from "./fixtures/load.ts";
 
 /**
  * The scratch area: what a deploy writes for it, the permissions writing
@@ -137,15 +138,6 @@ const calls = (p: Project) =>
     runner: string[];
     suitelet: string[];
   };
-
-function load<T>(source: string, ...modules: unknown[]): T {
-  let factory: ((...m: unknown[]) => T) | undefined;
-  new Function("define", source)((_deps: string[], f: typeof factory) => {
-    factory = f;
-  });
-  if (!factory) throw new Error("no define");
-  return factory(...modules);
-}
 
 const suitelet = "@scriptType Suitelet";
 const restlet = "@scriptType Restlet";

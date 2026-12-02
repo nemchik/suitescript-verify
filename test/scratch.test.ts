@@ -147,7 +147,8 @@ const runtimeAt = (deploymentId: string) => ({
   EnvType: { PRODUCTION: "PRODUCTION", SANDBOX: "SANDBOX" },
   envType: "SANDBOX",
   getCurrentScript: () => ({ deploymentId, getRemainingUsage: () => 5000 }),
-  getCurrentUser: () => ({ getPermission: () => 0 }),
+  // The role holds every permission of the set at FULL (the scratch area's), as a writing probe's role does.
+  getCurrentUser: () => ({ getPermission: () => 4 }),
   Permission: { CREATE: 2, EDIT: 3, FULL: 4, NONE: 0, VIEW: 1 },
   version: "2026.2",
 });

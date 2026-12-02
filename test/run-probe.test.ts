@@ -3381,7 +3381,7 @@ describe("Suitelet probes", () => {
       const hostAs = (
         p: Project,
         index: number,
-        held: Record<string, number> = {},
+        held: Record<string, number> = { LIST_CUSTJOB: 1, LIST_EMPLOYEE: 1 },
         run: (params: unknown, context: Context) => unknown = () => "ok",
       ) => {
         write(
@@ -3489,7 +3489,8 @@ describe("Suitelet probes", () => {
       it("refuses a probe whose set does not match the slot it was reached through, without running it", () => {
         const p = project();
         let ran = 0;
-        const asSlot = (index: number) => hostAs(p, index, {}, () => ran++);
+        const asSlot = (index: number) =>
+          hostAs(p, index, undefined, () => ran++);
         for (const [index, name] of [
           [0, "two"],
           [1, "plain"],
@@ -3519,7 +3520,7 @@ describe("Suitelet probes", () => {
               getRemainingUsage: () => 5000,
             }),
             getCurrentUser: () => ({
-              getPermission: () => 0,
+              getPermission: () => 1,
               roleId: "customrole_suitescript_verify_s0",
             }),
           },
@@ -3535,7 +3536,7 @@ describe("Suitelet probes", () => {
         const host = hostAs(
           p,
           1,
-          { LIST_EMPLOYEE: 1 },
+          { LIST_CUSTJOB: 1, LIST_EMPLOYEE: 1 },
           (_params, { response }) => {
             response.write({ output: "hi" });
           },
@@ -3546,7 +3547,7 @@ describe("Suitelet probes", () => {
           .map(([, arg]) => arg as { name?: string; value?: string })
           .find(({ name }) => name === "X-SSV-Permissions")?.value;
         assert.deepEqual(JSON.parse(header ?? ""), {
-          LIST_CUSTJOB: "NONE",
+          LIST_CUSTJOB: "VIEW",
           LIST_EMPLOYEE: "VIEW",
         });
       });

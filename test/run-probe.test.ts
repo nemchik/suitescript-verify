@@ -1148,6 +1148,32 @@ describe("run", () => {
       });
     });
 
+    it("prints only the levels of the keys a writing probe declared, not its scratch permissions", () => {
+      const p = project();
+      withProbe(
+        p,
+        `${restlet}
+ * @writes
+ * @permission LIST_CUSTJOB VIEW`,
+      );
+      p.script(
+        ...ok({
+          permissions: {
+            customrecord_suitescript_verify_sc: "FULL",
+            LIST_CUSTJOB: "VIEW",
+            LIST_FILECABINET: "FULL",
+          },
+          result: { ok: true },
+          scriptType: "Suitelet",
+          version: "2026.2",
+        }),
+      );
+      const result = cli(p, ["run", "one", "--draft"]);
+      assert.equal(result.status, 0, result.all);
+      assert.match(result.stdout, /"permissions": \{\s+"LIST_CUSTJOB": "VIEW"/);
+      assert.doesNotMatch(result.all, /LIST_FILECABINET|_sc/);
+    });
+
     it("refuses without a results folder, names the key and writes nothing", () => {
       const p = project();
       withProbe(p);
@@ -2630,6 +2656,40 @@ describe("Suitelet probes", () => {
           };
           assert.deepEqual(answer.permissions, levels);
         }
+      });
+
+      it("reports only the declared keys of a writing probe, never the scratch permissions its set also holds", () => {
+        const p = project();
+        withProbe(
+          p,
+          `${suitelet}
+ * @writes
+ * @permission LIST_CUSTJOB VIEW`,
+          "writer",
+        );
+        assert.equal(cli(p, ["deploy"]).status, 0);
+        const held = {
+          customrecord_suitescript_verify_sc: "FULL",
+          LIST_CUSTJOB: "VIEW",
+          LIST_FILECABINET: "FULL",
+        };
+        const runner = load<Runner>(
+          calls(p).runner.join(""),
+          sandbox,
+          {
+            requestSuitelet: () => ({
+              body: JSON.stringify({ permissions: held, result: 1 }),
+              code: 200,
+              headers: wrapped,
+            }),
+          },
+          { run: () => "restlet" },
+        );
+        assert.deepEqual(
+          (runner.post({ probe: "writer" }) as { permissions: unknown })
+            .permissions,
+          { LIST_CUSTJOB: "VIEW" },
+        );
       });
 
       it("drops a levels report with a key or a level outside what a role holds, rather than trusting it", () => {

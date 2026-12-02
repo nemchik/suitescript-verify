@@ -29,7 +29,7 @@ import {
   withOwnResponse,
 } from "./response.ts";
 import { resultsDraft } from "./results.ts";
-import { permissionSet, readLevels } from "./roles.ts";
+import { readLevels } from "./roles.ts";
 import { readScratch, scratchWarnings } from "./scratch.ts";
 import {
   type Creds,
@@ -384,7 +384,7 @@ export async function runProbe(
   else delete body.usage;
   const levels = readLevels(
     body.permissions,
-    permissionSet(probe, config.runnerId).map(({ permkey }) => permkey),
+    probe.permissions.map(({ permkey }) => permkey),
   );
   if (levels) body.permissions = levels;
   else delete body.permissions;

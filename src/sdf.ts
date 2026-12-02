@@ -139,13 +139,17 @@ function generateScript<T extends Pick<Probe, "params" | "slug">>(
 
 /**
  * The runner's list of probes it hands to the Suitelet host: their names,
- * parameters and the deployment of their slot, never their code.
+ * parameters, the deployment of their slot and the permission keys of their set, never their code.
  */
-const hostedEntries = (hosted: Probe[], slotOf: Map<string, Slot>) =>
+const hostedEntries = (
+  hosted: Probe[],
+  slotOf: Map<string, Slot>,
+  runnerId: string,
+) =>
   hosted
     .map(
       (probe) =>
-        `[${q(probe.slug)}, ${JSON.stringify(probe.params)}, ${q(slotOf.get(probe.slug)?.deploymentId ?? "")}, ${isRestletHosted(probe)}],`,
+        `[${q(probe.slug)}, ${JSON.stringify(probe.params)}, ${q(slotOf.get(probe.slug)?.deploymentId ?? "")}, ${isRestletHosted(probe)}, ${JSON.stringify(permissionSet(probe, runnerId).map(({ permkey }) => permkey))}],`,
     )
     .join(" ");
 
@@ -219,7 +223,7 @@ function generateScripts(
   )
     .replace(
       "/*SUITELET_ENTRIES*/",
-      hostedEntries([...suitelets, ...forwarded], slotOf),
+      hostedEntries([...suitelets, ...forwarded], slotOf, runnerId),
     )
     .replace("%%SUITELET_SCRIPT_ID%%", host.scriptId)
     // The self-check slot: the one running as no permissions.

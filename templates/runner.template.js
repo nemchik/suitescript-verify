@@ -45,9 +45,9 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   const suitelets = new Map(
     [
       /*SUITELET_ENTRIES*/
-    ].map(([slug, params, slot, restlet]) => [
+    ].map(([slug, params, slot, restlet, allowed]) => [
       slug,
-      [params, slot, restlet === true],
+      [params, slot, restlet === true, allowed || []],
     ]),
   );
   /** The host: its script, and the slot that answers the self-check (the one that runs as no permissions). Each probe has its own slot. */
@@ -227,37 +227,38 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   /** The PERMISSIONS header's name, lower-cased: the execution role's levels for an `own` answer. */
   const PERMISSIONS = "x-ssv-permissions";
 
-  /** The execution role's levels from the host: a map of permission key to level name (or `UNREADABLE: reason`), or undefined (never trusted when it is anything else). */
-  const hostLevels = (value) => {
+  /**
+   * The execution role's levels from the host: a map of permission key to level
+   * name (or `UNREADABLE: reason`), keeping only a key the probe's own set holds
+   * (`allowed`, baked in with the probe) with a level name or such a reason, an
+   * entry at a time. Undefined when it is not a map or no entry is left. The CLI
+   * applies the same rule (`readLevels` in `src/roles.ts`).
+   */
+  const hostLevels = (value, allowed) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       return undefined;
     }
     const levels = {};
     for (const key of Object.keys(value)) {
       const level = value[key];
-      if (!/^[A-Za-z0-9_]{1,80}$/.test(key) || typeof level !== "string") {
-        return undefined;
+      if (!allowed.includes(key) || typeof level !== "string") continue;
+      if (["NONE", "VIEW", "CREATE", "EDIT", "FULL"].includes(level)) {
+        levels[key] = level;
+      } else if (level.startsWith("UNREADABLE: ")) {
+        levels[key] = level.slice(0, 200);
       }
-      // Only a level name, or the host's reason it could not read one.
-      if (
-        !["NONE", "VIEW", "CREATE", "EDIT", "FULL"].includes(level) &&
-        !level.startsWith("UNREADABLE: ")
-      ) {
-        return undefined;
-      }
-      levels[key] = level.slice(0, 200);
     }
-    return levels;
+    return Object.keys(levels).length > 0 ? levels : undefined;
   };
 
   /** The levels from the host's X-SSV-Permissions header (an `own` answer), or undefined. */
-  const headerLevels = (headers) => {
+  const headerLevels = (headers, allowed) => {
     const key = Object.keys(headers).find(
       (name) => name.toLowerCase() === PERMISSIONS,
     );
     if (key === undefined) return undefined;
     try {
-      return hostLevels(JSON.parse([].concat(headers[key])[0]));
+      return hostLevels(JSON.parse([].concat(headers[key])[0]), allowed);
     } catch (_) {
       return undefined;
     }
@@ -290,7 +291,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   };
 
   /** Asks the Suitelet host to run a probe through its slot; a failed or unexpected answer is reported, never thrown. */
-  const viaSuitelet = (name, params, slot, restlet) => {
+  const viaSuitelet = (name, params, slot, restlet, allowed) => {
     const scriptType = restlet ? "RESTlet" : "Suitelet";
     // Usage is information only: this script's units just before and just
     // after the call, so the runner's entry includes whatever
@@ -332,7 +333,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     const marker =
       markerKey === undefined ? undefined : [].concat(headers[markerKey])[0];
     if (marker === "own") {
-      const levels = headerLevels(headers);
+      const levels = headerLevels(headers, allowed);
       return {
         probe: name,
         ...(levels ? { permissions: levels } : {}),
@@ -372,7 +373,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
         hostReading(answer.restletUsage),
       );
     }
-    const levels = hostLevels(answer.permissions);
+    const levels = hostLevels(answer.permissions, allowed);
     return {
       probe: name,
       ...(levels ? { permissions: levels } : {}),
@@ -599,7 +600,13 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       const checked = checkParams(body, entry ? entry[1] : suitelet[0]);
       if (checked.error) return { error: checked.error };
       if (!entry) {
-        return viaSuitelet(name, checked.params, suitelet[1], suitelet[2]);
+        return viaSuitelet(
+          name,
+          checked.params,
+          suitelet[1],
+          suitelet[2],
+          suitelet[3],
+        );
       }
       if (entry[2] === true) {
         return {

@@ -1055,6 +1055,39 @@ describe("run", () => {
       assert.doesNotMatch(readFileSync(page(p), "utf8"), /ADMI_SOMETHING_ELSE/);
     });
 
+    it("keeps what the probe's set holds, an entry at a time, and cuts a long reason", () => {
+      const p = project();
+      withProbe(
+        p,
+        `${restlet}
+ * @permission LIST_CUSTJOB VIEW
+ * @permission LIST_EMPLOYEE VIEW`,
+      );
+      p.script(
+        ...ok({
+          permissions: {
+            ADMI_SOMETHING_ELSE: "FULL",
+            LIST_CUSTJOB: "VIEW",
+            LIST_EMPLOYEE: "UNREADABLE: " + "x".repeat(300),
+            LIST_OTHER: "SUPERUSER",
+            "not a key": "VIEW",
+          },
+          result: { ok: true },
+          scriptType: "Suitelet",
+          version: "2026.2",
+        }),
+      );
+      const result = cli(p, ["run", "one", "--draft"]);
+      assert.equal(result.status, 0, result.all);
+      const printed = JSON.parse(
+        /"permissions": (\{[^}]*\})/.exec(result.stdout)?.[1] ?? "null",
+      );
+      assert.deepEqual(printed, {
+        LIST_CUSTJOB: "VIEW",
+        LIST_EMPLOYEE: `UNREADABLE: ${"x".repeat(188)}`,
+      });
+    });
+
     it("refuses without a results folder, names the key and writes nothing", () => {
       const p = project();
       withProbe(p);
@@ -2583,6 +2616,37 @@ describe("Suitelet probes", () => {
           (runner.post({ probe: "both" }) as { permissions: unknown })
             .permissions,
           permissions,
+        );
+      });
+
+      it("keeps what the probe's set holds, an entry at a time, and cuts a long reason", () => {
+        const p = project();
+        const permissions = {
+          ADMI_SOMETHING_ELSE: "FULL",
+          LIST_CUSTJOB: "VIEW",
+          LIST_EMPLOYEE: "UNREADABLE: " + "x".repeat(300),
+          LIST_OTHER: "SUPERUSER",
+          "not a key": "VIEW",
+        };
+        const runner = load<Runner>(
+          deployAll(p),
+          sandbox,
+          {
+            requestSuitelet: () => ({
+              body: JSON.stringify({ permissions, result: 1 }),
+              code: 200,
+              headers: wrapped,
+            }),
+          },
+          { run: () => "restlet" },
+        );
+        assert.deepEqual(
+          (runner.post({ probe: "both" }) as { permissions: unknown })
+            .permissions,
+          {
+            LIST_CUSTJOB: "VIEW",
+            LIST_EMPLOYEE: `UNREADABLE: ${"x".repeat(188)}`,
+          },
         );
       });
 
@@ -4882,6 +4946,26 @@ describe("writing probes", () => {
       );
       assert.match(result.stdout, /mail\s+-\s+-\s+write with no permission/);
       assert.doesNotMatch(result.stdout, /read\s+LIST_EMPLOYEE/);
+      // Every permission the role holds is listed: the VIEW key too, and the scratch area's.
+      assert.match(result.stdout, /cust\s+LIST_EMPLOYEE\s+VIEW\s*$/m);
+      for (const probe of ["cust", "mail"]) {
+        assert.match(
+          result.stdout,
+          new RegExp(
+            String.raw`${probe}\s+LIST_FILECABINET\s+FULL\s+scratch area`,
+          ),
+        );
+        assert.match(
+          result.stdout,
+          new RegExp(
+            String.raw`${probe}\s+customrecord_suitescript_verify_sc\s+FULL\s+scratch area`,
+          ),
+        );
+      }
+      assert.match(
+        result.stdout,
+        /do not raise the word to type, which counts only the levels a probe declares/,
+      );
       assert.match(
         result.stdout,
         /types CREATE to approve it \(the highest level among the writing probes included\)/,

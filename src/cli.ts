@@ -137,7 +137,8 @@ async function initCommand(args: string[]): Promise<number> {
 
 function setupCommand(args: string[]): Promise<number> {
   return setup(process.cwd(), args, {
-    approval: (config) => deployApproval(config.probesDir, config.extraTags),
+    approval: (config) =>
+      deployApproval(config.probesDir, config.extraTags, config.runnerId),
     configure: () => configure(args, true),
     deploy: async (config) => {
       prepareDeploy(config);
@@ -193,6 +194,7 @@ async function deploy(args: string[]): Promise<number> {
   const { included, table, word } = deployApproval(
     config.probesDir,
     config.extraTags,
+    config.runnerId,
   );
   console.log(`\n${table}`);
   if (approved) {

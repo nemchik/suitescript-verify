@@ -90,12 +90,16 @@ export function writingRows(probes: Probe[], runnerId: string): WritingRow[] {
  * FULL do not raise it, or `WRITES` could never be asked for.
  */
 export function approvalWord(probes: Probe[]): string {
-  const ranks = ["VIEW", "WRITES", "CREATE", "EDIT", "FULL"];
+  const ranks: string[] = [
+    "VIEW",
+    "WRITES",
+    ...permissionLevels.filter(aboveView),
+  ];
   const rank = (probe: Probe) =>
     Math.max(
       1,
       ...probe.permissions.map((p) =>
-        aboveView(p.level) ? permissionLevels.indexOf(p.level) + 1 : 0,
+        aboveView(p.level) ? ranks.indexOf(p.level) : 0,
       ),
     );
   return ranks[Math.max(0, ...writingProbes(probes).map(rank))] ?? "VIEW";

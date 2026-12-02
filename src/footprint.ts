@@ -4,7 +4,7 @@ import type { Config } from "./config.ts";
 import type { Check } from "./doctor.ts";
 import { type ScriptType, scriptNames } from "./netsuite.ts";
 import { isRunnable, listProbes } from "./probes.ts";
-import { runnerPrefix, slotCount, slotDeploymentId } from "./roles.ts";
+import { deploymentIds, runnerPrefix } from "./roles.ts";
 import { callSuiteql } from "./run.ts";
 import { scratchFolderName, scratchRecordId } from "./scratch.ts";
 import { requireSandbox, suitecloud } from "./shared.ts";
@@ -79,18 +79,29 @@ async function list(config: Config, args: string[]) {
   }
 }
 
+/** The probe file paths in the account's probes folder, listed once; undefined when the listing failed. */
+async function listProbeFiles(config: Config): Promise<string[] | undefined> {
+  const output = await list(config, [
+    "file:list",
+    "--folder",
+    `${folderOf(config)}/probes`,
+  ]);
+  return output === undefined ? undefined : filePaths(output);
+}
+
+/** Whether a probe file path has no probe in this project now. */
+const isStale = (slugs: Set<string>, path: string) => {
+  const slug = probeSlugOf(path);
+  return slug !== undefined && !slugs.has(slug);
+};
+
 /** The probe files in the account's probes folder that no probe in this project has now. */
 export async function staleProbeFiles(
   config: Config,
 ): Promise<string[] | undefined> {
-  const folder = `${folderOf(config)}/probes`;
-  const output = await list(config, ["file:list", "--folder", folder]);
-  if (output === undefined) return undefined;
+  const paths = await listProbeFiles(config);
   const slugs = currentSlugs(config);
-  return filePaths(output).filter((path) => {
-    const slug = probeSlugOf(path);
-    return slug !== undefined && !slugs.has(slug);
-  });
+  return paths?.filter((path) => isStale(slugs, path));
 }
 
 /** Reads the footprint of this runner id; undefined when a listing failed. */
@@ -100,11 +111,7 @@ export async function readFootprint(
   const folder = folderOf(config);
   const objects = await list(config, ["object:list", "--type", ...objectTypes]);
   const root = await list(config, ["file:list", "--folder", folder]);
-  const probes = await list(config, [
-    "file:list",
-    "--folder",
-    `${folder}/probes`,
-  ]);
+  const probes = await listProbeFiles(config);
   const scratch = await list(config, [
     "file:list",
     "--folder",
@@ -123,19 +130,12 @@ export async function readFootprint(
   const scripts = (["rl", "sl", "rh"] as const)
     .map((type) => names(type).scriptId)
     .filter((id) => ids.has(id));
-  const has = (type: ScriptType) => ids.has(names(type).scriptId);
-  const deployments = [
-    ...(has("rl") ? [names("rl").deployId] : []),
-    ...(has("sl")
-      ? Array.from({ length: slotCount }, (_, i) =>
-          slotDeploymentId(config.runnerId, i),
-        )
-      : []),
-    ...(has("rh") ? [names("rh").deployId] : []),
-  ];
+  const deployments = (["rl", "sl", "rh"] as const).flatMap((type) =>
+    ids.has(names(type).scriptId) ? deploymentIds(config.runnerId, type) : [],
+  );
   const slugs = currentSlugs(config);
   const scratchPrefix = `${folder}/${scratchFolderName}/`;
-  const probeFiles = filePaths(probes).map((path) => ({
+  const probeFiles = probes.map((path) => ({
     path,
     stale: !slugs.has(probeSlugOf(path) ?? ""),
   }));

@@ -15,7 +15,7 @@ export interface ProbeParam {
 
 /** A role permission a probe declares with `@permission <permkey> <level>`. */
 export interface ProbePermission {
-  level: string;
+  level: PermissionLevel;
   permkey: string;
 }
 
@@ -92,10 +92,15 @@ export const maxTimeoutSeconds = 300;
  */
 export const suiteletMaxTimeoutSeconds = 45;
 
+/** The script a probe runs in. */
+export type ProbeHost = "restlet-host" | "runner" | "suitelet";
+
 /** What a probe's `@timeout` and its timeout message depend on: where the probe runs. */
 type Route = {
   /** The most seconds `@timeout` may declare: NetSuite cuts the probe off there. */
   ceiling: number;
+  /** Where the probe runs: the runner itself, the Suitelet host (through a slot) or the RESTlet host (through a slot, then `requestRestlet`). */
+  host: ProbeHost;
   /** The kind of probe, as a timeout message names it. */
   label: string;
   /** Why the ceiling is what it is, when it is below the usual one. */
@@ -115,18 +120,25 @@ export const routeOf = (probe: Placement): Route => {
   if (isSuitelet(probe)) {
     return {
       ceiling: suiteletMaxTimeoutSeconds,
+      host: "suitelet",
       label: "a Suitelet probe",
       why: " for a Suitelet probe, since requestSuitelet gave up at about 45 seconds in a sandbox at 2026.2",
     };
   }
-  if (isRestletHosted(probe)) {
+  if (isRestlet(probe) && needsExecutionRole(probe)) {
     return {
       ceiling: suiteletMaxTimeoutSeconds,
+      host: "restlet-host",
       label: "a RESTlet probe that declares a permission or @writes",
       why: " for a RESTlet probe that declares a permission or @writes, since it runs through requestSuitelet and requestRestlet, which gave up at about 45 and 46 seconds in a sandbox at 2026.2",
     };
   }
-  return { ceiling: maxTimeoutSeconds, label: "a RESTlet probe", why: "" };
+  return {
+    ceiling: maxTimeoutSeconds,
+    host: "runner",
+    label: "a RESTlet probe",
+    why: "",
+  };
 };
 
 /** The most seconds this probe's `@timeout` may declare. */
@@ -160,12 +172,14 @@ function parseTimeout(
 }
 
 /** The permission levels SDF knows, lowest first. */
-export const permissionLevels: readonly string[] = [
-  "VIEW",
-  "CREATE",
-  "EDIT",
-  "FULL",
-];
+export const permissionLevels = ["VIEW", "CREATE", "EDIT", "FULL"] as const;
+
+/** One of the permission levels SDF knows. */
+export type PermissionLevel = (typeof permissionLevels)[number];
+
+/** Whether `level` is a permission level SDF knows. */
+export const isPermissionLevel = (level: string): level is PermissionLevel =>
+  (permissionLevels as readonly string[]).includes(level);
 
 function parsePermissions(
   block: string,
@@ -185,7 +199,7 @@ function parsePermissions(
       permissionProblems.push(
         `@permission ${permkey} is not a permission key the package knows (an SDF permkey such as LIST_CUSTJOB)`,
       );
-    } else if (!permissionLevels.includes(level)) {
+    } else if (!isPermissionLevel(level)) {
       permissionProblems.push(
         `@permission ${permkey} ${level}: ${level} is not a permission level; use VIEW, CREATE, EDIT or FULL`,
       );
@@ -295,11 +309,21 @@ export const needsExecutionRole = (
 
 /** A RESTlet probe that declares a permission, or `@writes` with or without one: it runs in the RESTlet host, reached through its set's Suitelet slot. */
 export const isRestletHosted = (probe: Placement) =>
-  isRestlet(probe) && needsExecutionRole(probe);
+  routeOf(probe).host === "restlet-host";
 
 /** A probe that goes through a Suitelet host slot: a Suitelet probe, or a RESTlet probe that declares a permission or `@writes`. */
-export const needsSlot = (probe: Probe) =>
-  isSuitelet(probe) || isRestletHosted(probe);
+export const needsSlot = (probe: Probe) => routeOf(probe).host !== "runner";
+
+/** The runnable probes grouped by where they run, the one place the three hosts are told apart. */
+export const probesByHost = (probes: Probe[]) => ({
+  "restlet-host": probes.filter(
+    (probe) => isRestlet(probe) && routeOf(probe).host === "restlet-host",
+  ),
+  runner: probes.filter(
+    (probe) => isRestlet(probe) && routeOf(probe).host === "runner",
+  ),
+  suitelet: probes.filter(isSuitelet),
+});
 
 /** A probe the runner can run, itself or through a script host. */
 export const isRunnable = (probe: Probe) =>
@@ -350,7 +374,8 @@ export const listDifferences = (paths: string[]) =>
 
 /** Whether a permission level is above VIEW. */
 export const aboveView = (level: string) =>
-  permissionLevels.indexOf(level) > permissionLevels.indexOf("VIEW");
+  (permissionLevels as readonly string[]).indexOf(level) >
+  permissionLevels.indexOf("VIEW");
 
 /** Whether a probe declares no `@writes` and nothing above VIEW, so the module allowlist applies to it. */
 export const doesNotWrite = (probe: Pick<Probe, "permissions" | "writes">) =>

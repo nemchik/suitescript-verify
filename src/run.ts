@@ -167,13 +167,17 @@ export function patientDispatcher(): object | undefined {
   return patient;
 }
 
+/** Scrubs a message of the ids the configuration names, for an error shown to the person. */
+const scrubbedOf = (creds: Creds) => (text: string) =>
+  scrub(text, knownIds(creds)).text;
+
 /**
  * Gets an OAuth 2.0 client-credentials token with the runner's certificate for
  * `scope`. A failed token request is a UsageError whose message is scrubbed of
  * the configured ids.
  */
 async function accessToken(creds: Creds, scope?: string): Promise<string> {
-  const safe = (text: string) => scrub(text, knownIds(creds)).text;
+  const safe = scrubbedOf(creds);
   const endpoint = tokenUrl(creds.account);
   const assertion = clientAssertion({
     certificateId: creds.certificateId,
@@ -220,7 +224,7 @@ export async function callRunner(
   body: unknown,
   waitSeconds?: number,
 ): Promise<string> {
-  const safe = (text: string) => scrub(text, knownIds(creds)).text;
+  const safe = scrubbedOf(creds);
   try {
     const token = await accessToken(creds);
     const dispatcher = patientDispatcher();
@@ -265,7 +269,7 @@ export async function callSuiteql(
   creds: Creds,
   query: string,
 ): Promise<Record<string, unknown>[]> {
-  const safe = (text: string) => scrub(text, knownIds(creds)).text;
+  const safe = scrubbedOf(creds);
   try {
     const token = await accessToken(creds, "rest_webservices");
     const response = await fetch(suiteqlUrl(creds.account), {

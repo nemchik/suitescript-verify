@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { type ScriptType, scriptNames } from "./netsuite.ts";
 import {
   isWriting,
   type Probe,
@@ -205,3 +206,9 @@ export function planSlots(
   }
   return { slotOf, slots };
 }
+
+/** The deployment ids of one of the runner's scripts: the Suitelet host has one per slot, the runner and the RESTlet host one each. */
+export const deploymentIds = (runnerId: string, type: ScriptType): string[] =>
+  type === "sl"
+    ? Array.from({ length: slotCount }, (_, i) => slotDeploymentId(runnerId, i))
+    : [scriptNames(runnerId, type).deployId];

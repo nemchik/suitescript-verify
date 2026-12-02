@@ -10,15 +10,14 @@ import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { runnerOfObjectFile, scriptNames } from "./netsuite.ts";
 import {
-  isRestlet,
   isRestletHosted,
   isRunnable,
-  isSuitelet,
   isWriting,
   listProbes,
   needsSlot,
   type Probe,
   type ProbePermission,
+  probesByHost,
   read,
   tagProblems,
 } from "./probes.ts";
@@ -168,6 +167,38 @@ const slotEntries = (slots: Slot[]) =>
     .map((slot) => `[${q(slot.deploymentId.toLowerCase())}, ${q(slot.key)}],`)
     .join(" ");
 
+/** What a script host's table keeps of a probe besides its parameters. */
+interface HostedProbeFacts {
+  /** The permission keys of the probe's set. */
+  permkeys: string[];
+  /** The text of the probe's set, which the host compares with its slot's. */
+  setKey: string;
+  /** Whether the probe writes. */
+  writes: boolean;
+}
+
+const hostedProbeFacts = (probe: Probe, runnerId: string): HostedProbeFacts => {
+  const set = permissionSet(probe, runnerId);
+  return {
+    permkeys: set.map(({ permkey }) => permkey),
+    setKey: permissionSetKey(set),
+    writes: isWriting(probe),
+  };
+};
+
+/** The values after a probe's parameters in a host's table, in the order the host templates read them. */
+const hostTableValues = (runnerId: string) => (probe: Probe) => {
+  const { permkeys, setKey, writes } = hostedProbeFacts(probe, runnerId);
+  return [setKey, permkeys, writes];
+};
+
+/** The names of the three scripts a runner id has: the runner, the Suitelet host and the RESTlet host. */
+const hostNames = (runnerId: string) => ({
+  restletHost: scriptNames(runnerId, "rh"),
+  runner: scriptNames(runnerId, "rl"),
+  suitelet: scriptNames(runnerId, "sl"),
+});
+
 /** The placeholder the build fingerprint replaces, left in place while it is computed. */
 const BUILD = "%%BUILD%%";
 
@@ -190,22 +221,12 @@ function generateScripts(
   scratch: string;
   shared: string;
 } {
-  const restlets = probes.filter(
-    (probe) => isRestlet(probe) && !isRestletHosted(probe),
-  );
-  const forwarded = probes.filter(isRestletHosted);
-  const suitelets = probes.filter(isSuitelet);
-  /** What a host's table keeps of a probe besides its parameters: its set's text and permkeys, and whether it writes. */
-  const hostExtra = (probe: Probe): [string, string[], boolean] => {
-    const set = permissionSet(probe, runnerId);
-    return [
-      permissionSetKey(set),
-      set.map(({ permkey }) => permkey),
-      isWriting(probe),
-    ];
-  };
-  const host = scriptNames(runnerId, "sl");
-  const restletNames = scriptNames(runnerId, "rh");
+  const {
+    "restlet-host": forwarded,
+    runner: restlets,
+    suitelet: suitelets,
+  } = probesByHost(probes);
+  const { restletHost: restletNames, suitelet: host } = hostNames(runnerId);
   const slugList = (list: Probe[]) =>
     list
       .map((probe) => probe.slug)
@@ -241,7 +262,7 @@ function generateScripts(
   const hostScript = generateScript(
     suitelets,
     template("suitelet.template.js"),
-    hostExtra,
+    hostTableValues(runnerId),
   )
     .replace("/*RESTLET_ENTRIES*/", forwardedEntries(forwarded, runnerId))
     .replace("%%RESTLET_DEPLOY_ID%%", restletNames.deployId)
@@ -253,7 +274,7 @@ function generateScripts(
   const restletHostScript = generateScript(
     forwarded,
     template("restlethost.template.js"),
-    hostExtra,
+    hostTableValues(runnerId),
   ).replace("/*SLOT_ENTRIES*/", slotEntries(slots));
   const hash = createHash("sha256")
     .update(runner)
@@ -364,6 +385,156 @@ const restletHostObject = (
     );
 };
 
+/** The generated `Objects` files that match `pattern`, with their paths. */
+const objectFiles = (objects: string, pattern: RegExp) =>
+  readdirSync(objects)
+    .filter((file) => pattern.test(file))
+    .map((file) => ({ file, path: join(objects, file) }));
+
+/** Removes the objects of every other runner id, and of 1.x (`_runner`): they are not deployed again. Returns each runner removed, since it may still be deployed in the sandbox. */
+function removeOtherRunners(objects: string, runnerId: string) {
+  const replaced: { id: string; legacy: boolean }[] = [];
+  for (const file of readdirSync(objects)) {
+    const runner = runnerOfObjectFile(file);
+    if (runner === undefined || !(runner.legacy || runner.id !== runnerId)) {
+      continue;
+    }
+    rmSync(join(objects, file));
+    if (
+      !replaced.some((r) => r.id === runner.id && r.legacy === runner.legacy)
+    ) {
+      replaced.push(runner);
+    }
+  }
+  return replaced;
+}
+
+/** Removes the scratch record type of another runner id: it is not deployed again. */
+function removeOtherScratchRecords(objects: string, runnerId: string) {
+  for (const { file, path } of objectFiles(objects, /^customrecord_.*\.xml$/)) {
+    if (
+      file !== `${scratchRecordId(runnerId)}.xml` &&
+      read(path).includes("<recordname>ssv scratch ")
+    ) {
+      rmSync(path);
+    }
+  }
+}
+
+/**
+ * Removes a role object that is not an execution role (and not the runner's),
+ * and writes an execution role no slot uses again inactive, since SDF can
+ * neither delete a role nor take permissions off it.
+ */
+function retireExecutionRoles(
+  objects: string,
+  roleId: string,
+  current: Map<string, ExecutionRole>,
+) {
+  for (const { file, path } of objectFiles(objects, /^customrole_.*\.xml$/)) {
+    if (file === `${roleId}.xml`) continue;
+    const retired = read(path);
+    if (!retired.includes(`<name>${executionRoleNamePrefix}`)) {
+      rmSync(path);
+    } else if (!current.has(file.replace(/\.xml$/, ""))) {
+      writeFileSync(
+        path,
+        retired.replace(
+          "<isinactive>F</isinactive>",
+          "<isinactive>T</isinactive>",
+        ),
+      );
+    }
+  }
+}
+
+/** Writes the project's SDF files: package, config, manifest, deploy and every object (roles, scratch record type, the three scripts). */
+function writeSdfObjects(
+  sdfDir: string,
+  roleId: string,
+  runnerId: string,
+  plan: ReturnType<typeof planSlots>,
+  current: Map<string, ExecutionRole>,
+  deployed: boolean,
+) {
+  const src = join(sdfDir, "src");
+  const objects = join(src, "Objects");
+  const { restletHost, runner, suitelet } = hostNames(runnerId);
+  writeFileSync(join(sdfDir, "package.json"), template("sdf/package.json"));
+  writeFileSync(
+    join(sdfDir, "suitecloud.config.js"),
+    template("sdf/suitecloud.config.js"),
+  );
+  writeFileSync(join(src, "manifest.xml"), template("sdf/manifest.xml"));
+  writeFileSync(
+    join(objects, `${roleId}.xml`),
+    runnerRoleObject(roleId, runnerId),
+  );
+  for (const role of current.values()) {
+    writeFileSync(
+      join(objects, `${role.id}.xml`),
+      // Cleanup writes every execution role inactive; the next deploy makes the current ones active again.
+      executionRoleObject(role, !deployed),
+    );
+  }
+  writeFileSync(
+    join(objects, `${scratchRecordId(runnerId)}.xml`),
+    scratchRecordObject(runnerId),
+  );
+  writeFileSync(
+    join(src, "deploy.xml"),
+    template("sdf/deploy.xml").replaceAll("%%FOLDER%%", runner.folder),
+  );
+  writeFileSync(
+    join(objects, `${runner.scriptId}.xml`),
+    scriptObject("sdf/runner.xml", runner, roleId, deployed),
+  );
+  writeFileSync(
+    join(objects, `${suitelet.scriptId}.xml`),
+    suiteletObject(suitelet, roleId, plan.slots, deployed),
+  );
+  writeFileSync(
+    join(objects, `${restletHost.scriptId}.xml`),
+    restletHostObject(restletHost, roleId, plan.slots, deployed),
+  );
+}
+
+/** Writes the generated scripts, the scratch folder's marker and the probe copies into the runner's File Cabinet folder. Returns the files written, relative to it. */
+function writeFileCabinet(
+  folder: string,
+  probes: Probe[],
+  config: Pick<Config, "probesDir" | "runnerId">,
+  plan: ReturnType<typeof planSlots>,
+): string[] {
+  const { restletHost, runner, suitelet } = hostNames(config.runnerId);
+  const scripts = generateScripts(probes, config, plan);
+  const files: string[] = [
+    runner.file,
+    suitelet.file,
+    restletHost.file,
+    "scratch.js",
+    "hostshared.js",
+  ];
+  writeFileSync(join(folder, runner.file), scripts.runner);
+  writeFileSync(join(folder, suitelet.file), scripts.host);
+  writeFileSync(join(folder, restletHost.file), scripts.restletHost);
+  writeFileSync(join(folder, "scratch.js"), scripts.scratch);
+  writeFileSync(join(folder, "hostshared.js"), scripts.shared);
+  mkdirSync(join(folder, scratchFolderName), { recursive: true });
+  writeFileSync(
+    join(folder, scratchFolderName, scratchMarkerFile),
+    "suitescript-verify's scratch folder: writing probes keep what they create here, and the host deletes it. Do not keep anything here.",
+  );
+  for (const { slug } of probes) {
+    writeFileSync(
+      join(folder, "probes", `${slug}.js`),
+      read(join(config.probesDir, `${slug}.js`)),
+    );
+    files.push(`probes/${slug}.js`);
+  }
+  return files;
+}
+
 /**
  * Writes the generated runner, the probe copies and the SDF project files into
  * the SDF folder. RESTlet probes go in the runner and Suitelet probes in the
@@ -408,118 +579,27 @@ export function buildSdfProject(
     plan.slots.map(({ role }) => [role.id, role]),
   );
   const src = join(sdfDir, "src");
-  const names = scriptNames(runnerId, "rl");
-  const folder = join(src, "FileCabinet", "SuiteScripts", names.folder);
+  const objects = join(src, "Objects");
+  const folder = join(
+    src,
+    "FileCabinet",
+    "SuiteScripts",
+    hostNames(runnerId).runner.folder,
+  );
   rmSync(join(src, "FileCabinet"), { force: true, recursive: true });
   mkdirSync(join(folder, "probes"), { recursive: true });
-  mkdirSync(join(src, "Objects"), { recursive: true });
-  const replacedRunners: { id: string; legacy: boolean }[] = [];
-  for (const file of readdirSync(join(src, "Objects"))) {
-    const runner = runnerOfObjectFile(file);
-    if (runner !== undefined && (runner.legacy || runner.id !== runnerId)) {
-      rmSync(join(src, "Objects", file));
-      if (
-        !replacedRunners.some(
-          (r) => r.id === runner.id && r.legacy === runner.legacy,
-        )
-      ) {
-        replacedRunners.push(runner);
-      }
-    } else if (
-      /^customrecord_.*\.xml$/.test(file) &&
-      file !== `${scratchRecordId(runnerId)}.xml` &&
-      read(join(src, "Objects", file)).includes("<recordname>ssv scratch ")
-    ) {
-      // The scratch record type of another runner id: not deployed again.
-      rmSync(join(src, "Objects", file));
-    } else if (/^customrole_.*\.xml$/.test(file) && file !== `${roleId}.xml`) {
-      const path = join(src, "Objects", file);
-      const retired = read(path);
-      if (!retired.includes(`<name>${executionRoleNamePrefix}`)) {
-        rmSync(path);
-      } else if (!current.has(file.replace(/\.xml$/, ""))) {
-        // An execution role no slot uses: written again, inactive.
-        writeFileSync(
-          path,
-          retired.replace(
-            "<isinactive>F</isinactive>",
-            "<isinactive>T</isinactive>",
-          ),
-        );
-      }
-    }
-  }
-  writeFileSync(join(sdfDir, "package.json"), template("sdf/package.json"));
-  writeFileSync(
-    join(sdfDir, "suitecloud.config.js"),
-    template("sdf/suitecloud.config.js"),
-  );
-  writeFileSync(join(src, "manifest.xml"), template("sdf/manifest.xml"));
-  writeFileSync(
-    join(src, "Objects", `${roleId}.xml`),
-    runnerRoleObject(roleId, runnerId),
-  );
-  for (const role of current.values()) {
-    writeFileSync(
-      join(src, "Objects", `${role.id}.xml`),
-      // Cleanup writes every execution role inactive; the next deploy makes the current ones active again.
-      executionRoleObject(role, !deployed),
-    );
-  }
-  writeFileSync(
-    join(src, "Objects", `${scratchRecordId(runnerId)}.xml`),
-    scratchRecordObject(runnerId),
-  );
-  writeFileSync(
-    join(src, "deploy.xml"),
-    template("sdf/deploy.xml").replaceAll("%%FOLDER%%", names.folder),
-  );
-  writeFileSync(
-    join(src, "Objects", `${names.scriptId}.xml`),
-    scriptObject("sdf/runner.xml", names, roleId, deployed),
-  );
-  const host = scriptNames(runnerId, "sl");
-  writeFileSync(
-    join(src, "Objects", `${host.scriptId}.xml`),
-    suiteletObject(host, roleId, plan.slots, deployed),
-  );
-  const restletHost = scriptNames(runnerId, "rh");
-  writeFileSync(
-    join(src, "Objects", `${restletHost.scriptId}.xml`),
-    restletHostObject(restletHost, roleId, plan.slots, deployed),
-  );
-  const scripts = generateScripts(probes, { probesDir, runnerId }, plan);
-  const files: string[] = [
-    names.file,
-    host.file,
-    restletHost.file,
-    "scratch.js",
-    "hostshared.js",
-  ];
-  writeFileSync(join(folder, names.file), scripts.runner);
-  writeFileSync(join(folder, host.file), scripts.host);
-  writeFileSync(join(folder, restletHost.file), scripts.restletHost);
-  writeFileSync(join(folder, "scratch.js"), scripts.scratch);
-  writeFileSync(join(folder, "hostshared.js"), scripts.shared);
-  mkdirSync(join(folder, scratchFolderName), { recursive: true });
-  writeFileSync(
-    join(folder, scratchFolderName, scratchMarkerFile),
-    "suitescript-verify's scratch folder: writing probes keep what they create here, and the host deletes it. Do not keep anything here.",
-  );
-  for (const slug of probes.map((probe) => probe.slug)) {
-    writeFileSync(
-      join(folder, "probes", `${slug}.js`),
-      read(join(probesDir, `${slug}.js`)),
-    );
-    files.push(`probes/${slug}.js`);
-  }
+  mkdirSync(objects, { recursive: true });
+  const replacedRunners = removeOtherRunners(objects, runnerId);
+  removeOtherScratchRecords(objects, runnerId);
+  retireExecutionRoles(objects, roleId, current);
+  writeSdfObjects(sdfDir, roleId, runnerId, plan, current, deployed);
+  const files = writeFileCabinet(folder, probes, { probesDir, runnerId }, plan);
+  const byHost = probesByHost(probes);
   return {
     files,
     replacedRunners,
-    restletHostSlugs: probes.filter(isRestletHosted).map((probe) => probe.slug),
-    slugs: probes
-      .filter((probe) => isRestlet(probe) && !isRestletHosted(probe))
-      .map((probe) => probe.slug),
-    suiteletSlugs: probes.filter(isSuitelet).map((probe) => probe.slug),
+    restletHostSlugs: byHost["restlet-host"].map((probe) => probe.slug),
+    slugs: byHost.runner.map((probe) => probe.slug),
+    suiteletSlugs: byHost.suitelet.map((probe) => probe.slug),
   };
 }

@@ -26,6 +26,7 @@ import {
 import { init } from "./init.ts";
 import { scrub } from "./netsuite.ts";
 import { callRunner, knownIds, runProbe } from "./run.ts";
+import { readReport } from "./scratch.ts";
 import { buildSdfProject } from "./sdf.ts";
 import { selfCheckStep } from "./selfcheck.ts";
 import { setup } from "./setup.ts";
@@ -237,21 +238,16 @@ async function emptyScratch(config: Config) {
     throw failure((error as Error).message.replace(/\s+/g, " ").trim());
   }
   const known = knownIds(creds);
-  let answer: {
-    emptyScratch?: { error?: string; files?: number; records?: number };
-    error?: string;
-  };
+  let answer: { emptyScratch?: unknown; error?: string };
   try {
     answer = JSON.parse(text);
   } catch {
     answer = {};
   }
   if (answer.error) throw failure(scrub(String(answer.error), known).text);
-  const report = answer.emptyScratch;
-  if (!report || typeof report !== "object") {
-    throw failure("the runner has no emptying action");
-  }
-  if (report.error) throw failure(scrub(String(report.error), known).text);
+  const report = readReport(answer.emptyScratch);
+  if (!report) throw failure("the runner has no emptying action");
+  if (report.error) throw failure(scrub(report.error, known).text);
   console.log(
     `Emptied the scratch area: ${report.records ?? 0} record(s) and ${report.files ?? 0} file(s) deleted.`,
   );

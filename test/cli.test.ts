@@ -626,7 +626,7 @@ describe("SUITESCRIPT_VERIFY_RUNNER_ID", () => {
       // 1.x cleanup cannot build this folder while it holds the 2.0 objects.
       assert.match(
         result.stderr,
-        /first delete customrole_\*\.xml, customscript_\*_rl\.xml and customscript_\*_sl\.xml from [^\n]*Objects[^\n]*"Upgrading from 1\.x"/,
+        /first delete customrole_\*\.xml, customscript_\*_rl\.xml, customscript_\*_sl\.xml and customscript_\*_rh\.xml from [^\n]*Objects[^\n]*"Upgrading from 1\.x"/,
       );
       assert.equal(
         cli([command], project).stderr.includes("still be deployed"),
@@ -677,12 +677,30 @@ describe("SUITESCRIPT_VERIFY_RUNNER_ID", () => {
     const hostValues = [
       ...host.matchAll(/scriptid="([^"]+)"|<(?:name|title)>([^<]+)</g),
     ].map((m) => m[1] ?? m[2] ?? "");
-    assert.deepEqual(hostValues.sort(), [
-      "customdeploy_aaaaaaaaaaaaaaaaaaaaaaaa_sl",
-      "customscript_aaaaaaaaaaaaaaaaaaaaaaaa_sl",
-      "ssv suitelet aaaaaaaaaaaaaaaaaaaaaaaa",
-      "ssv suitelet aaaaaaaaaaaaaaaaaaaaaaaa",
-    ]);
+    // The host's script, and each of its 36 slots with the slot's own title.
+    assert.deepEqual(
+      hostValues
+        .filter(
+          (value) =>
+            !/^customdeploy_.*_s[0-9a-z]$|suitelet aaaaaaaaaaaaaaaaaaaaaaaa s[0-9a-z]$/.test(
+              value,
+            ),
+        )
+        .sort(),
+      [
+        "customscript_aaaaaaaaaaaaaaaaaaaaaaaa_sl",
+        "ssv suitelet aaaaaaaaaaaaaaaaaaaaaaaa",
+      ],
+    );
+    assert.deepEqual(
+      hostValues
+        .filter((value) => /^customdeploy_.*_s[0-9a-z]$/.test(value))
+        .sort(),
+      Array.from(
+        { length: 36 },
+        (_, i) => `customdeploy_aaaaaaaaaaaaaaaaaaaaaaaa_s${i.toString(36)}`,
+      ),
+    );
     for (const value of hostValues) assert.ok(value.length <= 40, value);
   });
 

@@ -1,15 +1,31 @@
 /**
  * The Suitelet host: runs one Suitelet probe by name when the suitescript-verify
- * runner asks. Its deployment is never available without login and is limited
- * to the runner's role, and the runner calls it from inside the account with
- * `N/https.requestSuitelet`.
+ * runner asks. Its deployments are never available without login and are
+ * limited to the runner's role, and the runner calls them from inside the
+ * account with `N/https.requestSuitelet`.
+ *
+ * Each deployment is a slot that runs as an execution role holding exactly one
+ * set of permissions, and a probe runs only through the slot of its own set:
+ * the host knows its slot by `runtime.getCurrentScript().deploymentId` (never
+ * by `getCurrentUser().roleId`, which names the caller's role inside a slot
+ * that runs as another) and refuses a probe whose set is not the slot's. It
+ * proves the role it runs under by reporting `getPermission` for each key the
+ * probe declares, in every answer.
  *
  * It never runs code from the request: the probes below are the only code it
  * can run, generated from the probes folder into this file's dependency list
  * by `suitescript-verify deploy`. It refuses to run unless the account is a
  * sandbox, and checks the parameters again against each probe's declarations.
  * A request with `selfCheck` (never a probe name) asks for its self-check,
- * which only reads.
+ * which only reads. A request with `emptyScratch` (also never a probe name)
+ * deletes every scratch record and file, and only in the slot whose role holds
+ * just the scratch permissions; it is cleanup's reserved emptying action.
+ *
+ * A writing probe also gets `context.scratch = { recordType, folderId, prefix }`
+ * from the scratch area (`./scratch`, shared with the RESTlet host): the host
+ * sweeps old scratch items before the run and, once the probe has settled
+ * (returned, thrown or rejected), deletes every scratch record and file named
+ * with the run's prefix, before it answers, and reports both in `scratch`.
  *
  * A probe gets `run(params, context)`: a request view of only the method and
  * its declared parameters, and a response that records every call and replays
@@ -33,10 +49,33 @@
  * @NApiVersion 2.1
  * @NScriptType Suitelet
  */
-define(["N/runtime" /*PROBE_PATHS*/], (runtime /*PROBE_NAMES*/) => {
+define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
+  runtime,
+  https /*PROBE_NAMES*/,
+  scratch,
+  shared,
+) => {
+  /** Each probe: its module, its parameters, the text of its permission set, the keys it declares and whether it writes. */
   const probes = new Map([
     /*PROBE_ENTRIES*/
   ]);
+  /** Each slot a probe uses: its deployment id (lower case) and the text of the permission set it runs as. */
+  const slots = new Map([
+    /*SLOT_ENTRIES*/
+  ]);
+  /** Each RESTlet probe that declares a permission: its parameters and the text of its permission set. Its code is in the RESTlet host, never here. */
+  const restletProbes = new Map(
+    [
+      /*RESTLET_ENTRIES*/
+    ].map(([slug, params, set]) => [slug, [params, set]]),
+  );
+  /** The RESTlet host these probes are forwarded to. */
+  const restletHost = {
+    deploymentId: "%%RESTLET_DEPLOY_ID%%",
+    scriptId: "%%RESTLET_SCRIPT_ID%%",
+  };
+  /** The text of the set that holds only the scratch permissions: the one slot that may empty the scratch area (cleanup's reserved action). */
+  const SCRATCH_SET = "%%SCRATCH_SET%%";
   const MARKER = "X-SSV-Mode";
   /**
    * The host's report of the probe's own headers, for an `own` answer: the
@@ -47,6 +86,10 @@ define(["N/runtime" /*PROBE_PATHS*/], (runtime /*PROBE_NAMES*/) => {
   const HEADERS = "X-SSV-Headers";
   /** The host's reading of its own remaining units, for an `own` answer: `{ before, after }` as JSON. */
   const USAGE = "X-SSV-Usage";
+  /** The execution role's levels for the probe's declared keys, for an `own` answer: `{ key: level }` as JSON. */
+  const PERMISSIONS = "X-SSV-Permissions";
+  /** The scratch area's sweep and cleanup, for an `own` answer: `{ cleanup, sweep }` as JSON. */
+  const SCRATCH = "X-SSV-Scratch";
   /** Every `X-SSV-` header is the host's; a probe cannot set one. */
   const RESERVED = /^x-ssv-/i;
 
@@ -110,7 +153,7 @@ define(["N/runtime" /*PROBE_PATHS*/], (runtime /*PROBE_NAMES*/) => {
       const name = headerName(options);
       if (RESERVED.test(name)) {
         const e = new Error(
-          `the probe cannot set ${name}: X-SSV- headers (${MARKER}, ${HEADERS}, ${USAGE}) are the host's`,
+          `the probe cannot set ${name}: X-SSV- headers (${MARKER}, ${HEADERS}, ${USAGE}, ${PERMISSIONS}, ${SCRATCH}) are the host's`,
         );
         e.name = "SSV_RESERVED_HEADER";
         throw e;
@@ -167,81 +210,102 @@ define(["N/runtime" /*PROBE_PATHS*/], (runtime /*PROBE_NAMES*/) => {
     return { calls, headers: list, response, seal };
   };
 
-  /** Whether a value is a thenable (has a `then` method), such as a Promise; a throwing getter is not one. */
-  const isThenable = (value) => {
-    if (value === null) return false;
-    if (typeof value !== "object" && typeof value !== "function") return false;
+  // Shared with the other host: `./hostshared`.
+  const {
+    findLostAwait,
+    isThenable,
+    levelRefusal,
+    levelsFor,
+    lostAwait,
+    rejection,
+    slotMismatch,
+    usageEntry,
+  } = shared;
+  /** The deployment this request reached, lower case, as `runtime.getCurrentScript().deploymentId` names it. */
+  const currentSlot = () => {
     try {
-      return typeof value.then === "function";
+      return String(runtime.getCurrentScript().deploymentId).toLowerCase();
     } catch (_) {
-      return false;
+      return "";
     }
   };
+
+  const cut = (text) => String(text).slice(0, 500);
+  /** A reading `{ before, after }` as finite numbers (and `exceeded` only when exactly true), or undefined: a malformed one is dropped, never trusted. */
+  const reading = (value) =>
+    value &&
+    typeof value === "object" &&
+    Number.isFinite(value.before) &&
+    Number.isFinite(value.after)
+      ? {
+          after: value.after,
+          before: value.before,
+          ...(value.exceeded === true ? { exceeded: true } : {}),
+        }
+      : undefined;
 
   /**
-   * The path to the first Promise (any thenable) nested in a result, or
-   * undefined: the same check as the runner's (a copy: the two are deployed
-   * as separate scripts, and a test fails if they drift apart), since a nested Promise always
-   * serializes as `{}` and means a probe forgot to await. A path reads
-   * `page.items[1].cursor`; a cycle is visited once.
+   * Forwards a RESTlet probe to the RESTlet host with `requestRestlet`, naming
+   * this slot, and answers with what the host reported: this slot's units
+   * around the call as `usage`, and the RESTlet host's own as `restletUsage`.
+   * A failed or unexpected answer is reported, never thrown.
    */
-  const findLostAwait = (value, path = "", seen = new Set()) => {
-    if (value === null || typeof value !== "object" || seen.has(value)) {
-      return undefined;
-    }
-    seen.add(value);
-    for (const key of Object.keys(value)) {
-      let child;
-      try {
-        child = value[key];
-      } catch (_) {
-        continue;
-      }
-      const at = Array.isArray(value)
-        ? `${path}[${key}]`
-        : path
-          ? `${path}.${key}`
-          : key;
-      if (isThenable(child)) return at;
-      const found = findLostAwait(child, at, seen);
-      if (found !== undefined) return found;
-    }
-    return undefined;
-  };
-
-  /** What a rejection reports: `REJECTS: <name>: <message>` for an error, else the rejected value as text. */
-  const rejection = (e) => {
+  const forward = (response, name, params, slot) => {
+    const before = runtime.getCurrentScript().getRemainingUsage();
+    const used = (caught) =>
+      usageEntry(
+        before,
+        runtime.getCurrentScript().getRemainingUsage(),
+        caught,
+      );
+    let reply;
     try {
-      if (
-        e !== null &&
-        typeof e === "object" &&
-        typeof e.name === "string" &&
-        typeof e.message === "string"
-      ) {
-        return `REJECTS: ${e.name}: ${e.message}`;
-      }
-      return `REJECTS: ${String(e)}`;
-    } catch (_) {
-      return "REJECTS: (a value that cannot be shown)";
+      reply = https.requestRestlet({
+        body: JSON.stringify({ params, probe: name, slot }),
+        deploymentId: restletHost.deploymentId,
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+        scriptId: restletHost.scriptId,
+      });
+    } catch (e) {
+      const { message, name: kind } = e || {};
+      return answer(response, {
+        error: `the RESTlet host call failed: ${kind}: ${message}`,
+        usage: used(e),
+      });
     }
-  };
-  /** A script's usage entry. `exceeded: true` is added when the caught error's `name` is SSS_USAGE_LIMIT_EXCEEDED (never parsed from text: a NetSuite error is not an Error) or the after reading is 0. */
-  const usageEntry = (before, after, caught) => {
-    let hit = false;
+    const usage = used();
+    const status = reply ? reply.code : undefined;
+    const text = reply && reply.body !== undefined ? String(reply.body) : "";
+    let sent;
     try {
-      hit =
-        caught !== null &&
-        typeof caught === "object" &&
-        caught.name === "SSS_USAGE_LIMIT_EXCEEDED";
+      sent = JSON.parse(text);
     } catch (_) {
-      hit = false;
+      sent = undefined;
     }
-    return hit || after === 0
-      ? { after, before, exceeded: true }
-      : { after, before };
-  };
-  const lostAwait = (path) => {
-    return `the result holds a Promise that was not awaited at ${path}`;
+    if (status !== 200 || !sent || typeof sent !== "object") {
+      return answer(response, {
+        error: `the RESTlet host answered HTTP ${status}: ${cut(text)}`,
+        usage,
+      });
+    }
+    const restletUsage = reading(sent.usage);
+    if (sent.error) {
+      return answer(response, {
+        error: `the RESTlet host refused: ${cut(sent.error)}`,
+        ...(restletUsage ? { restletUsage } : {}),
+        usage,
+      });
+    }
+    return answer(response, {
+      permissions: sent.permissions,
+      probe: name,
+      result: sent.result,
+      ...(restletUsage ? { restletUsage } : {}),
+      scriptType: "RESTlet",
+      usage,
+      version: String(runtime.version),
+    });
   };
 
   /** What the deploy baked in: the package version, the build fingerprint (shared with the runner) and this host's probes. */
@@ -265,7 +329,33 @@ define(["N/runtime" /*PROBE_PATHS*/], (runtime /*PROBE_NAMES*/) => {
         });
       }
       const sent = request.parameters || {};
+      if (sent.emptyScratch !== undefined) {
+        if (slots.get(currentSlot()) !== SCRATCH_SET) {
+          return answer(response, {
+            error:
+              "refused: only the slot of the scratch-only set empties the scratch area",
+          });
+        }
+        try {
+          return answer(response, { emptyScratch: scratch.open().empty() });
+        } catch (e) {
+          return answer(response, {
+            error: `the scratch area is not available: ${e?.name}: ${e?.message}`,
+          });
+        }
+      }
       const name = typeof sent.probe === "string" ? sent.probe : "";
+      const forwarded = restletProbes.get(name);
+      if (forwarded) {
+        const [declared, set] = forwarded;
+        const slot = currentSlot();
+        if (slots.get(slot) !== set) {
+          return answer(response, slotMismatch());
+        }
+        const checked = checkParams(sent.params, declared);
+        if (checked.error) return answer(response, { error: checked.error });
+        return forward(response, name, checked.params, slot);
+      }
       const entry = probes.get(name);
       if (!entry) {
         return answer(response, {
@@ -273,9 +363,30 @@ define(["N/runtime" /*PROBE_PATHS*/], (runtime /*PROBE_NAMES*/) => {
           known: [...probes.keys()],
         });
       }
-      const [probe, declared] = entry;
+      const [probe, declared, set, keys, writing] = entry;
+      if (slots.get(currentSlot()) !== set) {
+        return answer(response, slotMismatch());
+      }
       const checked = checkParams(sent.params, declared);
       if (checked.error) return answer(response, { error: checked.error });
+      // The slot name comes from the request, so the role itself is checked
+      // too, before anything is written: it must hold each permission of the
+      // set at exactly the level it declares.
+      const levels = levelsFor(keys);
+      const refusal = levelRefusal(set, levels);
+      if (refusal !== undefined) return answer(response, refusal);
+      let area;
+      let swept;
+      if (writing) {
+        try {
+          area = scratch.open();
+          swept = area.sweep();
+        } catch (e) {
+          return answer(response, {
+            error: `the scratch area is not available: ${e?.name}: ${e?.message}`,
+          });
+        }
+      }
       const recorded = recorder();
       const view = Object.freeze({
         method: request.method,
@@ -290,6 +401,7 @@ define(["N/runtime" /*PROBE_PATHS*/], (runtime /*PROBE_NAMES*/) => {
         result = probe.run(checked.params, {
           request: view,
           response: recorded.response,
+          ...(area ? { scratch: area.context } : {}),
         });
       } catch (e) {
         result = `THROWS: ${e.name}: ${e.message}`;
@@ -297,16 +409,26 @@ define(["N/runtime" /*PROBE_PATHS*/], (runtime /*PROBE_NAMES*/) => {
         caught = e;
       }
       const finish = (result) => {
-        recorded.seal();
-        const usage = usageEntry(
-          before,
-          runtime.getCurrentScript().getRemainingUsage(),
-          caught,
-        );
+        let usage;
+        let scratchReport;
+        try {
+          recorded.seal();
+          usage = usageEntry(
+            before,
+            runtime.getCurrentScript().getRemainingUsage(),
+            caught,
+          );
+        } finally {
+          // Whatever happens, even a throw above, the run's scratch items go now: the probe has settled.
+          scratchReport = area
+            ? { cleanup: area.cleanup(), sweep: swept }
+            : undefined;
+        }
         if (recorded.calls.length > 0 && result !== undefined) {
           return answer(response, {
             error:
               "the probe both wrote a response and returned a value; a Suitelet probe does one or the other",
+            ...(scratchReport ? { scratch: scratchReport } : {}),
             usage,
           });
         }
@@ -316,20 +438,33 @@ define(["N/runtime" /*PROBE_PATHS*/], (runtime /*PROBE_NAMES*/) => {
             response,
             lost === undefined
               ? {
+                  permissions: levels,
                   probe: name,
                   result: value,
+                  ...(scratchReport ? { scratch: scratchReport } : {}),
                   scriptType: "Suitelet",
                   usage,
                   version: String(runtime.version),
                 }
               : {
                   error: lostAwait(lost),
+                  ...(scratchReport ? { scratch: scratchReport } : {}),
                 },
           );
         };
         if (recorded.calls.length === 0) return wrapped(result);
         response.setHeader({ name: MARKER, value: "own" });
         response.setHeader({ name: USAGE, value: JSON.stringify(usage) });
+        if (scratchReport) {
+          response.setHeader({
+            name: SCRATCH,
+            value: JSON.stringify(scratchReport),
+          });
+        }
+        response.setHeader({
+          name: PERMISSIONS,
+          value: JSON.stringify(levels),
+        });
         try {
           // JSON with every non-ASCII character escaped, so it is a valid header value.
           response.setHeader({
@@ -370,6 +505,7 @@ define(["N/runtime" /*PROBE_PATHS*/], (runtime /*PROBE_NAMES*/) => {
             },
           )
           .catch((e) => {
+            if (area) area.cleanup();
             // Answering failed (a result that cannot be serialized, say). Never
             // let it reject: that is an HTTP 500 page the runner cannot read.
             try {

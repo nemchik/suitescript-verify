@@ -17,7 +17,11 @@ A script of another type, deployed beside the runner, that runs that type's prob
 _Avoid_: Second runner, probe Suitelet
 
 **Suitelet host**:
-The script host for Suitelet probes.
+The script host for Suitelet probes. It also receives a RESTlet probe that declares a permission or `@writes` and passes it on to the RESTlet host.
+
+**RESTlet host**:
+The script host for RESTlet probes that declare a permission or `@writes`. The runner never calls it: a slot of the Suitelet host does, so it runs under the execution role of the probe's set, and it refuses a probe unless that role holds the set's permissions.
+_Avoid_: Second runner
 
 **Writing probe**:
 A probe that declares it may change the sandbox. The person accepts writing probes when they deploy.
@@ -29,6 +33,9 @@ The role the runner's token logs in with. It holds what logging in and calling t
 **Execution role**:
 A role the deploy writes for one set of permissions that probes declare. Every probe declaring exactly that set runs under it, and no token ever logs in with it.
 _Avoid_: Write role, probe role
+
+**Slot**:
+One of the Suitelet host's fixed deployments, which runs as the execution role of one set of permissions. The runner sends each probe to the slot of its set, and the host refuses a probe whose set is not the slot's.
 
 **Self-check**:
 The runner's reserved, read-only answer about its own deployment: whether the account is a sandbox, the role it runs as and what that role holds, the package version and probes it was deployed with, and whether its script hosts answer. It proves the whole chain without a probe.

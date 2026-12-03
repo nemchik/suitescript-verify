@@ -6,6 +6,7 @@ import {
   type KnownIds,
   restletUrl,
   scrub,
+  suiteqlUrl,
   tokenUrl,
 } from "./netsuite.ts";
 import {
@@ -13,15 +14,14 @@ import {
   differingPaths,
   isRunnable,
   isSlug,
-  isSuitelet,
   listDifferences,
   listProbes,
   type Probe,
   read,
   readExpect,
+  routeOf,
   sortKeys,
   tagProblems,
-  timeoutCeiling,
 } from "./probes.ts";
 import {
   ownResponse,
@@ -29,6 +29,8 @@ import {
   withOwnResponse,
 } from "./response.ts";
 import { resultsDraft } from "./results.ts";
+import { readLevels } from "./roles.ts";
+import { readScratch, scratchWarnings } from "./scratch.ts";
 import {
   type Creds,
   positionals,
@@ -122,7 +124,7 @@ export const graceSeconds = 15;
 
 /** Whether a probe's limit is the most its script type allows, where NetSuite answers itself. */
 const atCeiling = (probe: Probe) =>
-  probe.timeoutSeconds >= timeoutCeiling(probe.scriptType);
+  probe.timeoutSeconds >= routeOf(probe).ceiling;
 
 /** How long the CLI waits for a probe, in seconds: its limit, plus the grace at its ceiling. */
 export const secondsToWait = (probe: Probe) =>
@@ -132,8 +134,8 @@ export const secondsToWait = (probe: Probe) =>
 export const timedOutMessage = (probe: Probe) =>
   `${probe.slug} timed out after ${secondsToWait(probe)} seconds, so there is no result. It may still be running in NetSuite. ${
     atCeiling(probe)
-      ? `Its limit is the most a ${isSuitelet(probe) ? "Suitelet" : "RESTlet"} probe allows: split it, or narrow what it reads.`
-      : `To give it more time, declare @timeout <seconds> (up to ${timeoutCeiling(probe.scriptType)}) in its JSDoc block.`
+      ? `Its limit is the most ${routeOf(probe).label} allows: split it, or narrow what it reads.`
+      : `To give it more time, declare @timeout <seconds> (up to ${routeOf(probe).ceiling}) in its JSDoc block.`
   }`;
 
 /** Raised when the runner did not answer within the probe's time limit. */
@@ -165,12 +167,56 @@ export function patientDispatcher(): object | undefined {
   return patient;
 }
 
+/** Scrubs a message of the ids the configuration names, for an error shown to the person. */
+const scrubbedOf = (creds: Creds) => (text: string) =>
+  scrub(text, knownIds(creds)).text;
+
 /**
- * Gets a token with the runner's certificate (OAuth 2.0 client credentials)
- * and posts `body` to the deployed runner. Returns the runner's answer as text;
- * a failed token request, a failed call or a non-OK status is a UsageError
- * whose message is scrubbed of the configured ids. With `waitSeconds`, it
- * stops waiting for the runner after that long and throws a RunnerTimeout.
+ * Gets an OAuth 2.0 client-credentials token with the runner's certificate for
+ * `scope`. A failed token request is a UsageError whose message is scrubbed of
+ * the configured ids.
+ */
+async function accessToken(creds: Creds, scope?: string): Promise<string> {
+  const safe = scrubbedOf(creds);
+  const endpoint = tokenUrl(creds.account);
+  const assertion = clientAssertion({
+    certificateId: creds.certificateId,
+    clientId: creds.clientId,
+    privateKeyPem: readFileSync(creds.privateKeyPath, "utf8"),
+    ...(scope === undefined ? {} : { scope }),
+    tokenEndpoint: endpoint,
+  });
+  const tokenResponse = await fetch(endpoint, {
+    body: new URLSearchParams({
+      client_assertion: assertion,
+      client_assertion_type:
+        "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+      grant_type: "client_credentials",
+    }),
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    method: "POST",
+  });
+  const tokenBody = (await tokenResponse.json().catch(() => ({}))) as {
+    access_token?: string;
+    error?: string;
+    error_description?: string;
+  };
+  if (!tokenResponse.ok || !tokenBody.access_token) {
+    throw new UsageError(
+      safe(
+        `Token request failed: HTTP ${tokenResponse.status} ${tokenBody.error ?? ""} ${tokenBody.error_description ?? ""}`.trim(),
+      ),
+    );
+  }
+  return tokenBody.access_token;
+}
+
+/**
+ * Gets a token and posts `body` to the deployed runner. Returns the runner's
+ * answer as text; a failed token request, a failed call or a non-OK status is
+ * a UsageError whose message is scrubbed of the configured ids. With
+ * `waitSeconds`, it stops waiting for the runner after that long and throws a
+ * RunnerTimeout.
  */
 export async function callRunner(
   creds: Creds,
@@ -178,44 +224,16 @@ export async function callRunner(
   body: unknown,
   waitSeconds?: number,
 ): Promise<string> {
-  const safe = (text: string) => scrub(text, knownIds(creds)).text;
-  const endpoint = tokenUrl(creds.account);
-  const assertion = clientAssertion({
-    certificateId: creds.certificateId,
-    clientId: creds.clientId,
-    privateKeyPem: readFileSync(creds.privateKeyPath, "utf8"),
-    tokenEndpoint: endpoint,
-  });
+  const safe = scrubbedOf(creds);
   try {
-    const tokenResponse = await fetch(endpoint, {
-      body: new URLSearchParams({
-        client_assertion: assertion,
-        client_assertion_type:
-          "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-        grant_type: "client_credentials",
-      }),
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      method: "POST",
-    });
-    const tokenBody = (await tokenResponse.json().catch(() => ({}))) as {
-      access_token?: string;
-      error?: string;
-      error_description?: string;
-    };
-    if (!tokenResponse.ok || !tokenBody.access_token) {
-      throw new UsageError(
-        safe(
-          `Token request failed: HTTP ${tokenResponse.status} ${tokenBody.error ?? ""} ${tokenBody.error_description ?? ""}`.trim(),
-        ),
-      );
-    }
+    const token = await accessToken(creds);
     const dispatcher = patientDispatcher();
     const response = await fetch(restletUrl(creds.account, runnerId), {
       body: JSON.stringify(body),
       // biome-ignore lint/suspicious/noExplicitAny: undici's Dispatcher type is not exposed by Node
       ...(dispatcher ? ({ dispatcher } as any) : {}),
       headers: {
-        authorization: `Bearer ${tokenBody.access_token}`,
+        authorization: `Bearer ${token}`,
         "content-type": "application/json",
       },
       method: "POST",
@@ -238,6 +256,43 @@ ${safe(text.slice(0, 500))}`,
     if ((error as Error).name === "TimeoutError") throw new RunnerTimeout();
     throw new UsageError(
       safe(`The request failed: ${(error as Error).message}`),
+    );
+  }
+}
+
+/**
+ * Runs a read-only SuiteQL query through REST Web Services with the runner's
+ * certificate, and returns its rows. A failure is a UsageError whose message is
+ * scrubbed of the configured ids.
+ */
+export async function callSuiteql(
+  creds: Creds,
+  query: string,
+): Promise<Record<string, unknown>[]> {
+  const safe = scrubbedOf(creds);
+  try {
+    const token = await accessToken(creds, "rest_webservices");
+    const response = await fetch(suiteqlUrl(creds.account), {
+      body: JSON.stringify({ q: query }),
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        prefer: "transient",
+      },
+      method: "POST",
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      throw new UsageError(
+        `The SuiteQL call failed: HTTP ${response.status} ${safe(text.slice(0, 300))}`,
+      );
+    }
+    const rows = (JSON.parse(text) as { items?: unknown }).items;
+    return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  } catch (error) {
+    if (error instanceof UsageError) throw error;
+    throw new UsageError(
+      safe(`The SuiteQL request failed: ${(error as Error).message}`),
     );
   }
 }
@@ -272,11 +327,6 @@ export async function runProbe(
       `${probe.slug} needs a ${probe.scriptType || "(undeclared)"} script. The runner only runs RESTlet and Suitelet probes (declare @scriptType Restlet or @scriptType Suitelet); ask the user to run it by hand in a sandbox console.`,
     );
   }
-  if (probe.writes) {
-    throw new UsageError(
-      `${probe.slug} declares @writes, which needs the user's separate approval. That path is not automated.`,
-    );
-  }
   const params = validateParams(probe, args);
   if (!existsSync(creds.privateKeyPath)) {
     throw new UsageError("The runner private key file does not exist.");
@@ -306,8 +356,10 @@ export async function runProbe(
   }
   let body: {
     error?: string;
+    permissions?: Record<string, string>;
     response?: unknown;
     result?: unknown;
+    scratch?: unknown;
     usage?: unknown;
     version?: string;
   };
@@ -317,6 +369,9 @@ export async function runProbe(
     throw new UsageError("The runner's answer was not JSON.");
   }
   const usage: Usage | undefined = readUsage(body.usage);
+  // A failed scratch cleanup or sweep is a warning beside the output, never part of it.
+  const scratchNotes = scratchWarnings(readScratch(body.scratch));
+  delete body.scratch;
   if (body.error) {
     // The usage and any governance warning go beside the error, already scrubbed with the rest.
     const warning = governanceWarning(usage);
@@ -325,11 +380,18 @@ export async function runProbe(
         `The runner reported an error: ${body.error}`,
         ...(usage ? [`Usage: ${JSON.stringify(usage)}`] : []),
         ...(warning ? [warning] : []),
+        ...scratchNotes,
       ].join("\n"),
     );
   }
   if (usage) body.usage = usage;
   else delete body.usage;
+  const levels = readLevels(
+    body.permissions,
+    probe.permissions.map(({ permkey }) => permkey),
+  );
+  if (levels) body.permissions = levels;
+  else delete body.permissions;
   // A Suitelet probe that wrote its own response is reported as that response, not a result.
   const own = "response" in body ? ownResponse(body.response) : undefined;
   if (own) body.response = own;
@@ -337,6 +399,7 @@ export async function runProbe(
   console.log(JSON.stringify(sortKeys(body), null, 2));
   const warning = governanceWarning(usage);
   if (warning) console.log(`\n${warning}`);
+  for (const note of scratchNotes) console.log(`\n${note}`);
 
   let status = 0;
   const expected = readExpect(probe.slug, config.probesDir);
@@ -365,6 +428,7 @@ export async function runProbe(
         resultsDraft({
           date: new Date().toISOString().slice(0, 10),
           output: sortKeys(own ?? body.result),
+          permissions: body.permissions,
           probe,
           probeFile,
           resultsDir,

@@ -22,9 +22,15 @@ globalThis.fetch = async (url, init = {}) => {
     );
   }
   const script = answers();
+  // A SuiteQL call answers with the first `suiteql` entry whose `contains` is in the query.
+  const suiteql = () =>
+    (script.suiteql ?? []).find((entry) => body.includes(entry.contains))
+      ?.answer ?? unreachable;
   const answer = String(url).includes("/oauth2/v1/token")
     ? script.token
-    : script.restlet;
+    : String(url).includes("/query/v1/suiteql")
+      ? suiteql()
+      : script.restlet;
   // An answer may take a while; the caller gives up through its signal, as a real fetch does.
   if (answer.delayMs) {
     await new Promise((resolve, reject) => {

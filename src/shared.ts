@@ -62,7 +62,7 @@ const OUTPUT_KEPT = 64 * 1024;
 
 /**
  * Runs the project's SuiteCloud CLI from the SDF project folder, showing its
- * output as it comes and returning its status with the end of that output.
+ * output as it comes (unless `quiet`) and returning its status with the end of that output.
  * The package never sets SUITECLOUD_CLI_ACCEPT_LICENSE (ADR 0001): the child
  * gets the parent's environment plus the passkey, nothing about the license.
  */
@@ -70,6 +70,7 @@ export function suitecloud(
   project: string,
   config: Config,
   args: string[],
+  { quiet = false }: { quiet?: boolean } = {},
 ): Promise<{ output: string; status: number }> {
   const env: NodeJS.ProcessEnv = { ...process.env, ...config.values };
   // Hand the passkey to the CLI for this child process only.
@@ -85,7 +86,7 @@ export function suitecloud(
       stdio: ["inherit", "pipe", "pipe"],
     });
     const tee = (to: NodeJS.WriteStream) => (chunk: Buffer) => {
-      to.write(chunk);
+      if (!quiet) to.write(chunk);
       output = (output + chunk.toString("utf8")).slice(-OUTPUT_KEPT);
     };
     child.stdout?.on("data", tee(process.stdout));

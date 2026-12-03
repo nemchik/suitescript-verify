@@ -17,7 +17,9 @@ import { ask, askHidden, flagValue, saveEnv, UsageError } from "./shared.ts";
 export interface SetupCommands {
   /** Loads the configuration again, refusing on a problem: each step can change it. */
   configure(): Config;
-  /** The real deploy, already confirmed by the person. */
+  /** The writing-probe table to show and the word the person types to approve the deploy: the highest level among the writing probes, `VIEW` when none writes. */
+  approval(config: Config): { included: boolean; table: string; word: string };
+  /** The real deploy, already approved by the person. */
   deploy(config: Config): Promise<number>;
   setupCi(): Promise<number>;
   doctor(): Promise<number>;
@@ -231,15 +233,17 @@ export async function setup(
     }
   }
 
-  // 7. The first deploy is the person's, behind the typed DEPLOY.
+  // 7. The first deploy is the person's, behind the typed level word.
   if ((await selfCheckStep(config)).ok) skipped("deploy");
   else {
     console.log(`${heading("deploy")}:`);
+    const { included, table, word } = commands.approval(config);
+    if (included) console.log(`\n${table}`);
     const answer = await ask(
-      "\nThis deploys to the sandbox and takes over the runner's role. Type DEPLOY to deploy now, or press Enter to skip: ",
+      `\nThis deploys to the sandbox and takes over the runner's role${included ? ", including the writing probes above" : ""}. Type ${word} to deploy now, or press Enter to skip: `,
     );
     if (answer === null) throw closed();
-    if (answer.trim() === "DEPLOY") {
+    if (answer.trim() === word) {
       const status = await commands.deploy(config);
       if (status !== 0) {
         console.log(

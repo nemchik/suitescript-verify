@@ -11,7 +11,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
-- **Closing work**: work closes through pull requests. A PR's `Closes #N` closes each ticket when it merges into the default branch.
+- **Closing work**: work closes through pull requests (`Closes #N`).
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 

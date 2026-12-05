@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const bin = join(
   import.meta.dirname,
@@ -90,7 +91,8 @@ function fakeProject({ withCli = true } = {}) {
     );
     writeFileSync(
       join(dir, "suitecloud.js"),
-      `require("node:fs").writeFileSync(${JSON.stringify(join(project, "calls.json"))}, JSON.stringify({
+      `process.stdout.write([process.argv.includes("--dryrun") ? "PREVIEW SUMMARY" : "DEPLOY SUMMARY", "Company Name: Example Co", "Account ID: TSTDRV0000000", "Project: example", ""].join("\\n"));
+      require("node:fs").writeFileSync(${JSON.stringify(join(project, "calls.json"))}, JSON.stringify({
         args: process.argv.slice(2),
         cwd: process.cwd(),
         license: process.env.SUITECLOUD_CLI_ACCEPT_LICENSE ?? null,
@@ -165,6 +167,24 @@ describe("deploy", () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /needs the user at a terminal/);
     assert.equal(existsSync(join(project, "calls.json")), false);
+  });
+
+  it("prints the SuiteCloud summary without the company name or account ID, dry run and approved", () => {
+    const leaks = /Example Co|TSTDRV0000000/;
+    const project = fakeProject();
+    const dry = cli(["deploy"], project);
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /PREVIEW SUMMARY/);
+    assert.match(dry.stdout, /Project: example/);
+    assert.doesNotMatch(dry.stdout + dry.stderr, leaks);
+    const approved = cli(
+      ["deploy", "--approved"],
+      project,
+      fakeTerminal(["VIEW"]),
+    );
+    assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+    assert.match(approved.stdout, /DEPLOY SUMMARY/);
+    assert.doesNotMatch(approved.stdout + approved.stderr, leaks);
   });
 
   it("says what to install when the SuiteCloud CLI is missing", () => {

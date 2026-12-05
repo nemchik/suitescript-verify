@@ -61,6 +61,16 @@ function suitecloudEntry(project: string): string {
 const OUTPUT_KEPT = 64 * 1024;
 
 /**
+ * Blanks the account's company name and account ID in the SuiteCloud CLI's
+ * `DEPLOY SUMMARY` and `PREVIEW SUMMARY`, so neither reaches a transcript.
+ */
+export const scrubSummaryLine = (line: string) =>
+  line.replace(
+    /^(\s*(?:[-*•]\s*)?(?:company\s*name|account\s*id))\b[\s:=|]*\S.*$/i,
+    "$1: (hidden)",
+  );
+
+/**
  * Runs the project's SuiteCloud CLI from the SDF project folder, showing its
  * output as it comes (unless `quiet`) and returning its status with the end of that output.
  * The package never sets SUITECLOUD_CLI_ACCEPT_LICENSE (ADR 0001): the child
@@ -85,14 +95,43 @@ export function suitecloud(
       env,
       stdio: ["inherit", "pipe", "pipe"],
     });
-    const tee = (to: NodeJS.WriteStream) => (chunk: Buffer) => {
-      if (!quiet) to.write(chunk);
-      output = (output + chunk.toString("utf8")).slice(-OUTPUT_KEPT);
+    // Output is cleaned a line at a time: a chunk may end mid-line.
+    const tee = (to: NodeJS.WriteStream) => {
+      let held = "";
+      const emit = (text: string) => {
+        if (!quiet) to.write(text);
+        output = (output + text).slice(-OUTPUT_KEPT);
+      };
+      return {
+        end: () => {
+          if (held) emit(scrubSummaryLine(held));
+          held = "";
+        },
+        write: (chunk: Buffer) => {
+          const lines = (held + chunk.toString("utf8")).split(/(?<=\n)/);
+          held = lines.at(-1)?.endsWith("\n") ? "" : (lines.pop() ?? "");
+          // A partial line that cannot be a summary line (a prompt) goes out now.
+          if (held && !/^\s*(?:[-*•]\s*)?[ca]/i.test(held)) {
+            lines.push(held);
+            held = "";
+          }
+          for (const line of lines) {
+            const body = line.replace(/\r?\n$/, "");
+            emit(scrubSummaryLine(body) + line.slice(body.length));
+          }
+        },
+      };
     };
-    child.stdout?.on("data", tee(process.stdout));
-    child.stderr?.on("data", tee(process.stderr));
+    const out = tee(process.stdout);
+    const err = tee(process.stderr);
+    child.stdout?.on("data", out.write);
+    child.stderr?.on("data", err.write);
     child.on("error", () => done({ output, status: 1 }));
-    child.on("close", (code) => done({ output, status: code ?? 1 }));
+    child.on("close", (code) => {
+      out.end();
+      err.end();
+      done({ output, status: code ?? 1 });
+    });
   });
 }
 

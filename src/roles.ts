@@ -81,7 +81,10 @@ export function readLevels(
   for (const [key, level] of Object.entries(value)) {
     if (!allowed.includes(key) || typeof level !== "string") continue;
     if (heldLevels.includes(level)) levels[key] = level;
-    else if (level.startsWith("UNREADABLE: "))
+    else if (
+      level.startsWith("UNREADABLE: ") ||
+      level.startsWith("NOT CHECKED: ")
+    )
       levels[key] = level.slice(0, 200);
   }
   return Object.keys(levels).length > 0 ? levels : undefined;

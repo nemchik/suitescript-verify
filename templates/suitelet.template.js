@@ -293,6 +293,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
     if (sent.error) {
       return answer(response, {
         error: `the RESTlet host refused: ${cut(sent.error)}`,
+        ...(sent.permissions ? { permissions: sent.permissions } : {}),
         ...(restletUsage ? { restletUsage } : {}),
         usage,
       });

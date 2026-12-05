@@ -518,7 +518,7 @@ describe("the generated RESTlet host", () => {
       const answer = host.post(body);
       assert.match(
         String(answer.error),
-        /does not hold LIST_CUSTJOB at VIEW, so it is not the probe's execution role/,
+        /does not hold LIST_CUSTJOB at VIEW \(it reads NONE\), so it is not the probe's execution role/,
       );
       assert.deepEqual(answer.permissions, { LIST_CUSTJOB: "NONE" });
     }

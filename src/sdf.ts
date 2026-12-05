@@ -139,11 +139,15 @@ function generateScript<T extends Pick<Probe, "params" | "slug">>(
  * The runner's list of probes it hands to the Suitelet host: their names,
  * parameters, the deployment of their slot and the permission keys each declared (the scratch permissions a writing probe's set adds are not reported), never their code.
  */
-const hostedEntries = (hosted: Probe[], slotOf: Map<string, Slot>) =>
+const hostedEntries = (
+  hosted: Probe[],
+  slotOf: Map<string, Slot>,
+  runnerId: string,
+) =>
   hosted
     .map(
       (probe) =>
-        `[${q(probe.slug)}, ${JSON.stringify(probe.params)}, ${q(slotOf.get(probe.slug)?.deploymentId ?? "")}, ${isRestletHosted(probe)}, ${JSON.stringify(probe.permissions.map(({ permkey }) => permkey))}],`,
+        `[${q(probe.slug)}, ${JSON.stringify(probe.params)}, ${q(slotOf.get(probe.slug)?.deploymentId ?? "")}, ${isRestletHosted(probe)}, ${JSON.stringify(probe.permissions.map(({ permkey }) => permkey))}, ${JSON.stringify(permissionSet(probe, runnerId).map(({ permkey }) => permkey))}],`,
     )
     .join(" ");
 
@@ -236,7 +240,7 @@ function generateScripts(
   const runner = generateScript(restlets, template("runner.template.js"))
     .replace(
       "/*SUITELET_ENTRIES*/",
-      hostedEntries([...suitelets, ...forwarded], slotOf),
+      hostedEntries([...suitelets, ...forwarded], slotOf, runnerId),
     )
     .replace("%%SUITELET_SCRIPT_ID%%", host.scriptId)
     // The self-check slot: the one running as no permissions.

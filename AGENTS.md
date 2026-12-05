@@ -14,7 +14,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ### Workflow
 
-When asked to address an issue or to run a flow step (`/implement`, `/code-review` and the rest), read `docs/agents/workflow.md`.
+ask-matt maps how the skills chain. It is user-invoked, so the agent reads it as files rather than calling it: its `SKILL.md` and `PHASE-BOUNDARIES.md`, from `.agents/skills/ask-matt/` when this repo carries it, else from the installed `mattpocock-skills` plugin. Read them before the first skill and whenever a skill finishes its job, then end with the next step and the boundary move its tree picks, with the reason. ask-matt lags the skills: before stating what a skill does or skipping a step, read that skill's `SKILL.md`, which wins.
 
 ### Skills
 

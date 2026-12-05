@@ -143,7 +143,7 @@ function setupCommand(args: string[]): Promise<number> {
     configure: () => configure(args, true),
     deploy: async (config) => {
       prepareDeploy(config);
-      return runSuitecloud(config, ["project:deploy"]);
+      return deploySteps(config, true);
     },
     doctor: () => doctor(args),
     setupCi: () => setupCi(args),
@@ -159,8 +159,8 @@ const objectsDir = (config: Config) =>
  * another id may still be deployed (the SuiteCloud CLI cannot delete a script),
  * so say how to turn it off.
  */
-function buildRunner(config: Config, deployed: boolean) {
-  const built = buildSdfProject(config, { deployed });
+function buildRunner(config: Config, deployed: boolean, rolesOnly = false) {
+  const built = buildSdfProject(config, { deployed, rolesOnly });
   for (const { id, legacy } of built.replacedRunners) {
     console.warn(
       legacy
@@ -214,10 +214,49 @@ async function deploy(args: string[]): Promise<number> {
       }).`,
     );
   }
+  return deploySteps(config, approved);
+}
+
+/**
+ * Step 1 of a deploy: only the runner's role and the current execution roles,
+ * active and without the scratch permission, so the whole project's record
+ * type finds every role it names active. Returns the SuiteCloud CLI's status.
+ */
+async function deployRolesStep(config: Config, approved: boolean) {
+  console.log("\nDeploy step 1 of 2: the execution roles, active.");
+  buildRunner(config, true, true);
   return runSuitecloud(config, [
     "project:deploy",
     ...(approved ? [] : ["--dryrun"]),
   ]);
+}
+
+/** Step 2 of a deploy: the whole project. */
+async function deployProjectStep(config: Config, approved: boolean) {
+  console.log("\nDeploy step 2 of 2: the whole project.");
+  buildRunner(config, true);
+  return runSuitecloud(config, [
+    "project:deploy",
+    ...(approved ? [] : ["--dryrun"]),
+  ]);
+}
+
+/** The two SDF deploys behind `deploy`; a failure in step 1 stops before step 2. */
+async function deploySteps(config: Config, approved: boolean) {
+  const first = await deployRolesStep(config, approved);
+  if (first !== 0) {
+    console.error(
+      `Deploy step 1 of 2 (the execution roles) failed, so step 2 (the whole project) did not run. Nothing is lost: run deploy ${approved ? "--approved " : ""}again to put it right.`,
+    );
+    return first;
+  }
+  const second = await deployProjectStep(config, approved);
+  if (second !== 0) {
+    console.error(
+      `Deploy step 2 of 2 (the whole project) failed. Step 1 is applied; run deploy ${approved ? "--approved " : ""}again to put it right.`,
+    );
+  }
+  return second;
 }
 
 /**

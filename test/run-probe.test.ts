@@ -73,10 +73,11 @@ const cabinet = path.join(process.cwd(), "src", "FileCabinet");
 const objects = path.join(process.cwd(), "src", "Objects");
 const list = (d) =>
   fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }).map(String) : [];
-fs.writeFileSync(${JSON.stringify(join(dir, "calls.json"))}, JSON.stringify({
+const call = JSON.stringify({
   args: process.argv.slice(2),
   files: list(cabinet),
   license: process.env.SUITECLOUD_CLI_ACCEPT_LICENSE ?? null,
+  objectFiles: list(objects),
   objects: list(objects).map((f) => fs.readFileSync(path.join(objects, f), "utf8")),
   runner: list(cabinet)
     .filter((f) => f.endsWith("restlet.js"))
@@ -84,7 +85,12 @@ fs.writeFileSync(${JSON.stringify(join(dir, "calls.json"))}, JSON.stringify({
   suitelet: list(cabinet)
     .filter((f) => f.endsWith("suitelet.js"))
     .map((f) => fs.readFileSync(path.join(cabinet, f), "utf8")),
-}));`;
+});
+fs.writeFileSync(${JSON.stringify(join(dir, "calls.json"))}, call);
+fs.appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, call + "\\n");
+const failing = Number(process.env.FAKE_FAIL_CALL || 0);
+const made = fs.readFileSync(${JSON.stringify(join(dir, "calls.log"))}, "utf8").trim().split("\\n").length;
+if (failing === made) { process.stderr.write("deploy failed\\n"); process.exit(1); }`;
 
 /**
  * A temporary project with a fake SuiteCloud CLI and an EC key for the
@@ -174,6 +180,25 @@ const calls = (p: Project) =>
     suitelet: string[];
   };
 
+/** Every call the fake SuiteCloud CLI saw, in order. */
+const allCalls = (p: Project) =>
+  readFileSync(join(p.dir, "calls.log"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line)) as {
+    args: string[];
+    objectFiles: string[];
+    objects: string[];
+    files: string[];
+  }[];
+
+/** The last two calls: the roles deploy and the whole-project deploy. */
+const lastTwo = (p: Project) => {
+  const [first, second] = allCalls(p).slice(-2);
+  assert.ok(first && second);
+  return [first, second] as const;
+};
+
 const ok = (restletBody: unknown): [Answer, Answer] => [
   { body: { access_token: "tok-abc" }, status: 200 },
   { body: restletBody, status: 200 },
@@ -249,6 +274,107 @@ describe("deploy builds the runner from the probes", () => {
     const call = calls(p);
     assert.deepEqual(call.args, ["project:deploy"]);
     assert.match(call.objects.join(""), /<isdeployed>T<\/isdeployed>/);
+  });
+
+  describe("one approval, two SDF deploys", () => {
+    const writing = `${restlet}
+ * @writes
+ * @permission LIST_CUSTJOB VIEW`;
+    const approved = (
+      p: Project,
+      env: Record<string, string> = {},
+      word = "WRITES",
+    ) =>
+      cli(p, ["deploy", "--approved"], {
+        ...fakeTerminal([word], p.env),
+        ...env,
+      });
+    const roleFiles = (files: string[]) =>
+      files.filter((f) => f.startsWith("customrole_"));
+
+    it("runs the roles first and the whole project second, behind one typed word", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      const result = approved(p);
+      assert.equal(result.status, 0, result.all);
+      assert.equal(result.stdout.match(/Type WRITES to continue/g)?.length, 1);
+      const [first, second] = lastTwo(p);
+      assert.equal(allCalls(p).length, 2);
+      assert.deepEqual(first.args, ["project:deploy"]);
+      assert.deepEqual(second.args, ["project:deploy"]);
+      assert.ok(second.objectFiles.some((f) => f.startsWith("customscript_")));
+      assert.ok(second.objectFiles.some((f) => f.startsWith("customrecord_")));
+      assert.ok(second.files.length > 0);
+      assert.match(result.stdout, /step 1 of 2[\s\S]*step 2 of 2/);
+    });
+
+    it("gives the first deploy only the runner's role and the current execution roles, active, without the scratch permission", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      approved(p);
+      const [first, second] = lastTwo(p);
+      assert.deepEqual(first.files, []);
+      const roles = roleFiles(first.objectFiles);
+      assert.equal(first.objectFiles.length, roles.length);
+      assert.equal(roles.length, roleFiles(second.objectFiles).length);
+      assert.ok(roles.length >= 2);
+      const xml = first.objects.join("");
+      assert.doesNotMatch(xml, /customrecord_/);
+      assert.doesNotMatch(xml, /<isinactive>T<\/isinactive>/);
+      assert.match(xml, /<isinactive>F<\/isinactive>/);
+      assert.match(second.objects.join(""), /<permittedrole>/);
+    });
+
+    it("leaves out a retired role in the first deploy and writes it inactive in the second", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      approved(p);
+      write(p.dir, "verification/probes/one.js", probeSource(restlet));
+      assert.equal(approved(p, {}, "VIEW").status, 0);
+      const [first, second] = lastTwo(p);
+      assert.ok(
+        roleFiles(second.objectFiles).length >
+          roleFiles(first.objectFiles).length,
+      );
+      assert.match(second.objects.join(""), /<isinactive>T<\/isinactive>/);
+      assert.doesNotMatch(
+        first.objects.join(""),
+        /<isinactive>T<\/isinactive>/,
+      );
+    });
+
+    it("stops before the second deploy when the first fails, exits non-zero and names the step", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      const result = approved(p, { FAKE_FAIL_CALL: "1" });
+      assert.notEqual(result.status, 0);
+      assert.equal(allCalls(p).length, 1);
+      assert.match(result.stderr, /step 1 of 2 \(the execution roles\) failed/);
+      assert.match(result.stderr, /run deploy --approved again/);
+    });
+
+    it("names step 2 when the second deploy fails, and converges when run again", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      const result = approved(p, { FAKE_FAIL_CALL: "2" });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /step 2 of 2 \(the whole project\) failed/);
+      assert.equal(approved(p).status, 0);
+      assert.equal(allCalls(p).length, 4);
+    });
+
+    it("previews both deploys in the dry run", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      const result = cli(p, ["deploy"]);
+      assert.equal(result.status, 0, result.all);
+      const both = allCalls(p);
+      assert.equal(both.length, 2);
+      for (const c of both) {
+        assert.deepEqual(c.args, ["project:deploy", "--dryrun"]);
+      }
+      assert.deepEqual(both.at(0)?.files, []);
+    });
   });
 
   for (const typed of ["view", "yes", "CLEANUP", "DEPLOY", ""]) {
@@ -443,7 +569,7 @@ describe("setup-ci", () => {
     }).sort();
     const added = after.filter((f) => !before.includes(f));
     assert.deepEqual(
-      added.filter((f) => !f.startsWith("calls.json")),
+      added.filter((f) => !f.startsWith("calls.")),
       [],
     );
   });

@@ -63,6 +63,14 @@ const list = (d) =>
 const read2 = (suffix) => list(cabinet)
   .filter((f) => f.endsWith(suffix))
   .map((f) => fs.readFileSync(path.join(cabinet, f), "utf8"));
+const dry = process.argv.includes("--dryrun");
+process.stdout.write([
+  dry ? "PREVIEW SUMMARY" : "DEPLOY SUMMARY",
+  "Company Name: Example Co",
+  "Account ID: TSTDRV0000000",
+  "Project: suitescript-verify",
+  "",
+].join("\\n"));
 fs.writeFileSync(path.join(dir, "calls.json"), JSON.stringify({
   args: process.argv.slice(2),
   objects: list(objects).map((f) => fs.readFileSync(path.join(objects, f), "utf8")),
@@ -185,7 +193,10 @@ describe("cleanup's emptying action", () => {
     });
     const result = approvedCleanup(p);
     assert.equal(result.status, 0, result.all);
-    assert.match(result.stdout, /3 record\(s\) and 2 file\(s\) deleted/);
+    assert.match(
+      result.stdout,
+      /3 record\(s\), 2 file\(s\) and 0 folder\(s\) deleted/,
+    );
     const sent = p.requests().filter((r) => !r.url.includes("/oauth2/"));
     assert.equal(sent.length, 1);
     assert.deepEqual(JSON.parse(sent[0]?.body ?? ""), { emptyScratch: true });
@@ -440,7 +451,8 @@ describe("cleanup's inventory", () => {
       ].join("\n"),
     );
     files(p, {
-      [folder]: `${folder}/restlet.js\n${folder}/suitelet.js\n`,
+      // file:list is recursive: the root listing holds the probes too.
+      [folder]: `${folder}/restlet.js\n${folder}/suitelet.js\n${folder}/probes/page.js\n${folder}/probes/gone.js\n${folder}/scratch/readme.txt\n`,
       [`${folder}/probes`]: `${folder}/probes/page.js\n${folder}/probes/gone.js\n`,
       [`${folder}/scratch`]: `${folder}/scratch/readme.txt\n`,
     });
@@ -475,6 +487,9 @@ describe("cleanup's inventory", () => {
       [...order].sort((a, b) => a - b),
     );
     assert.doesNotMatch(out, /page\.js {2}\(stale/);
+    // Each probe file is listed once.
+    assert.equal(out.split("/probes/gone.js").length - 1, 1, out);
+    assert.equal(out.split("/probes/page.js").length - 1, 1, out);
     assert.doesNotMatch(out, /someone_else|other_runner/);
     assert.doesNotMatch(out, /customdeploy_suitescript_verify_rh/);
     // The dry run still ends in the dry-run deploy.
@@ -484,6 +499,74 @@ describe("cleanup's inventory", () => {
     assert.match(lists, /"object:list"/);
     assert.match(lists, /"file:list"/);
     assert.doesNotMatch(lists, /project:deploy/);
+  });
+});
+
+describe("cleanup's inventory, root runner files", () => {
+  it("marks a root runner.js stale and lists a 1.x runner under the same id", () => {
+    const p = project();
+    write(
+      p.dir,
+      "objects.txt",
+      [
+        `restlet:customscript_${runnerId}_rl`,
+        `restlet:customscript_${runnerId}_runner`,
+      ].join("\n"),
+    );
+    write(
+      p.dir,
+      "files.json",
+      JSON.stringify({
+        [folder]: `${folder}/restlet.js\n${folder}/runner.js\n`,
+      }),
+    );
+    const result = cli(p, ["cleanup"]);
+    assert.equal(result.status, 0, result.all);
+    assert.match(result.stdout, /\/runner\.js {2}\(stale/);
+    assert.doesNotMatch(result.stdout, /restlet\.js {2}\(stale/);
+    assert.match(
+      result.stdout,
+      new RegExp(`customscript_${runnerId}_runner\\b`),
+    );
+  });
+});
+
+describe("SuiteCloud output carries no account identifiers", () => {
+  const leaks = /Example Co|TSTDRV0000000/;
+  it("scrubs the company name and account ID from a cleanup dry run and an approved cleanup", () => {
+    const p = project();
+    const dry = cli(p, ["cleanup"]);
+    assert.equal(dry.status, 0, dry.all);
+    assert.match(dry.all, /PREVIEW SUMMARY/);
+    assert.match(dry.all, /Project: suitescript-verify/);
+    assert.doesNotMatch(dry.all, leaks);
+    p.script({
+      restlet: {
+        body: { emptyScratch: { files: 0, records: 0 } },
+        status: 200,
+      },
+      token,
+    });
+    const done = approvedCleanup(p);
+    assert.equal(done.status, 0, done.all);
+    assert.match(done.all, /DEPLOY SUMMARY/);
+    assert.doesNotMatch(done.all, leaks);
+  });
+
+  it("reports the folders the emptying deleted", () => {
+    const p = project();
+    p.script({
+      restlet: {
+        body: { emptyScratch: { files: 2, folders: 1, records: 3 } },
+        status: 200,
+      },
+      token,
+    });
+    const result = approvedCleanup(p);
+    assert.match(
+      result.stdout,
+      /3 record\(s\), 2 file\(s\) and 1 folder\(s\) deleted/,
+    );
   });
 });
 

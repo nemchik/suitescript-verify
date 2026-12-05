@@ -18,7 +18,7 @@ import { requireSandbox, suitecloud } from "./shared.ts";
 export interface Footprint {
   /** Deployments of the scripts found: the runner's, the Suitelet host's slots and the RESTlet host's. */
   deployments: string[];
-  /** The runner's files in its folder (the scratch folder's apart), a stale probe file marked. */
+  /** The runner's files in its folder, probes included, the scratch folder's apart: a stale probe file or an old root `runner.js` marked. */
   files: { path: string; stale: boolean }[];
   /** Execution roles found: the generated roles that hold a probe's permissions. */
   executionRoles: string[];
@@ -110,19 +110,14 @@ export async function readFootprint(
 ): Promise<Footprint | undefined> {
   const folder = folderOf(config);
   const objects = await list(config, ["object:list", "--type", ...objectTypes]);
+  // `file:list` is recursive: the root listing holds the probes too.
   const root = await list(config, ["file:list", "--folder", folder]);
-  const probes = await listProbeFiles(config);
   const scratch = await list(config, [
     "file:list",
     "--folder",
     `${folder}/${scratchFolderName}`,
   ]);
-  if (
-    objects === undefined ||
-    root === undefined ||
-    probes === undefined ||
-    scratch === undefined
-  ) {
+  if (objects === undefined || root === undefined || scratch === undefined) {
     return undefined;
   }
   const ids = objectIds(objects);
@@ -130,26 +125,25 @@ export async function readFootprint(
   const scripts = (["rl", "sl", "rh"] as const)
     .map((type) => names(type).scriptId)
     .filter((id) => ids.has(id));
+  // A 1.x runner under the same id, which may still be deployed.
+  const oldRunner = `customscript_${config.runnerId}_runner`;
+  if (ids.has(oldRunner)) scripts.push(oldRunner);
   const deployments = (["rl", "sl", "rh"] as const).flatMap((type) =>
     ids.has(names(type).scriptId) ? deploymentIds(config.runnerId, type) : [],
   );
   const slugs = currentSlugs(config);
   const scratchPrefix = `${folder}/${scratchFolderName}/`;
-  const probeFiles = probes.map((path) => ({
-    path,
-    stale: !slugs.has(probeSlugOf(path) ?? ""),
-  }));
+  const isStaleFile = (path: string) =>
+    path === `${folder}/runner.js` ||
+    (probeSlugOf(path) !== undefined && !slugs.has(probeSlugOf(path) ?? ""));
   return {
     deployments,
     executionRoles: [...ids]
       .filter((id) => isExecutionRoleId(config, id))
       .sort(),
-    files: [
-      ...filePaths(root)
-        .filter((path) => !path.startsWith(scratchPrefix))
-        .map((path) => ({ path, stale: false })),
-      ...probeFiles,
-    ],
+    files: [...new Set(filePaths(root))]
+      .filter((path) => !path.startsWith(scratchPrefix))
+      .map((path) => ({ path, stale: isStaleFile(path) })),
     runnerRole: ids.has(config.roleId),
     scratchFiles: filePaths(scratch),
     scratchRecord: ids.has(scratchRecordId(config.runnerId)),
@@ -178,7 +172,7 @@ export function formatFootprint(config: Config, found: Footprint): string {
     `  Files${none(found.files)}:`,
     ...found.files.map(
       ({ path, stale }) =>
-        `    ${path}${stale ? "  (stale probe file: no probe in this project has it)" : ""}`,
+        `    ${path}${stale ? (path.endsWith("/runner.js") ? "  (stale: an old runner.js, which the runner no longer uses)" : "  (stale probe file: no probe in this project has it)") : ""}`,
     ),
     "  Scratch record type and folder:",
     `    ${found.scratchRecord ? scratchRecordId(config.runnerId) : "(no scratch record type found)"}`,

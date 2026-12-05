@@ -6,7 +6,7 @@ import {
   type ProbePermission,
   permissionLevels,
 } from "./probes.ts";
-import { scratchPermissions } from "./scratch.ts";
+import { scratchPermissions, scratchRecordId } from "./scratch.ts";
 import { UsageError } from "./shared.ts";
 
 /**
@@ -129,6 +129,25 @@ export function executionRole(
     permissions: [...set].sort(byKey),
   };
 }
+
+/**
+ * The scratch record type names the roles that hold its permission, and a
+ * role names it back (SDF refuses either side alone). This is the one place
+ * that decides which roles those are: the current execution roles whose set
+ * holds the scratch record type, in id order. A role no slot uses is written
+ * inactive without it, so it is never named here (a deploy that names an
+ * inactive role fails).
+ */
+export const scratchRecordRoleIds = (
+  roles: Iterable<ExecutionRole>,
+  runnerId: string,
+): string[] =>
+  [...roles]
+    .filter(({ permissions }) =>
+      permissions.some(({ permkey }) => permkey === scratchRecordId(runnerId)),
+    )
+    .map(({ id }) => id)
+    .sort();
 
 /** A Suitelet host deployment and what it runs as. */
 export interface Slot {

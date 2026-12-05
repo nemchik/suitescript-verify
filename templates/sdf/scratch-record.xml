@@ -4,4 +4,4 @@
   <includename>T</includename>
   <isinactive>F</isinactive>
   <recordname>ssv scratch %%RUNNER_ID%%</recordname>
-</customrecordtype>
+%%PERMISSIONS%%</customrecordtype>

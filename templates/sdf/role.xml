@@ -4,6 +4,4 @@
   <issupportrole>F</issupportrole>
   <name>%%NAME%%</name>
   <restricttimeandexpenses>F</restricttimeandexpenses>
-  <permissions>
-%%PERMISSIONS%%  </permissions>
-</role>
+%%PERMISSIONS%%</role>

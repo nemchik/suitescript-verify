@@ -29,6 +29,7 @@ import {
   planSlots,
   runnerRolePermissions,
   type Slot,
+  scratchRecordRoleIds,
   scratchSetKey,
   slotChar,
 } from "./roles.ts";
@@ -57,6 +58,22 @@ const slotProbes = (probes: Probe[]) =>
   }));
 
 /**
+ * A permission's key as a role object writes it: the scratch record type's
+ * key is a reference to the record type (`[customrecord_...]`), which SDF
+ * takes in place of a plain key and pairs with the record type naming the role.
+ */
+const permkeyXml = (permkey: string, runnerId: string) =>
+  permkey === scratchRecordId(runnerId) ? `[${permkey}]` : permkey;
+
+/** A role's `<permissions>` element, or nothing when it holds none (an empty element is invalid). */
+const permissionsXml = (permissions: string) =>
+  permissions === ""
+    ? ""
+    : `  <permissions>
+${permissions}  </permissions>
+`;
+
+/**
  * A generated role object. `inactive` writes the role's `isinactive` field
  * (an execution role is always written, active or retired); the runner's role
  * leaves it out.
@@ -65,6 +82,7 @@ const roleObject = (
   roleId: string,
   name: string,
   permissions: readonly ProbePermission[],
+  runnerId: string,
   inactive?: boolean,
 ) =>
   template("sdf/role.xml")
@@ -74,23 +92,48 @@ const roleObject = (
       "%%INACTIVE%%",
       inactive === undefined
         ? ""
-        : `  <isinactive>${inactive ? "T" : "F"}</isinactive>\n`,
+        : `  <isinactive>${inactive ? "T" : "F"}</isinactive>
+`,
     )
-    .replace(
-      "%%PERMISSIONS%%",
-      permissions
-        .map(
-          ({ level, permkey }) =>
-            `    <permission>\n      <permkey>${permkey}</permkey>\n      <permlevel>${level}</permlevel>\n    </permission>\n`,
-        )
-        .join(""),
+    .replace("%%PERMISSIONS%%", () =>
+      permissionsXml(
+        permissions
+          .map(
+            ({ level, permkey }) =>
+              `    <permission>
+      <permkey>${permkeyXml(permkey, runnerId)}</permkey>
+      <permlevel>${level}</permlevel>
+    </permission>
+`,
+          )
+          .join(""),
+      ),
     );
 
-/** The scratch record type's object: access by permission list, so only roles that hold its permission can use it. */
-const scratchRecordObject = (runnerId: string) =>
+/**
+ * The scratch record type's object: access by permission list, so only roles
+ * that hold its permission can use it. It names those roles back at FULL
+ * (`roleIds`, from `scratchRecordRoleIds`), the other half of the roles'
+ * reference to it.
+ */
+const scratchRecordObject = (runnerId: string, roleIds: string[]) =>
   template("sdf/scratch-record.xml")
     .replaceAll("%%RECORD_ID%%", scratchRecordId(runnerId))
-    .replaceAll("%%RUNNER_ID%%", runnerId);
+    .replaceAll("%%RUNNER_ID%%", runnerId)
+    .replace("%%PERMISSIONS%%", () =>
+      permissionsXml(
+        roleIds
+          .map(
+            (id) =>
+              `    <permission>
+      <permittedlevel>FULL</permittedlevel>
+      <permittedrole>[${id}]</permittedrole>
+    </permission>
+`,
+          )
+          .join(""),
+      ),
+    );
 
 /** The scratch marker file's path as a script reads it, in the scratch folder inside the runner's folder. */
 const scratchMarkerPath = (runnerId: string) =>
@@ -98,11 +141,19 @@ const scratchMarkerPath = (runnerId: string) =>
 
 /** The runner's role object: its name comes from the runner id and fits the platform's 40 characters. */
 const runnerRoleObject = (roleId: string, runnerId: string) =>
-  roleObject(roleId, `ssv runner role ${runnerId}`, runnerRolePermissions);
+  roleObject(
+    roleId,
+    `ssv runner role ${runnerId}`,
+    runnerRolePermissions,
+    runnerId,
+  );
 
 /** An execution role's object, active or retired. */
-const executionRoleObject = (role: ExecutionRole, inactive: boolean) =>
-  roleObject(role.id, role.name, role.permissions, inactive);
+const executionRoleObject = (
+  role: ExecutionRole,
+  runnerId: string,
+  inactive: boolean,
+) => roleObject(role.id, role.name, role.permissions, runnerId, inactive);
 
 /**
  * A script's source (the runner or a script host) with its dependency list
@@ -381,7 +432,7 @@ const restletHostObject = (
       "%%AUDIENCE%%",
       (audience.length > 0 ? audience : [runnerRoleId])
         .map((id) => `[${id}]`)
-        .join(","),
+        .join("|"),
     );
 };
 
@@ -422,6 +473,23 @@ function removeOtherScratchRecords(objects: string, runnerId: string) {
 }
 
 /**
+ * An execution role no slot uses, written again: inactive, and without its
+ * scratch permission, since the record type no longer names it (see
+ * `scratchRecordRoleIds`) and a role must not reference a record type that
+ * does not name it back. An element left with no permission is dropped.
+ */
+const retiredRoleObject = (xml: string, runnerId: string) =>
+  xml
+    .replace("<isinactive>F</isinactive>", "<isinactive>T</isinactive>")
+    .replace(
+      new RegExp(
+        String.raw`    <permission>\s*<permkey>\[?${scratchRecordId(runnerId)}\]?</permkey>[\s\S]*?</permission>\n`,
+      ),
+      "",
+    )
+    .replace(/ {2}<permissions>\s*<\/permissions>\n/, "");
+
+/**
  * Removes a role object that is not an execution role (and not the runner's),
  * and writes an execution role no slot uses again inactive, since SDF can
  * neither delete a role nor take permissions off it.
@@ -429,6 +497,7 @@ function removeOtherScratchRecords(objects: string, runnerId: string) {
 function retireExecutionRoles(
   objects: string,
   roleId: string,
+  runnerId: string,
   current: Map<string, ExecutionRole>,
 ) {
   for (const { file, path } of objectFiles(objects, /^customrole_.*\.xml$/)) {
@@ -437,13 +506,7 @@ function retireExecutionRoles(
     if (!retired.includes(`<name>${executionRoleNamePrefix}`)) {
       rmSync(path);
     } else if (!current.has(file.replace(/\.xml$/, ""))) {
-      writeFileSync(
-        path,
-        retired.replace(
-          "<isinactive>F</isinactive>",
-          "<isinactive>T</isinactive>",
-        ),
-      );
+      writeFileSync(path, retiredRoleObject(retired, runnerId));
     }
   }
 }
@@ -474,12 +537,15 @@ function writeSdfObjects(
     writeFileSync(
       join(objects, `${role.id}.xml`),
       // Cleanup writes every execution role inactive; the next deploy makes the current ones active again.
-      executionRoleObject(role, !deployed),
+      executionRoleObject(role, runnerId, !deployed),
     );
   }
   writeFileSync(
     join(objects, `${scratchRecordId(runnerId)}.xml`),
-    scratchRecordObject(runnerId),
+    scratchRecordObject(
+      runnerId,
+      scratchRecordRoleIds(current.values(), runnerId),
+    ),
   );
   writeFileSync(
     join(src, "deploy.xml"),
@@ -591,7 +657,7 @@ export function buildSdfProject(
   mkdirSync(objects, { recursive: true });
   const replacedRunners = removeOtherRunners(objects, runnerId);
   removeOtherScratchRecords(objects, runnerId);
-  retireExecutionRoles(objects, roleId, current);
+  retireExecutionRoles(objects, roleId, runnerId, current);
   writeSdfObjects(sdfDir, roleId, runnerId, plan, current, deployed);
   const files = writeFileCabinet(folder, probes, { probesDir, runnerId }, plan);
   const byHost = probesByHost(probes);

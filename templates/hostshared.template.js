@@ -3,12 +3,13 @@
  * deployed as their own file the way `./scratch` is: what a probe's result is
  * checked for (a Promise that was never awaited, a rejection), a script's usage
  * entry, and the levels an execution role really holds, read with
- * `getPermission`. The runner keeps its own copies of the first four helpers (it
+ * `getPermission` (a custom record's by the name NetSuite stores it under, found
+ * through `N/url`). The runner keeps its own copies of the first four helpers (it
  * is a separate script), and a test fails if they drift apart.
  *
  * @NApiVersion 2.1
  */
-define(["N/runtime"], (runtime) => {
+define(["N/runtime", "N/url"], (runtime, url) => {
   /** Whether a value is a thenable (has a `then` method), such as a Promise; a throwing getter is not one. */
   const isThenable = (value) => {
     if (value === null) return false;
@@ -99,7 +100,28 @@ define(["N/runtime"], (runtime) => {
       return `UNREADABLE: ${kind}: ${message}`;
     }
   };
-  /** The execution role's levels for the keys a probe declares: what the role really holds, read with getPermission. */
+  /**
+   * The name `getPermission` knows a key by, or undefined when it cannot be
+   * found. A standard key is its own name. NetSuite stores a custom record's
+   * permission under the record type's internal id and reads it only as
+   * `LIST_CUSTRECORDENTRY<internal id>`: the script id gives NONE without
+   * throwing. The internal id is in the record URL `N/url` resolves for the
+   * script id, which needs no permission.
+   */
+  const permissionName = (key) => {
+    if (!key.toLowerCase().startsWith("customrecord")) return key;
+    try {
+      const found = /[?&]rectype=(\d+)/.exec(
+        String(url.resolveRecord({ recordType: key })),
+      );
+      return found ? `LIST_CUSTRECORDENTRY${found[1]}` : undefined;
+    } catch (_) {
+      return undefined;
+    }
+  };
+  /** What a level reads when its permission's name could not be found: the key is left out of the check. */
+  const NOT_CHECKED = "NOT CHECKED: ";
+  /** The execution role's levels for the keys a probe's set holds, under the keys' own names: what the role really holds, read with getPermission. */
   const levelsFor = (keys) => {
     const levels = {};
     let user;
@@ -109,9 +131,15 @@ define(["N/runtime"], (runtime) => {
       user = undefined;
     }
     for (const key of keys) {
-      levels[key] = user
-        ? heldLevel(user, key)
-        : "UNREADABLE: the current user is not available";
+      const name = permissionName(key);
+      if (name === undefined) {
+        levels[key] =
+          `${NOT_CHECKED}the record type's internal id could not be found`;
+      } else {
+        levels[key] = user
+          ? heldLevel(user, name)
+          : "UNREADABLE: the current user is not available";
+      }
     }
     return levels;
   };
@@ -124,7 +152,7 @@ define(["N/runtime"], (runtime) => {
   /**
    * The refusal for a role that does not hold each permission of the probe's
    * set (`KEY:LEVEL,...`) at exactly the declared level, or undefined when it
-   * does. The slot name comes from the request, so both hosts check the role
+   * does. A key that was not checked is skipped. The slot name comes from the request, so both hosts check the role
    * itself too: it must be the probe's execution role.
    */
   const levelRefusal = (set, levels) => {
@@ -132,10 +160,13 @@ define(["N/runtime"], (runtime) => {
       .split(",")
       .filter(Boolean)
       .map((entry) => entry.split(":"))
-      .find(([key, level]) => levels[key] !== level);
+      .find(
+        ([key, level]) =>
+          !String(levels[key]).startsWith(NOT_CHECKED) && levels[key] !== level,
+      );
     if (lacking === undefined) return undefined;
     return {
-      error: `refused: the role this host runs under does not hold ${lacking[0]} at ${lacking[1]}, so it is not the probe's execution role`,
+      error: `refused: the role this host runs under does not hold ${lacking[0]} at ${lacking[1]} (it reads ${levels[lacking[0]]}), so it is not the probe's execution role`,
       permissions: levels,
     };
   };

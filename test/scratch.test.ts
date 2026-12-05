@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { fakeAccount } from "./fixtures/fake-account.ts";
-import { load } from "./fixtures/load.ts";
+import { fakeNetSuite, load } from "./fixtures/load.ts";
 
 /**
  * The scratch area: what a deploy writes for it, the permissions writing
@@ -549,5 +549,175 @@ describe("the RESTlet host's scratch area", () => {
       /no usage/,
     );
     assert.equal(account.items.length, 0);
+  });
+});
+
+describe("the level check of a writing probe", () => {
+  type Levels = Record<string, string>;
+  type Answer = { error?: string; permissions?: Levels; result?: unknown };
+  const setup = () => {
+    const p = project();
+    write(
+      p.dir,
+      "verification/probes/page.js",
+      probeSource([suitelet, "@writes"]),
+    );
+    write(
+      p.dir,
+      "verification/probes/mail.js",
+      probeSource([restlet, "@writes"]),
+    );
+    // Slot 0 runs as no permissions (plain); slot 1 is the writing probes' set.
+    write(p.dir, "verification/probes/plain.js", probeSource([suitelet]));
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const scratch = load<unknown>(
+      calls(p).scratch.join(""),
+      ...fakeAccount().modules,
+    );
+    const runtimeHolding = (held: Record<string, number>, index: number) => ({
+      ...runtimeAt(slot(index)),
+      getCurrentUser: () => ({
+        getPermission: ({ name }: { name: string }) => held[name] ?? 0,
+      }),
+    });
+    /** Both hosts' answers to the writing probes, the role holding `held` (by script id, as a test describes a role). */
+    const ask = async (held: Record<string, number>): Promise<Answer[]> => {
+      const suiteletHost = load<{ onRequest: (c: unknown) => unknown }>(
+        calls(p).suitelet.join(""),
+        runtimeHolding(held, 1),
+        {},
+        { run: () => "ok" },
+        { run: () => "plain" },
+        scratch,
+      );
+      const written: string[] = [];
+      await suiteletHost.onRequest({
+        request: { method: "GET", parameters: { probe: "page" } },
+        response: {
+          addHeader: () => undefined,
+          setHeader: () => undefined,
+          write: (o: { output: string }) => written.push(o.output),
+        },
+      });
+      const restletHost = load<{ post: (b: object) => unknown }>(
+        calls(p).restletHost.join(""),
+        runtimeHolding(held, 1),
+        { run: () => "ok" },
+        scratch,
+      );
+      return [
+        JSON.parse(written.join("")),
+        (await restletHost.post({ probe: "mail", slot: slot(1) })) as Answer,
+      ];
+    };
+    return ask;
+  };
+  const full = { LIST_FILECABINET: 4, [recordType]: 4 };
+
+  it("runs on both hosts when the platform knows the record type only by its internal id", async () => {
+    const ask = setup();
+    for (const answer of await ask(full)) {
+      assert.equal(answer.error, undefined);
+      assert.equal(answer.result, "ok");
+      assert.deepEqual(answer.permissions, {
+        LIST_FILECABINET: "FULL",
+        [recordType]: "FULL",
+      });
+    }
+  });
+
+  it("refuses with the key, the level it read and the level expected, and every key of the set it checked", async () => {
+    const ask = setup();
+    for (const answer of await ask({ ...full, [recordType]: 1 })) {
+      assert.equal(
+        answer.error,
+        `refused: the role this host runs under does not hold ${recordType} at FULL (it reads VIEW), so it is not the probe's execution role`,
+      );
+      assert.deepEqual(answer.permissions, {
+        LIST_FILECABINET: "FULL",
+        [recordType]: "VIEW",
+      });
+    }
+  });
+
+  it("keeps a refusal's levels whole in the runner, and a result's to the declared keys", () => {
+    const p = project();
+    write(
+      p.dir,
+      "verification/probes/page.js",
+      probeSource([suitelet, "@writes", "@permission LIST_CUSTJOB VIEW"]),
+    );
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const levels = {
+      LIST_CUSTJOB: "VIEW",
+      LIST_FILECABINET: "FULL",
+      [recordType]: "NONE",
+      NOT_IN_THE_SET: "FULL",
+    };
+    const post = (answer: object) =>
+      load<{ post: (b: object) => { permissions?: Levels } }>(
+        calls(p).runner.join(""),
+        runtimeAt(slot(0)),
+        {
+          requestSuitelet: () => ({
+            body: JSON.stringify(answer),
+            code: 200,
+            headers: { "x-ssv-mode": "wrapped" },
+          }),
+        },
+      ).post({ probe: "page" });
+    assert.deepEqual(
+      post({ error: "refused: x", permissions: levels }).permissions,
+      {
+        LIST_CUSTJOB: "VIEW",
+        LIST_FILECABINET: "FULL",
+        [recordType]: "NONE",
+      },
+    );
+    assert.deepEqual(post({ permissions: levels, result: 1 }).permissions, {
+      LIST_CUSTJOB: "VIEW",
+    });
+  });
+
+  describe("when the record type's internal id cannot be found", () => {
+    const lookupFails = async <T>(run: () => Promise<T>) => {
+      fakeNetSuite.lookupFails = true;
+      try {
+        return await run();
+      } finally {
+        fakeNetSuite.lookupFails = false;
+      }
+    };
+
+    it("leaves the record type out of the check and reports it as not checked", async () => {
+      const ask = setup();
+      const answers = await lookupFails(() => ask({ LIST_FILECABINET: 4 }));
+      for (const answer of answers) {
+        assert.equal(answer.error, undefined);
+        assert.equal(answer.result, "ok");
+        assert.match(
+          String(answer.permissions?.[recordType]),
+          /^NOT CHECKED: /,
+        );
+        assert.equal(answer.permissions?.LIST_FILECABINET, "FULL");
+      }
+    });
+
+    it("still refuses a role without LIST_FILECABINET at FULL", async () => {
+      const ask = setup();
+      const answers = await lookupFails(() =>
+        ask({ LIST_FILECABINET: 3, [recordType]: 4 }),
+      );
+      for (const answer of answers) {
+        assert.match(
+          String(answer.error),
+          /does not hold LIST_FILECABINET at FULL \(it reads EDIT\)/,
+        );
+        assert.match(
+          String(answer.permissions?.[recordType]),
+          /^NOT CHECKED: /,
+        );
+      }
+    });
   });
 });

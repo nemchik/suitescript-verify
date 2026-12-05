@@ -816,6 +816,55 @@ describe("run", () => {
       assert.match(result.stdout, /Matches the expected output/);
     });
 
+    describe("a refusal that carries the levels it read", () => {
+      const writing = `${restlet}
+ * @writes
+ * @permission LIST_CUSTJOB VIEW`;
+      const refused = {
+        customrecord_suitescript_verify_sc: "NONE",
+        LIST_CUSTJOB: "VIEW",
+        LIST_FILECABINET: "FULL",
+      };
+
+      it("prints every key of the set the host checked, the scratch keys too, beside the error", () => {
+        const p = project();
+        withProbe(p, writing);
+        p.script(
+          ...ok({
+            error:
+              "the Suitelet host refused: refused: the role this host runs under does not hold customrecord_suitescript_verify_sc at FULL (it reads NONE), so it is not the probe's execution role",
+            permissions: { ...refused, SOMETHING_ELSE: "FULL" },
+          }),
+        );
+        const result = cli(p, ["run", "one"]);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /does not hold customrecord_\w+ at FULL/);
+        assert.match(
+          result.stderr,
+          /Permissions read: \{"LIST_CUSTJOB":"VIEW","LIST_FILECABINET":"FULL","customrecord_suitescript_verify_sc":"NONE"\}/,
+        );
+        assert.doesNotMatch(result.all, /SOMETHING_ELSE/);
+      });
+
+      it("lists only the declared keys in a result", () => {
+        const p = project();
+        withProbe(p, writing);
+        p.script(
+          ...ok({
+            permissions: {
+              ...refused,
+              customrecord_suitescript_verify_sc: "FULL",
+            },
+            result: 1,
+          }),
+        );
+        const result = cli(p, ["run", "one"]);
+        assert.equal(result.status, 0, result.all);
+        assert.match(result.stdout, /"LIST_CUSTJOB": "VIEW"/);
+        assert.doesNotMatch(result.all, /LIST_FILECABINET|customrecord/);
+      });
+    });
+
     describe("an error answer that carries usage", () => {
       const failed = (usage: unknown) => {
         const p = project();
@@ -3502,7 +3551,7 @@ describe("Suitelet probes", () => {
           );
           assert.match(
             String(answer.error),
-            /does not hold LIST_\w+ at VIEW, so it is not the probe's execution role/,
+            /does not hold LIST_\w+ at VIEW \(it reads \w+\), so it is not the probe's execution role/,
           );
           assert.ok(answer.permissions);
         }

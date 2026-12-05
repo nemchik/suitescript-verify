@@ -29,7 +29,7 @@ import {
   withOwnResponse,
 } from "./response.ts";
 import { resultsDraft } from "./results.ts";
-import { readLevels } from "./roles.ts";
+import { permissionSet, readLevels } from "./roles.ts";
 import { readScratch, scratchWarnings } from "./scratch.ts";
 import {
   type Creds,
@@ -284,7 +284,7 @@ export async function callSuiteql(
     const text = await response.text();
     if (!response.ok) {
       throw new UsageError(
-        `The SuiteQL call failed: HTTP ${response.status} ${safe(text.slice(0, 300))}`,
+        `The SuiteQL call failed: HTTP ${response.status} ${safe(text.slice(0, 4000))}`,
       );
     }
     const rows = (JSON.parse(text) as { items?: unknown }).items;
@@ -375,9 +375,17 @@ export async function runProbe(
   if (body.error) {
     // The usage and any governance warning go beside the error, already scrubbed with the rest.
     const warning = governanceWarning(usage);
+    // A refusal keeps the levels of every key of the set the host checked, the scratch ones too (a result lists only what the probe declares).
+    const refused = readLevels(
+      body.permissions,
+      permissionSet(probe, config.runnerId).map(({ permkey }) => permkey),
+    );
     throw new UsageError(
       [
         `The runner reported an error: ${body.error}`,
+        ...(refused
+          ? [`Permissions read: ${JSON.stringify(sortKeys(refused))}`]
+          : []),
         ...(usage ? [`Usage: ${JSON.stringify(usage)}`] : []),
         ...(warning ? [warning] : []),
         ...scratchNotes,

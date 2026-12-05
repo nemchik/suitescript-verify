@@ -827,3 +827,80 @@ describe("the level check of a writing probe", () => {
     });
   });
 });
+
+describe("cleanup names no execution role", () => {
+  const runnerRole = "customrole_suitescript_verify";
+  const ofKind = (p: Project, start: string) =>
+    calls(p).objects.filter((o) => o.startsWith(start));
+  const writingProbe = (p: Project) => {
+    write(
+      p.dir,
+      "verification/probes/mail.js",
+      probeSource([suitelet, "@writes"]),
+    );
+    write(
+      p.dir,
+      "verification/probes/rest.js",
+      probeSource([restlet, "@permission LIST_CUSTJOB VIEW"]),
+    );
+  };
+
+  it("leaves the scratch record type out of the project, even after a deploy wrote it", () => {
+    const p = project();
+    writingProbe(p);
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    assert.equal(ofKind(p, "<customrecordtype").length, 1);
+    assert.equal(cli(p, ["cleanup"]).status, 0);
+    assert.equal(ofKind(p, "<customrecordtype").length, 0);
+  });
+
+  it("writes every execution role inactive without its scratch permission", () => {
+    const p = project();
+    writingProbe(p);
+    assert.equal(cli(p, ["cleanup"]).status, 0);
+    const found = ofKind(p, "<role ").filter((o) =>
+      o.includes("<name>ssv exec "),
+    );
+    assert.ok(found.length >= 3);
+    for (const xml of found) {
+      assert.match(xml, /<isinactive>T<\/isinactive>/);
+      assert.doesNotMatch(xml, new RegExp(recordType));
+    }
+  });
+
+  it("points every slot's runasrole and the RESTlet host's audience at the runner's role, and switches every deployment off", () => {
+    const p = project();
+    writingProbe(p);
+    assert.equal(cli(p, ["cleanup"]).status, 0);
+    const host = ofKind(p, "<suitelet").join("");
+    const runAs = [...host.matchAll(/<runasrole>([^<]*)<\/runasrole>/g)];
+    assert.ok(runAs.length > 0);
+    for (const match of runAs) assert.equal(match[1], `[${runnerRole}]`);
+    const restletHost = ofKind(p, "<restlet").join("");
+    assert.match(
+      restletHost,
+      new RegExp(String.raw`<audslctrole>\[${runnerRole}\]</audslctrole>`),
+    );
+    const all = calls(p).objects.join("");
+    assert.doesNotMatch(all, /<isdeployed>T<\/isdeployed>/);
+    // The only roles cleanup's project refers to are the runner's.
+    const roleRefs = [
+      ...(host + restletHost).matchAll(/<(?:runasrole|audslctrole)>([^<]*)</g),
+    ];
+    assert.deepEqual(
+      new Set(roleRefs.map((m) => m[1])),
+      new Set([`[${runnerRole}]`]),
+    );
+  });
+
+  it("a deploy after cleanup restores the current roles, slots and record type", () => {
+    const p = project();
+    writingProbe(p);
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const deployed = calls(p).objects.slice().sort();
+    assert.equal(cli(p, ["cleanup"]).status, 0);
+    assert.notDeepEqual(calls(p).objects.slice().sort(), deployed);
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    assert.deepEqual(calls(p).objects.slice().sort(), deployed);
+  });
+});

@@ -405,7 +405,11 @@ const suiteletObject = (
             .replaceAll("%%TITLE%%", `${names.title} s${slotChar(slot.index)}`)
             .replace("%%DEPLOYED%%", deployed && slot.used ? "T" : "F")
             .replaceAll("%%ROLE_ID%%", runnerRoleId)
-            .replaceAll("%%RUN_AS_ROLE%%", slot.role.id),
+            // Cleanup runs every slot as the runner's role, so no deployment names an execution role.
+            .replaceAll(
+              "%%RUN_AS_ROLE%%",
+              deployed ? slot.role.id : runnerRoleId,
+            ),
         )
         .join(""),
     );
@@ -422,9 +426,10 @@ const restletHostObject = (
   slots: Slot[],
   deployed: boolean,
 ) => {
-  const audience = [
-    ...new Set(slots.filter((slot) => slot.restlet).map((s) => s.role.id)),
-  ];
+  // Cleanup points the audience at the runner's role, so it names no execution role.
+  const audience = deployed
+    ? [...new Set(slots.filter((slot) => slot.restlet).map((s) => s.role.id))]
+    : [];
   return template("sdf/restlet-host.xml")
     .replaceAll("%%SCRIPT_ID%%", names.scriptId)
     .replaceAll("%%DEPLOY_ID%%", names.deployId)
@@ -540,17 +545,34 @@ function writeSdfObjects(
   for (const role of current.values()) {
     writeFileSync(
       join(objects, `${role.id}.xml`),
-      // Cleanup writes every execution role inactive; the next deploy makes the current ones active again.
-      executionRoleObject(role, runnerId, !deployed),
+      // Cleanup writes every execution role inactive and without its scratch permission (the record type is left out, so nothing names it); the next deploy makes the current ones active again.
+      executionRoleObject(
+        deployed
+          ? role
+          : {
+              ...role,
+              permissions: role.permissions.filter(
+                ({ permkey }) => permkey !== scratchRecordId(runnerId),
+              ),
+            },
+        runnerId,
+        !deployed,
+      ),
     );
   }
-  writeFileSync(
-    join(objects, `${scratchRecordId(runnerId)}.xml`),
-    scratchRecordObject(
-      runnerId,
-      scratchRecordRoleIds(current.values(), runnerId),
-    ),
-  );
+  const recordFile = join(objects, `${scratchRecordId(runnerId)}.xml`);
+  if (deployed) {
+    writeFileSync(
+      recordFile,
+      scratchRecordObject(
+        runnerId,
+        scratchRecordRoleIds(current.values(), runnerId),
+      ),
+    );
+  } else {
+    // Cleanup leaves the record type out: a record type naming a role that cleanup writes inactive would fail.
+    rmSync(recordFile, { force: true });
+  }
   writeFileSync(
     join(src, "deploy.xml"),
     template("sdf/deploy.xml").replaceAll("%%FOLDER%%", runner.folder),

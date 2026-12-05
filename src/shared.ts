@@ -60,15 +60,41 @@ function suitecloudEntry(project: string): string {
 /** What the SuiteCloud CLI said, for a hint the CLI can add: the last part of its output is enough. */
 const OUTPUT_KEPT = 64 * 1024;
 
+/** The summary lines that name the account: the words of each label, which the scrub allows any spacing between. */
+const summaryLabels = [
+  ["company", "name"],
+  ["account", "id"],
+];
+const labelPattern = summaryLabels
+  .map((words) => words.join(String.raw`\s*`))
+  .join("|");
+/** A line's start before its text: indentation and an optional bullet. */
+const linePrefix = String.raw`\s*(?:[-*•]\s*)?`;
+
 /**
  * Blanks the account's company name and account ID in the SuiteCloud CLI's
  * `DEPLOY SUMMARY` and `PREVIEW SUMMARY`, so neither reaches a transcript.
  */
 export const scrubSummaryLine = (line: string) =>
   line.replace(
-    /^(\s*(?:[-*•]\s*)?(?:company\s*name|account\s*id))\b[\s:=|]*\S.*$/i,
+    new RegExp(
+      String.raw`^(${linePrefix}(?:${labelPattern}))\b[\s:=|]*\S.*$`,
+      "i",
+    ),
     "$1: (hidden)",
   );
+
+/**
+ * Whether an unfinished line may still become a line `scrubSummaryLine` blanks,
+ * so it is held until its newline. Any other partial line (a prompt) shows at once.
+ */
+const canBecomeSummaryLine = (partial: string) => {
+  const rest = partial.replace(new RegExp(`^${linePrefix}`), "");
+  if (new RegExp(String.raw`^(?:${labelPattern})\b`, "i").test(rest))
+    return true;
+  const typed = rest.replace(/\s+/g, "").toLowerCase();
+  return summaryLabels.some((words) => words.join("").startsWith(typed));
+};
 
 /**
  * Runs the project's SuiteCloud CLI from the SDF project folder, showing its
@@ -111,7 +137,7 @@ export function suitecloud(
           const lines = (held + chunk.toString("utf8")).split(/(?<=\n)/);
           held = lines.at(-1)?.endsWith("\n") ? "" : (lines.pop() ?? "");
           // A partial line that cannot be a summary line (a prompt) goes out now.
-          if (held && !/^\s*(?:[-*•]\s*)?[ca]/i.test(held)) {
+          if (held && !canBecomeSummaryLine(held)) {
             lines.push(held);
             held = "";
           }

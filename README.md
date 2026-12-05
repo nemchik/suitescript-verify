@@ -326,7 +326,7 @@ A probe declares the record permissions it needs in its leading JSDoc block, one
 
 ### The scratch area
 
-A writing probe gets a place of its own to write: a **scratch area** for each runner id, which every deploy writes. It is a custom record type, `customrecord_<runner id>_sc`, and a File Cabinet folder, `SuiteScripts/<runner folder>/scratch`. The record type's access is a permission list, so only a role that holds its permission can use it, and only the execution roles of writing probes hold it. The record type names no role; the folder is created through a small marker file in it, which the host leaves alone.
+A writing probe gets a place of its own to write: a **scratch area** for each runner id, which every deploy writes. It is a custom record type, `customrecord_<runner id>_sc`, and a File Cabinet folder, `SuiteScripts/<runner folder>/scratch`. The record type's access is a permission list, so only a role that holds its permission can use it, and only the execution roles of writing probes hold it. SDF takes the permission only as a pair of references: each writing role names the record type, `<permkey>[customrecord_<runner id>_sc]</permkey>`, and the record type names every current writing role back at `FULL` (`<permittedrole>[customrole_...]</permittedrole>`); either side alone fails validation, and SDF warns of a circular dependency but deploys. An execution role no probe uses any more is written inactive without its scratch permission, and the record type does not name it, since a deploy that names an inactive role fails. The folder is created through a small marker file in it, which the host leaves alone.
 
 A writing probe's `run(params, context)` gets `context.scratch`, in a Suitelet probe and in a RESTlet probe alike:
 
@@ -519,6 +519,14 @@ Every setting is a `SUITESCRIPT_VERIFY_` key. They layer from the committed `ver
 6. **Deploy, then run `doctor`.** Dry-run `deploy`, then the person runs `deploy --approved`. `doctor` now exits 1 until the deployed runner passes its self-check, which replaces a probe that only proved the runner loads; delete such a probe. Then rewrite each own probe's expectation from a fresh `run`.
 
 ## Troubleshooting
+
+### `deploy` fails SDF validation on a role, the scratch record type or the RESTlet host
+
+Three generated-object rules, all enforced by SDF at 2026.2 and handled by the generator; a hand-edited object that breaks one fails the same way.
+
+- **`The permkey field for the (permission) subrecord must not be customrecord_<id>_sc`, or `the customrecordtype does not reference the role`.** A role cannot take a custom record's key as a plain `permkey`. It writes a reference, `[customrecord_<id>_sc]`, and the record type lists every role that holds it (see [The scratch area](#the-scratch-area)).
+- **`The object reference '[customrole_a],[customrole_b]' uses an invalid format`.** A multi-role `audslctrole` (the RESTlet host's audience, when RESTlet probes use several sets) joins the references with `|`: `[customrole_a]|[customrole_b]`.
+- **A warning that `The permissions object field is invalid`.** A role with no permissions leaves out its `<permissions>` element, since an empty one is invalid and ignored.
 
 ### `doctor` says "Deploy first"
 

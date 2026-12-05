@@ -1590,7 +1590,7 @@ describe("execution roles", () => {
           ...xml.matchAll(
             /<permkey>([^<]+)<\/permkey>\s*<permlevel>([^<]+)<\/permlevel>/g,
           ),
-        ].map((m) => `${m[1]} ${m[2]}`),
+        ].map((m) => `${m[1]?.replace(/^\[(.*)\]$/, "$1")} ${m[2]}`),
         xml,
       }));
   const execution = (p: Project) =>

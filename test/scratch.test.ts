@@ -172,8 +172,8 @@ describe("deploy writes the scratch area", () => {
     );
     assert.match(record, /<accesstype>USEPERMISSIONLIST<\/accesstype>/);
     assert.doesNotMatch(record, /enablemailmerge/);
-    // No role is named in the record: the roles that hold its permission use it.
-    assert.doesNotMatch(record, /<permittedrole>|<permissions>/);
+    // The scratch-only role is always planned, so even with no writing probe the record type names it.
+    assert.equal((record.match(/<permittedrole>/g) ?? []).length, 1);
     const files = call.files.map((f) => f.replaceAll("\\", "/"));
     assert.ok(
       files.includes("SuiteScripts/suitescript-verify/scratch/readme.txt"),
@@ -209,7 +209,7 @@ describe("deploy writes the scratch area", () => {
 
   const perms = (xml: string) =>
     [...xml.matchAll(/<permkey>([^<]+)<\/permkey>\s*<permlevel>([^<]+)</g)]
-      .map((m) => `${m[1]} ${m[2]}`)
+      .map((m) => `${m[1]?.replace(/^\[(.*)\]$/, "$1")} ${m[2]}`)
       .join(", ");
   const executionRoles = (p: Project) =>
     calls(p)
@@ -246,6 +246,112 @@ describe("deploy writes the scratch area", () => {
         `LIST_CUSTJOB EDIT, LIST_FILECABINET FULL, ${recordType} FULL`,
         `LIST_FILECABINET FULL, ${recordType} FULL`,
       ].sort(),
+    );
+  });
+
+  const recordXml = (p: Project) =>
+    calls(p).objects.find((o) => o.startsWith("<customrecordtype")) ?? "";
+  const roleIdOf = (xml: string) =>
+    /<role scriptid="([^"]+)">/.exec(xml)?.[1] ?? "";
+
+  it("names the scratch record type by reference in each writing role, and the record type names exactly those roles back at FULL", () => {
+    const p = project();
+    write(
+      p.dir,
+      "verification/probes/mail.js",
+      probeSource([suitelet, "@writes"]),
+    );
+    write(
+      p.dir,
+      "verification/probes/edit.js",
+      probeSource([suitelet, "@permission LIST_CUSTJOB EDIT"]),
+    );
+    write(
+      p.dir,
+      "verification/probes/low.js",
+      probeSource([suitelet, "@permission LIST_CUSTJOB VIEW"]),
+    );
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const writing = calls(p).objects.filter(
+      (o) =>
+        o.startsWith("<role ") &&
+        o.includes("<name>ssv exec ") &&
+        o.includes(`<permkey>[${recordType}]</permkey>`),
+    );
+    assert.equal(writing.length, 2);
+    assert.doesNotMatch(
+      calls(p).objects.join(""),
+      new RegExp(`<permkey>${recordType}</permkey>`),
+    );
+    const record = recordXml(p);
+    const named = [
+      ...record.matchAll(/<permittedrole>\[([^\]]+)\]<\/permittedrole>/g),
+    ].map((m) => m[1]);
+    assert.deepEqual(named, writing.map(roleIdOf).sort());
+    assert.equal((record.match(/<permittedlevel>FULL</g) ?? []).length, 2);
+  });
+
+  it("writes a retired writing role inactive without its scratch permission, and the record type does not name it", () => {
+    const p = project();
+    write(
+      p.dir,
+      "verification/probes/edit.js",
+      probeSource([suitelet, "@permission LIST_CUSTJOB EDIT"]),
+    );
+    write(
+      p.dir,
+      "verification/probes/mail.js",
+      probeSource([suitelet, "@writes"]),
+    );
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const old = calls(p).objects.find(
+      (o) => o.includes("LIST_CUSTJOB") && o.includes("<name>ssv exec "),
+    );
+    assert.ok(old);
+    write(
+      p.dir,
+      "verification/probes/edit.js",
+      probeSource([suitelet, "@permission LIST_EMPLOYEE VIEW"]),
+    );
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const retired = calls(p).objects.find((o) => o.includes(roleIdOf(old)));
+    assert.ok(retired);
+    assert.match(retired, /<isinactive>T<\/isinactive>/);
+    assert.doesNotMatch(retired, new RegExp(recordType));
+    assert.match(retired, /LIST_FILECABINET/);
+    assert.doesNotMatch(recordXml(p), new RegExp(roleIdOf(old)));
+    assert.match(recordXml(p), /<permittedrole>/);
+  });
+
+  it("leaves out the permissions element of a role with no permissions", () => {
+    const p = project();
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const empty = calls(p).objects.filter(
+      (o) => o.startsWith("<role ") && !o.includes("<permkey>"),
+    );
+    assert.ok(empty.length >= 1);
+    for (const xml of empty) assert.doesNotMatch(xml, /<permissions>/);
+  });
+
+  it("joins a RESTlet host audience of several roles with |", () => {
+    const p = project();
+    write(
+      p.dir,
+      "verification/probes/one.js",
+      probeSource([restlet, "@permission LIST_CUSTJOB VIEW"]),
+    );
+    write(
+      p.dir,
+      "verification/probes/two.js",
+      probeSource([restlet, "@permission LIST_EMPLOYEE VIEW"]),
+    );
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const host = calls(p).objects.find((o) => o.startsWith("<restlet")) ?? "";
+    const audience =
+      /<audslctrole>([^<]*)<\/audslctrole>/.exec(host)?.[1] ?? "";
+    assert.match(
+      audience,
+      /^\[customrole_[a-z0-9_]+\]\|\[customrole_[a-z0-9_]+\]$/,
     );
   });
 

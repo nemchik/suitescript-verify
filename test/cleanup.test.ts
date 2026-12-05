@@ -722,6 +722,21 @@ describe("doctor's footprint lines", () => {
     );
   });
 
+  it("does not cut a long refused-read error, even past thousands of characters", () => {
+    const long = `Invalid search query. ${"x".repeat(6000)} o:errorCode END_OF_ERROR`;
+    const p = healthy([
+      {
+        answer: { body: { title: long }, status: 400 },
+        contains: "FROM customrecordtype",
+      },
+    ]);
+    const result = cli(p, ["doctor"]);
+    assert.match(
+      result.stdout,
+      /Custom record types could not be read: .*END_OF_ERROR/s,
+    );
+  });
+
   it("warns, naming each, when the runner's role holds keys beyond its minimal set and Other Addresses", () => {
     const rows = [
       "ADMI_LOGIN_OAUTH2",

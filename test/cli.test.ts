@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -103,6 +103,20 @@ function fakeProject({ withCli = true } = {}) {
   return project;
 }
 
+/** Replaces the fake SuiteCloud CLI's script, for a test that needs it to print something else. */
+const fakeCliScript = (project: string, script: string) =>
+  writeFileSync(
+    join(
+      project,
+      "node_modules",
+      "@oracle",
+      "suitecloud-cli",
+      "src",
+      "suitecloud.js",
+    ),
+    script,
+  );
+
 const calls = (project: string) =>
   JSON.parse(readFileSync(join(project, "calls.json"), "utf8")) as {
     args: string[];
@@ -185,6 +199,52 @@ describe("deploy", () => {
     assert.equal(approved.status, 0, approved.stdout + approved.stderr);
     assert.match(approved.stdout, /DEPLOY SUMMARY/);
     assert.doesNotMatch(approved.stdout + approved.stderr, leaks);
+  });
+
+  it("scrubs the summary the SuiteCloud CLI prints on stderr too", () => {
+    const project = fakeProject();
+    fakeCliScript(
+      project,
+      `process.stderr.write(["DEPLOY SUMMARY", "Company Name: Example Co", "Account ID: TSTDRV0000000", "Project: example", ""].join("\\n"));`,
+    );
+    const result = cli(["deploy"], project);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /DEPLOY SUMMARY/);
+    assert.match(result.stderr, /Project: example/);
+    assert.doesNotMatch(
+      result.stdout + result.stderr,
+      /Example Co|TSTDRV0000000/,
+    );
+  });
+
+  it("shows an unfinished prompt line at once, even one that starts with a or c", async () => {
+    const project = fakeProject();
+    const go = join(project, "go");
+    // The fake prints a prompt with no newline and goes on only once the test has seen it (it gives up after 8 s).
+    fakeCliScript(
+      project,
+      `const fs = require("node:fs");
+      process.stdout.write("Are you sure you want to deploy? (y/n) ");
+      const started = Date.now();
+      const timer = setInterval(() => {
+        if (fs.existsSync(${JSON.stringify(go)})) process.exit(0);
+        if (Date.now() - started > 8000) process.exit(1);
+      }, 50);`,
+    );
+    const env: NodeJS.ProcessEnv = { ...process.env, ...sandboxEnv };
+    delete env.SUITECLOUD_CLI_ACCEPT_LICENSE;
+    const child = spawn(process.execPath, [bin, "deploy"], {
+      cwd: project,
+      env,
+    });
+    let seen = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      seen += chunk.toString("utf8");
+      if (seen.includes("(y/n) ")) writeFileSync(go, "");
+    });
+    const status = await new Promise((done) => child.on("close", done));
+    assert.match(seen, /Are you sure you want to deploy\? \(y\/n\) /);
+    assert.equal(status, 0, "the prompt was held back until the CLI gave up");
   });
 
   it("says what to install when the SuiteCloud CLI is missing", () => {

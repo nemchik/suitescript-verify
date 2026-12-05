@@ -40,14 +40,22 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   /**
    * Each probe that runs behind a slot (a Suitelet probe, or a RESTlet probe
    * that declares a permission): its parameters, the deployment id of its slot
-   * and whether it is a RESTlet probe, which the RESTlet host runs.
+   * and whether it is a RESTlet probe, which the RESTlet host runs, `allowed`
+   * (the permission keys the probe declared) and `setKeys` (every key of its
+   * set, the scratch permissions included, which a refusal reports whole).
    */
   const suitelets = new Map(
     [
       /*SUITELET_ENTRIES*/
-    ].map(([slug, params, slot, restlet, allowed, whole]) => [
+    ].map(({ slug, params, slot, restlet, allowed, setKeys }) => [
       slug,
-      [params, slot, restlet === true, allowed || [], whole || []],
+      {
+        allowed: allowed || [],
+        params,
+        restlet: restlet === true,
+        setKeys: setKeys || [],
+        slot,
+      },
     ]),
   );
   /** The host: its script, and the slot that answers the self-check (the one that runs as no permissions). Each probe has its own slot. */
@@ -341,7 +349,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   };
 
   /** Asks the Suitelet host to run a probe through its slot; a failed or unexpected answer is reported, never thrown. */
-  const viaSuitelet = (name, params, slot, restlet, allowed, whole) => {
+  const viaSuitelet = (name, params, slot, restlet, allowed, setKeys) => {
     const scriptType = restlet ? "RESTlet" : "Suitelet";
     // Usage is information only: this script's units just before and just
     // after the call, so the runner's entry includes whatever
@@ -433,7 +441,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
         hostReading(answer.restletUsage),
         hostScratch(answer.scratch),
         // A refusal's levels stay whole: every key of the set the host checked.
-        hostLevels(answer.permissions, whole),
+        hostLevels(answer.permissions, setKeys),
       );
     }
     const levels = hostLevels(answer.permissions, allowed);
@@ -664,16 +672,16 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
           known: [...probes.keys(), ...suitelets.keys()],
         };
       }
-      const checked = checkParams(body, entry ? entry[1] : suitelet[0]);
+      const checked = checkParams(body, entry ? entry[1] : suitelet.params);
       if (checked.error) return { error: checked.error };
       if (!entry) {
         return viaSuitelet(
           name,
           checked.params,
-          suitelet[1],
-          suitelet[2],
-          suitelet[3],
-          suitelet[4],
+          suitelet.slot,
+          suitelet.restlet,
+          suitelet.allowed,
+          suitelet.setKeys,
         );
       }
       // The backstop: a name that is also listed as running behind a slot

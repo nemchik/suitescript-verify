@@ -284,7 +284,7 @@ export async function callSuiteql(
     const text = await response.text();
     if (!response.ok) {
       throw new UsageError(
-        `The SuiteQL call failed: HTTP ${response.status} ${safe(text.slice(0, 300))}`,
+        `The SuiteQL call failed: HTTP ${response.status} ${safe(text.slice(0, 4000))}`,
       );
     }
     const rows = (JSON.parse(text) as { items?: unknown }).items;

@@ -60,9 +60,45 @@ function suitecloudEntry(project: string): string {
 /** What the SuiteCloud CLI said, for a hint the CLI can add: the last part of its output is enough. */
 const OUTPUT_KEPT = 64 * 1024;
 
+/** The summary lines that name the account: the words of each label, which the scrub allows any spacing between. */
+const summaryLabels = [
+  ["company", "name"],
+  ["account", "id"],
+];
+const labelPattern = summaryLabels
+  .map((words) => words.join(String.raw`\s*`))
+  .join("|");
+/** A line's start before its text: indentation and an optional bullet. */
+const linePrefix = String.raw`\s*(?:[-*•]\s*)?`;
+
+/**
+ * Blanks the account's company name and account ID in the SuiteCloud CLI's
+ * `DEPLOY SUMMARY` and `PREVIEW SUMMARY`, so neither reaches a transcript.
+ */
+export const scrubSummaryLine = (line: string) =>
+  line.replace(
+    new RegExp(
+      String.raw`^(${linePrefix}(?:${labelPattern}))\b[\s:=|]*\S.*$`,
+      "i",
+    ),
+    "$1: (hidden)",
+  );
+
+/**
+ * Whether an unfinished line may still become a line `scrubSummaryLine` blanks,
+ * so it is held until its newline. Any other partial line (a prompt) shows at once.
+ */
+const canBecomeSummaryLine = (partial: string) => {
+  const rest = partial.replace(new RegExp(`^${linePrefix}`), "");
+  if (new RegExp(String.raw`^(?:${labelPattern})\b`, "i").test(rest))
+    return true;
+  const typed = rest.replace(/\s+/g, "").toLowerCase();
+  return summaryLabels.some((words) => words.join("").startsWith(typed));
+};
+
 /**
  * Runs the project's SuiteCloud CLI from the SDF project folder, showing its
- * output as it comes and returning its status with the end of that output.
+ * output as it comes (unless `quiet`) and returning its status with the end of that output.
  * The package never sets SUITECLOUD_CLI_ACCEPT_LICENSE (ADR 0001): the child
  * gets the parent's environment plus the passkey, nothing about the license.
  */
@@ -70,6 +106,7 @@ export function suitecloud(
   project: string,
   config: Config,
   args: string[],
+  { quiet = false }: { quiet?: boolean } = {},
 ): Promise<{ output: string; status: number }> {
   const env: NodeJS.ProcessEnv = { ...process.env, ...config.values };
   // Hand the passkey to the CLI for this child process only.
@@ -84,14 +121,43 @@ export function suitecloud(
       env,
       stdio: ["inherit", "pipe", "pipe"],
     });
-    const tee = (to: NodeJS.WriteStream) => (chunk: Buffer) => {
-      to.write(chunk);
-      output = (output + chunk.toString("utf8")).slice(-OUTPUT_KEPT);
+    // Output is cleaned a line at a time: a chunk may end mid-line.
+    const tee = (to: NodeJS.WriteStream) => {
+      let held = "";
+      const emit = (text: string) => {
+        if (!quiet) to.write(text);
+        output = (output + text).slice(-OUTPUT_KEPT);
+      };
+      return {
+        end: () => {
+          if (held) emit(scrubSummaryLine(held));
+          held = "";
+        },
+        write: (chunk: Buffer) => {
+          const lines = (held + chunk.toString("utf8")).split(/(?<=\n)/);
+          held = lines.at(-1)?.endsWith("\n") ? "" : (lines.pop() ?? "");
+          // A partial line that cannot be a summary line (a prompt) goes out now.
+          if (held && !canBecomeSummaryLine(held)) {
+            lines.push(held);
+            held = "";
+          }
+          for (const line of lines) {
+            const body = line.replace(/\r?\n$/, "");
+            emit(scrubSummaryLine(body) + line.slice(body.length));
+          }
+        },
+      };
     };
-    child.stdout?.on("data", tee(process.stdout));
-    child.stderr?.on("data", tee(process.stderr));
+    const out = tee(process.stdout);
+    const err = tee(process.stderr);
+    child.stdout?.on("data", out.write);
+    child.stderr?.on("data", err.write);
     child.on("error", () => done({ output, status: 1 }));
-    child.on("close", (code) => done({ output, status: code ?? 1 }));
+    child.on("close", (code) => {
+      out.end();
+      err.end();
+      done({ output, status: code ?? 1 });
+    });
   });
 }
 

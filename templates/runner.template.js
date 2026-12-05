@@ -5,8 +5,14 @@
  * into this file's dependency list by `suitescript-verify deploy`.
  *
  * A Suitelet probe runs in the Suitelet host deployed beside the runner, which
- * the runner calls from inside the account with `N/https.requestSuitelet`. The
- * runner knows each Suitelet probe's name and parameters, never its code.
+ * the runner calls from inside the account with `N/https.requestSuitelet`,
+ * through the host's slot for the probe's set of permissions: each slot runs
+ * as an execution role holding exactly that set, and the runner's own role
+ * holds only what logging in needs. The runner knows each Suitelet probe's
+ * name, parameters and slot, never its code. A RESTlet probe that declares a
+ * permission cannot run in here either, since this role holds none: it goes
+ * the same way, to its set's slot, which forwards it to the RESTlet host with
+ * `requestRestlet`; the runner never calls the RESTlet host itself.
  * The host's X-SSV-Mode header says how to read its answer: `wrapped` JSON
  * holding the probe's result, or the probe's `own` response, reported as its
  * status, headers (one lower-cased key per name: the platform's content
@@ -15,7 +21,10 @@
  * and body (NetSuite's trailing HTML comments dropped, cut at 64 KB).
  *
  * It refuses to run unless the account is a sandbox. A body with `selfCheck`
- * (never a probe name) asks for the self-check instead, which only reads.
+ * (never a probe name) asks for the self-check instead, which only reads. A
+ * body with `emptyScratch` (also never a probe name) is cleanup's reserved
+ * action: the Suitelet host's scratch-only slot deletes every scratch record
+ * and file, and the runner returns what it deleted.
  *
  * @NApiVersion 2.1
  * @NScriptType Restlet
@@ -24,14 +33,35 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   runtime,
   https /*PROBE_NAMES*/,
 ) => {
+  /** Each probe the runner runs itself: its module and its parameters. A probe that writes or declares a permission is never here: it goes through its slot. */
   const probes = new Map([
     /*PROBE_ENTRIES*/
   ]);
-  const suitelets = new Map([
-    /*SUITELET_ENTRIES*/
-  ]);
+  /**
+   * Each probe that runs behind a slot (a Suitelet probe, or a RESTlet probe
+   * that declares a permission): its parameters, the deployment id of its slot
+   * and whether it is a RESTlet probe, which the RESTlet host runs, `allowed`
+   * (the permission keys the probe declared) and `setKeys` (every key of its
+   * set, the scratch permissions included, which a refusal reports whole).
+   */
+  const suitelets = new Map(
+    [
+      /*SUITELET_ENTRIES*/
+    ].map(({ slug, params, slot, restlet, allowed, setKeys }) => [
+      slug,
+      {
+        allowed: allowed || [],
+        params,
+        restlet: restlet === true,
+        setKeys: setKeys || [],
+        slot,
+      },
+    ]),
+  );
+  /** The host: its script, and the slot that answers the self-check (the one that runs as no permissions). Each probe has its own slot. */
   const host = {
     deploymentId: "%%SUITELET_DEPLOY_ID%%",
+    scratchDeploymentId: "%%SCRATCH_DEPLOY_ID%%",
     scriptId: "%%SUITELET_SCRIPT_ID%%",
   };
   const cut = (text) => String(text).slice(0, 500);
@@ -202,6 +232,95 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
 
   /** The USAGE header's name, lower-cased: the host's reading for an `own` answer. */
   const USAGE = "x-ssv-usage";
+  /** The SCRATCH header's name, lower-cased: the scratch area's sweep and cleanup report for an `own` answer. */
+  const SCRATCH = "x-ssv-scratch";
+  /** The PERMISSIONS header's name, lower-cased: the execution role's levels for an `own` answer. */
+  const PERMISSIONS = "x-ssv-permissions";
+
+  /**
+   * The execution role's levels from the host: a map of permission key to level
+   * name (or `UNREADABLE: reason`), keeping only a key the probe's own set holds
+   * (`allowed`, baked in with the probe) with a level name or such a reason, an
+   * entry at a time. Undefined when it is not a map or no entry is left. The CLI
+   * applies the same rule (`readLevels` in `src/roles.ts`).
+   */
+  const hostLevels = (value, allowed) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return undefined;
+    }
+    const levels = {};
+    for (const key of Object.keys(value)) {
+      const level = value[key];
+      if (!allowed.includes(key) || typeof level !== "string") continue;
+      if (["NONE", "VIEW", "CREATE", "EDIT", "FULL"].includes(level)) {
+        levels[key] = level;
+      } else if (
+        level.startsWith("UNREADABLE: ") ||
+        level.startsWith("NOT CHECKED: ")
+      ) {
+        levels[key] = level.slice(0, 200);
+      }
+    }
+    return Object.keys(levels).length > 0 ? levels : undefined;
+  };
+
+  /**
+   * One report of the scratch area (`{ files, records, failed?, error? }`) as
+   * the host gave it: each count only as a whole number, `error` as text cut
+   * short, anything else dropped. The CLI applies the same rule (`readScratch`
+   * in `src/scratch.ts`).
+   */
+  const scratchReport = (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return undefined;
+    }
+    const report = {};
+    for (const key of ["failed", "files", "records"]) {
+      const count = value[key];
+      if (Number.isInteger(count) && count >= 0) report[key] = count;
+    }
+    if (typeof value.error === "string") report.error = cut(value.error);
+    return report;
+  };
+
+  /** The scratch area's `{ cleanup, sweep }` from the host, each an allowlisted report, or undefined when there is none. */
+  const hostScratch = (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return undefined;
+    }
+    const report = {};
+    for (const key of ["cleanup", "sweep"]) {
+      const one = scratchReport(value[key]);
+      if (one) report[key] = one;
+    }
+    return Object.keys(report).length > 0 ? report : undefined;
+  };
+
+  /** The scratch report from the host's X-SSV-Scratch header (an `own` answer), or undefined. */
+  const headerScratch = (headers) => {
+    const key = Object.keys(headers).find(
+      (name) => name.toLowerCase() === SCRATCH,
+    );
+    if (key === undefined) return undefined;
+    try {
+      return hostScratch(JSON.parse([].concat(headers[key])[0]));
+    } catch (_) {
+      return undefined;
+    }
+  };
+
+  /** The levels from the host's X-SSV-Permissions header (an `own` answer), or undefined. */
+  const headerLevels = (headers, allowed) => {
+    const key = Object.keys(headers).find(
+      (name) => name.toLowerCase() === PERMISSIONS,
+    );
+    if (key === undefined) return undefined;
+    try {
+      return hostLevels(JSON.parse([].concat(headers[key])[0]), allowed);
+    } catch (_) {
+      return undefined;
+    }
+  };
 
   /** A host's reading `{ before, after }` as finite numbers (and `exceeded` only when exactly true), or undefined: a malformed one is dropped, never trusted. */
   const hostReading = (value) =>
@@ -229,8 +348,9 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     }
   };
 
-  /** Asks the Suitelet host to run a probe; a failed or unexpected answer is reported, never thrown. */
-  const viaSuitelet = (name, params) => {
+  /** Asks the Suitelet host to run a probe through its slot; a failed or unexpected answer is reported, never thrown. */
+  const viaSuitelet = (name, params, slot, restlet, allowed, setKeys) => {
+    const scriptType = restlet ? "RESTlet" : "Suitelet";
     // Usage is information only: this script's units just before and just
     // after the call, so the runner's entry includes whatever
     // requestSuitelet spends. The host's own reading is folded in beside it
@@ -240,7 +360,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     let after;
     try {
       reply = https.requestSuitelet({
-        deploymentId: host.deploymentId,
+        deploymentId: slot,
         scriptId: host.scriptId,
         urlParams: { params: JSON.stringify(params), probe: name },
       });
@@ -253,13 +373,22 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       };
     }
     after = runtime.getCurrentScript().getRemainingUsage();
-    const usageOf = (reading) => ({
+    const usageOf = (reading, restletReading) => ({
       ...(reading ? { Suitelet: reading } : {}),
+      ...(restletReading ? { "RESTlet host": restletReading } : {}),
       RESTlet: usageEntry(before, after),
     });
-    const failWithUsage = (error, reading) => ({
+    const failWithUsage = (
       error,
-      usage: usageOf(reading),
+      reading,
+      restletReading,
+      scratch,
+      refused,
+    ) => ({
+      error,
+      ...(refused ? { permissions: refused } : {}),
+      ...(scratch ? { scratch } : {}),
+      usage: usageOf(reading, restletReading),
     });
     const status = reply ? reply.code : undefined;
     const text = reply && reply.body !== undefined ? String(reply.body) : "";
@@ -270,10 +399,14 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     const marker =
       markerKey === undefined ? undefined : [].concat(headers[markerKey])[0];
     if (marker === "own") {
+      const levels = headerLevels(headers, allowed);
+      const scratch = headerScratch(headers);
       return {
         probe: name,
+        ...(levels ? { permissions: levels } : {}),
         response: ownResponse(status, headers, text),
-        scriptType: "Suitelet",
+        ...(scratch ? { scratch } : {}),
+        scriptType,
         usage: usageOf(headerUsage(headers)),
         version: String(runtime.version),
       };
@@ -305,13 +438,24 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       return failWithUsage(
         `the Suitelet host refused: ${cut(answer.error)}`,
         hostReading(answer.usage),
+        hostReading(answer.restletUsage),
+        hostScratch(answer.scratch),
+        // A refusal's levels stay whole: every key of the set the host checked.
+        hostLevels(answer.permissions, setKeys),
       );
     }
+    const levels = hostLevels(answer.permissions, allowed);
+    const scratch = hostScratch(answer.scratch);
     return {
       probe: name,
+      ...(levels ? { permissions: levels } : {}),
       result: answer.result,
-      scriptType: "Suitelet",
-      usage: usageOf(hostReading(answer.usage)),
+      ...(scratch ? { scratch } : {}),
+      scriptType,
+      usage: usageOf(
+        hostReading(answer.usage),
+        hostReading(answer.restletUsage),
+      ),
       version: String(runtime.version),
     };
   };
@@ -319,7 +463,9 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   /**
    * What the deploy baked in: the package version, the build fingerprint (a
    * hash of the generated scripts and probes, shared with the host), every
-   * probe and each permission written to the role.
+   * probe and the permissions the deploy wrote to the runner's own role (the
+   * token-login and REST web services ones). A probe's permissions are never
+   * written there: they go to its execution role.
    */
   const deployment = {
     build: "%%BUILD%%",
@@ -372,6 +518,41 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       return { error: `the Suitelet host has no self-check: ${cut(text)}` };
     }
     return answer.selfCheck;
+  };
+
+  /** The reserved emptying action (cleanup's): the host's scratch-only slot deletes every scratch item; a failed or unexpected answer is reported, never thrown. */
+  const emptyScratch = () => {
+    if (runtime.envType !== runtime.EnvType.SANDBOX) {
+      return { error: "refused: the runner only runs in a sandbox" };
+    }
+    let reply;
+    try {
+      reply = https.requestSuitelet({
+        deploymentId: host.scratchDeploymentId,
+        scriptId: host.scriptId,
+        urlParams: { emptyScratch: "1" },
+      });
+    } catch (e) {
+      const { message, name: kind } = e || {};
+      return { error: `the Suitelet host call failed: ${kind}: ${message}` };
+    }
+    const status = reply ? reply.code : undefined;
+    const text = reply && reply.body !== undefined ? String(reply.body) : "";
+    let answer;
+    try {
+      answer = JSON.parse(text);
+    } catch (_) {
+      answer = undefined;
+    }
+    if (status !== 200 || !answer || typeof answer !== "object") {
+      return {
+        error: `the Suitelet host answered HTTP ${status}: ${cut(text)}`,
+      };
+    }
+    if (answer.error) {
+      return { error: `the Suitelet host refused: ${cut(answer.error)}` };
+    }
+    return { emptyScratch: answer.emptyScratch };
   };
 
   /** Whether a value is a thenable (has a `then` method), such as a Promise; a throwing getter is not one. */
@@ -478,6 +659,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
   return {
     post(body) {
       if (body && body.selfCheck !== undefined) return selfCheck();
+      if (body && body.emptyScratch !== undefined) return emptyScratch();
       if (runtime.envType !== runtime.EnvType.SANDBOX) {
         return { error: "refused: the runner only runs in a sandbox" };
       }
@@ -490,9 +672,26 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
           known: [...probes.keys(), ...suitelets.keys()],
         };
       }
-      const checked = checkParams(body, entry ? entry[1] : suitelet);
+      const checked = checkParams(body, entry ? entry[1] : suitelet.params);
       if (checked.error) return { error: checked.error };
-      if (!entry) return viaSuitelet(name, checked.params);
+      if (!entry) {
+        return viaSuitelet(
+          name,
+          checked.params,
+          suitelet.slot,
+          suitelet.restlet,
+          suitelet.allowed,
+          suitelet.setKeys,
+        );
+      }
+      // The backstop: a name that is also listed as running behind a slot
+      // is a probe that writes or declares a permission, so it never runs here.
+      if (suitelet) {
+        return {
+          error:
+            "refused: a probe that writes or declares a permission runs only through its execution role's slot, never directly in the runner",
+        };
+      }
       // Usage is information only: the units this script has left just before
       // the probe's run() and just after it (once a returned Promise settles).
       // The read costs nothing.

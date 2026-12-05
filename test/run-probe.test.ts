@@ -375,6 +375,43 @@ describe("deploy builds the runner from the probes", () => {
       }
       assert.deepEqual(both.at(0)?.files, []);
     });
+
+    it("restores the current roles, slots and record type in two deploys after a cleanup", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      assert.equal(approved(p).status, 0);
+      const [, deployed] = lastTwo(p);
+      assert.equal(cli(p, ["cleanup"]).status, 0);
+      const [, cleaned] = lastTwo(p);
+      assert.equal(
+        cleaned.objectFiles.some((f) => f.startsWith("customrecord_")),
+        false,
+      );
+      const before = allCalls(p).length;
+      assert.equal(approved(p).status, 0);
+      const calls2 = allCalls(p).slice(before);
+      assert.equal(calls2.length, 2);
+      const [first, second] = calls2;
+      assert.ok(first && second);
+      assert.deepEqual(first.args, ["project:deploy"]);
+      assert.deepEqual(second.args, ["project:deploy"]);
+      for (const xml of [first.objects.join(""), second.objects.join("")]) {
+        assert.doesNotMatch(xml, /<isinactive>T<\/isinactive>/);
+      }
+      assert.doesNotMatch(first.objects.join(""), /customrecord_/);
+      assert.deepEqual(
+        second.objects.slice().sort(),
+        deployed.objects.slice().sort(),
+      );
+      const record = second.objects.find((o) =>
+        o.startsWith("<customrecordtype"),
+      );
+      assert.match(record ?? "", /<permittedrole>/);
+      assert.match(
+        second.objects.join(""),
+        /<runasrole>\[customrole_suitescript_verify_[0-9a-f]{8}\]/,
+      );
+    });
   });
 
   for (const typed of ["view", "yes", "CLEANUP", "DEPLOY", ""]) {

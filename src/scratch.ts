@@ -41,6 +41,7 @@ export type ScratchReport = {
   error?: string;
   failed?: number;
   files?: number;
+  folders?: number;
   records?: number;
 };
 
@@ -58,7 +59,7 @@ export const readReport = (value: unknown): ScratchReport | undefined => {
   }
   const given = value as Record<string, unknown>;
   const report: ScratchReport = {};
-  for (const key of ["failed", "files", "records"] as const) {
+  for (const key of ["failed", "files", "folders", "records"] as const) {
     const n = count(given[key]);
     if (n !== undefined) report[key] = n;
   }

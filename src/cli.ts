@@ -249,7 +249,7 @@ async function emptyScratch(config: Config) {
   if (!report) throw failure("the runner has no emptying action");
   if (report.error) throw failure(scrub(report.error, known).text);
   console.log(
-    `Emptied the scratch area: ${report.records ?? 0} record(s) and ${report.files ?? 0} file(s) deleted.`,
+    `Emptied the scratch area: ${report.records ?? 0} record(s), ${report.files ?? 0} file(s) and ${report.folders ?? 0} folder(s) deleted.`,
   );
 }
 

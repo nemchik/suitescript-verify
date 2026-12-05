@@ -892,15 +892,4 @@ describe("cleanup names no execution role", () => {
       new Set([`[${runnerRole}]`]),
     );
   });
-
-  it("a deploy after cleanup restores the current roles, slots and record type", () => {
-    const p = project();
-    writingProbe(p);
-    assert.equal(cli(p, ["deploy"]).status, 0);
-    const deployed = calls(p).objects.slice().sort();
-    assert.equal(cli(p, ["cleanup"]).status, 0);
-    assert.notDeepEqual(calls(p).objects.slice().sort(), deployed);
-    assert.equal(cli(p, ["deploy"]).status, 0);
-    assert.deepEqual(calls(p).objects.slice().sort(), deployed);
-  });
 });

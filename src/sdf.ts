@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -520,6 +522,75 @@ function retireExecutionRoles(
   }
 }
 
+/** Where the roles-only step sets retired role objects aside, outside the SDF project, so the whole project finds them again. */
+const stashDir = (sdfDir: string) => join(sdfDir, "retired-roles");
+
+/** Puts back the retired role objects a roles-only step set aside. */
+function restoreStashedRoles(sdfDir: string, objects: string) {
+  const stash = stashDir(sdfDir);
+  if (!existsSync(stash)) return;
+  for (const file of readdirSync(stash)) {
+    renameSync(join(stash, file), join(objects, file));
+  }
+  rmSync(stash, { force: true, recursive: true });
+}
+
+/**
+ * The first of the two SDF deploys behind `deploy --approved`: only the
+ * runner's role and the current execution roles, active and without the
+ * scratch permission. Nothing in it names anything else, so no order inside
+ * it matters, and the second deploy (the whole project) then finds every role
+ * the record type names already active. Retired roles are set aside (see
+ * `restoreStashedRoles`), and the scripts, the record type and the File
+ * Cabinet are left out.
+ */
+function writeRolesOnlyProject(
+  sdfDir: string,
+  roleId: string,
+  runnerId: string,
+  current: Map<string, ExecutionRole>,
+) {
+  const src = join(sdfDir, "src");
+  const objects = join(src, "Objects");
+  const keep = new Set([roleId, ...current.keys()].map((id) => `${id}.xml`));
+  for (const { file, path } of objectFiles(objects, /\.xml$/)) {
+    if (keep.has(file)) continue;
+    if (/^customrole_/.test(file)) {
+      mkdirSync(stashDir(sdfDir), { recursive: true });
+      renameSync(path, join(stashDir(sdfDir), file));
+    } else {
+      rmSync(path);
+    }
+  }
+  rmSync(join(src, "FileCabinet"), { force: true, recursive: true });
+  writeFileSync(join(sdfDir, "package.json"), template("sdf/package.json"));
+  writeFileSync(
+    join(sdfDir, "suitecloud.config.js"),
+    template("sdf/suitecloud.config.js"),
+  );
+  writeFileSync(join(src, "manifest.xml"), template("sdf/manifest.xml"));
+  writeFileSync(
+    join(objects, `${roleId}.xml`),
+    runnerRoleObject(roleId, runnerId),
+  );
+  for (const role of current.values()) {
+    writeFileSync(
+      join(objects, `${role.id}.xml`),
+      executionRoleObject(
+        {
+          ...role,
+          permissions: role.permissions.filter(
+            ({ permkey }) => permkey !== scratchRecordId(runnerId),
+          ),
+        },
+        runnerId,
+        false,
+      ),
+    );
+  }
+  writeFileSync(join(src, "deploy.xml"), template("sdf/deploy-roles.xml"));
+}
+
 /** Writes the project's SDF files: package, config, manifest, deploy and every object (roles, scratch record type, the three scripts). */
 function writeSdfObjects(
   sdfDir: string,
@@ -649,7 +720,7 @@ export function buildSdfProject(
     runnerId,
     sdfDir,
   }: Pick<Config, "extraTags" | "probesDir" | "roleId" | "runnerId" | "sdfDir">,
-  { deployed }: { deployed: boolean },
+  { deployed, rolesOnly = false }: { deployed: boolean; rolesOnly?: boolean },
 ): {
   files: string[];
   replacedRunners: { id: string; legacy: boolean }[];
@@ -681,17 +752,23 @@ export function buildSdfProject(
   rmSync(join(src, "FileCabinet"), { force: true, recursive: true });
   mkdirSync(join(folder, "probes"), { recursive: true });
   mkdirSync(objects, { recursive: true });
+  restoreStashedRoles(sdfDir, objects);
   const replacedRunners = removeOtherRunners(objects, runnerId);
   removeOtherScratchRecords(objects, runnerId);
   retireExecutionRoles(objects, roleId, runnerId, current);
-  writeSdfObjects(sdfDir, roleId, runnerId, plan, current, deployed);
-  const files = writeFileCabinet(folder, probes, { probesDir, runnerId }, plan);
   const byHost = probesByHost(probes);
-  return {
-    files,
+  const facts = {
+    files: [] as string[],
     replacedRunners,
     restletHostSlugs: byHost["restlet-host"].map((probe) => probe.slug),
     slugs: byHost.runner.map((probe) => probe.slug),
     suiteletSlugs: byHost.suitelet.map((probe) => probe.slug),
   };
+  if (rolesOnly) {
+    writeRolesOnlyProject(sdfDir, roleId, runnerId, current);
+    return facts;
+  }
+  writeSdfObjects(sdfDir, roleId, runnerId, plan, current, deployed);
+  facts.files = writeFileCabinet(folder, probes, { probesDir, runnerId }, plan);
+  return facts;
 }

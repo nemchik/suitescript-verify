@@ -19,7 +19,7 @@ export interface Footprint {
   /** Deployments of the scripts found: the runner's, the Suitelet host's slots and the RESTlet host's. */
   deployments: string[];
   /** The runner's files in its folder, probes included, the scratch folder's apart: a stale probe file or an old root `runner.js` marked. */
-  files: { path: string; stale: boolean }[];
+  files: { path: string; stale: "probe" | "runner" | false }[];
   /** Execution roles found: the generated roles that hold a probe's permissions. */
   executionRoles: string[];
   /** Whether the runner's role is in the account. */
@@ -133,9 +133,12 @@ export async function readFootprint(
   );
   const slugs = currentSlugs(config);
   const scratchPrefix = `${folder}/${scratchFolderName}/`;
-  const isStaleFile = (path: string) =>
-    path === `${folder}/runner.js` ||
-    (probeSlugOf(path) !== undefined && !slugs.has(probeSlugOf(path) ?? ""));
+  const staleKind = (path: string) =>
+    path === `${folder}/runner.js`
+      ? "runner"
+      : probeSlugOf(path) !== undefined && !slugs.has(probeSlugOf(path) ?? "")
+        ? "probe"
+        : false;
   return {
     deployments,
     executionRoles: [...ids]
@@ -143,7 +146,7 @@ export async function readFootprint(
       .sort(),
     files: [...new Set(filePaths(root))]
       .filter((path) => !path.startsWith(scratchPrefix))
-      .map((path) => ({ path, stale: isStaleFile(path) })),
+      .map((path) => ({ path, stale: staleKind(path) })),
     runnerRole: ids.has(config.roleId),
     scratchFiles: filePaths(scratch),
     scratchRecord: ids.has(scratchRecordId(config.runnerId)),
@@ -158,6 +161,12 @@ const setupAgain = [
   "Oracle's SuiteCloud Development Integration: Oracle's own record, which every SDF login in the account uses; deleting it breaks them all until the maintainer sets it up again, which is the one-time browser login (suitescript-verify setup-ci)",
 ];
 
+/** What the inventory says of a file, by the reason it is stale. */
+const staleNotes = {
+  probe: "  (stale probe file: no probe in this project has it)",
+  runner: "  (stale: an old runner.js, which the runner no longer uses)",
+} as const;
+
 /** The inventory as `cleanup` prints it, in the order a deletion must go. */
 export function formatFootprint(config: Config, found: Footprint): string {
   const none = (items: unknown[]) => (items.length > 0 ? "" : " (none found)");
@@ -171,8 +180,7 @@ export function formatFootprint(config: Config, found: Footprint): string {
     ...found.scripts.map((id) => `    ${id}`),
     `  Files${none(found.files)}:`,
     ...found.files.map(
-      ({ path, stale }) =>
-        `    ${path}${stale ? (path.endsWith("/runner.js") ? "  (stale: an old runner.js, which the runner no longer uses)" : "  (stale probe file: no probe in this project has it)") : ""}`,
+      ({ path, stale }) => `    ${path}${stale ? staleNotes[stale] : ""}`,
     ),
     "  Scratch record type and folder:",
     `    ${found.scratchRecord ? scratchRecordId(config.runnerId) : "(no scratch record type found)"}`,
@@ -226,7 +234,7 @@ function refusedRead(what: string, reason: string, query: string): Check {
   };
 }
 
-const failure = (error: unknown) =>
+const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
 /** The count line and the warnings `doctor` adds, whether or not the deployed runner passes its self-check. */
@@ -245,13 +253,13 @@ export async function footprintChecks(config: Config): Promise<Check[]> {
     );
     warnings = records.map((row) => String(row.scriptid).toLowerCase()).sort();
   } catch (error) {
-    unread = failure(error);
+    unread = errorText(error);
   }
   try {
     const rows = await callSuiteql(requireSandbox(config), roleQuery);
     held = rows.map((row) => String(row.permkey)).sort();
   } catch (error) {
-    keysUnread = failure(error);
+    keysUnread = errorText(error);
   }
   checks.push({
     name: `Stale probe files: ${stale === undefined ? "not read" : stale.length}; inactive execution roles: ${inactiveExecutionRoles(config)} (counted in this checkout's generated folder; cleanup leaves roles inactive and the next deploy makes current ones active)`,

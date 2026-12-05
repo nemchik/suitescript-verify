@@ -158,6 +158,17 @@ const executionRoleObject = (
 ) => roleObject(role.id, role.name, role.permissions, runnerId, inactive);
 
 /**
+ * A role's permissions without the scratch record type's: the one place that
+ * drops it. A role written without it is one the record type does not name
+ * (see `scratchRecordRoleIds`), and a role must not reference a record type
+ * that does not name it back.
+ */
+const withoutScratch = (
+  permissions: readonly ProbePermission[],
+  runnerId: string,
+) => permissions.filter(({ permkey }) => permkey !== scratchRecordId(runnerId));
+
+/**
  * A script's source (the runner or a script host) with its dependency list
  * generated from the probe slugs. Each probe's entry is its module, its
  * parameters and then the `extra` values the script needs about it.
@@ -200,7 +211,7 @@ const hostedEntries = (
   hosted
     .map(
       (probe) =>
-        `[${q(probe.slug)}, ${JSON.stringify(probe.params)}, ${q(slotOf.get(probe.slug)?.deploymentId ?? "")}, ${isRestletHosted(probe)}, ${JSON.stringify(probe.permissions.map(({ permkey }) => permkey))}, ${JSON.stringify(permissionSet(probe, runnerId).map(({ permkey }) => permkey))}],`,
+        `{ slug: ${q(probe.slug)}, params: ${JSON.stringify(probe.params)}, slot: ${q(slotOf.get(probe.slug)?.deploymentId ?? "")}, restlet: ${isRestletHosted(probe)}, allowed: ${JSON.stringify(probe.permissions.map(({ permkey }) => permkey))}, setKeys: ${JSON.stringify(permissionSet(probe, runnerId).map(({ permkey }) => permkey))} },`,
     )
     .join(" ");
 
@@ -485,20 +496,29 @@ function removeOtherScratchRecords(objects: string, runnerId: string) {
 
 /**
  * An execution role no slot uses, written again: inactive, and without its
- * scratch permission, since the record type no longer names it (see
- * `scratchRecordRoleIds`) and a role must not reference a record type that
- * does not name it back. An element left with no permission is dropped.
+ * scratch permission (see `withoutScratch`). Its permissions are read back from
+ * the object on disk, and the object is generated again from them.
  */
-const retiredRoleObject = (xml: string, runnerId: string) =>
-  xml
-    .replace("<isinactive>F</isinactive>", "<isinactive>T</isinactive>")
-    .replace(
-      new RegExp(
-        String.raw`    <permission>\s*<permkey>\[?${scratchRecordId(runnerId)}\]?</permkey>[\s\S]*?</permission>\n`,
+const retiredRoleObject = (id: string, xml: string, runnerId: string) =>
+  executionRoleObject(
+    {
+      id,
+      name: /<name>([^<]*)<\/name>/.exec(xml)?.[1] ?? "",
+      permissions: withoutScratch(
+        [
+          ...xml.matchAll(
+            /<permkey>\[?([^\]<]*)\]?<\/permkey>\s*<permlevel>([A-Z]+)<\/permlevel>/g,
+          ),
+        ].map(([, permkey = "", level = ""]) => ({
+          level: level as ProbePermission["level"],
+          permkey,
+        })),
+        runnerId,
       ),
-      "",
-    )
-    .replace(/ {2}<permissions>\s*<\/permissions>\n/, "");
+    },
+    runnerId,
+    true,
+  );
 
 /**
  * Removes a role object that is not an execution role (and not the runner's),
@@ -517,7 +537,10 @@ function retireExecutionRoles(
     if (!retired.includes(`<name>${executionRoleNamePrefix}`)) {
       rmSync(path);
     } else if (!current.has(file.replace(/\.xml$/, ""))) {
-      writeFileSync(path, retiredRoleObject(retired, runnerId));
+      writeFileSync(
+        path,
+        retiredRoleObject(file.replace(/\.xml$/, ""), retired, runnerId),
+      );
     }
   }
 }
@@ -533,6 +556,21 @@ function restoreStashedRoles(sdfDir: string, objects: string) {
     renameSync(join(stash, file), join(objects, file));
   }
   rmSync(stash, { force: true, recursive: true });
+}
+
+/** The files every SDF project of the runner has: package, config, manifest and the runner's role object. */
+function writeProjectBasics(sdfDir: string, roleId: string, runnerId: string) {
+  const src = join(sdfDir, "src");
+  writeFileSync(join(sdfDir, "package.json"), template("sdf/package.json"));
+  writeFileSync(
+    join(sdfDir, "suitecloud.config.js"),
+    template("sdf/suitecloud.config.js"),
+  );
+  writeFileSync(join(src, "manifest.xml"), template("sdf/manifest.xml"));
+  writeFileSync(
+    join(src, "Objects", `${roleId}.xml`),
+    runnerRoleObject(roleId, runnerId),
+  );
 }
 
 /**
@@ -563,25 +601,14 @@ function writeRolesOnlyProject(
     }
   }
   rmSync(join(src, "FileCabinet"), { force: true, recursive: true });
-  writeFileSync(join(sdfDir, "package.json"), template("sdf/package.json"));
-  writeFileSync(
-    join(sdfDir, "suitecloud.config.js"),
-    template("sdf/suitecloud.config.js"),
-  );
-  writeFileSync(join(src, "manifest.xml"), template("sdf/manifest.xml"));
-  writeFileSync(
-    join(objects, `${roleId}.xml`),
-    runnerRoleObject(roleId, runnerId),
-  );
+  writeProjectBasics(sdfDir, roleId, runnerId);
   for (const role of current.values()) {
     writeFileSync(
       join(objects, `${role.id}.xml`),
       executionRoleObject(
         {
           ...role,
-          permissions: role.permissions.filter(
-            ({ permkey }) => permkey !== scratchRecordId(runnerId),
-          ),
+          permissions: withoutScratch(role.permissions, runnerId),
         },
         runnerId,
         false,
@@ -603,16 +630,7 @@ function writeSdfObjects(
   const src = join(sdfDir, "src");
   const objects = join(src, "Objects");
   const { restletHost, runner, suitelet } = hostNames(runnerId);
-  writeFileSync(join(sdfDir, "package.json"), template("sdf/package.json"));
-  writeFileSync(
-    join(sdfDir, "suitecloud.config.js"),
-    template("sdf/suitecloud.config.js"),
-  );
-  writeFileSync(join(src, "manifest.xml"), template("sdf/manifest.xml"));
-  writeFileSync(
-    join(objects, `${roleId}.xml`),
-    runnerRoleObject(roleId, runnerId),
-  );
+  writeProjectBasics(sdfDir, roleId, runnerId);
   for (const role of current.values()) {
     writeFileSync(
       join(objects, `${role.id}.xml`),
@@ -622,9 +640,7 @@ function writeSdfObjects(
           ? role
           : {
               ...role,
-              permissions: role.permissions.filter(
-                ({ permkey }) => permkey !== scratchRecordId(runnerId),
-              ),
+              permissions: withoutScratch(role.permissions, runnerId),
             },
         runnerId,
         !deployed,

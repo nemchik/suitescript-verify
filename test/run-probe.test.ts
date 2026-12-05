@@ -2021,9 +2021,9 @@ describe("RESTlet probes that return a Promise", () => {
       )
       .replace(
         "const suitelets = new Map(\n    [",
-        'const suitelets = new Map(\n    [["bad", [], "slot", false, []],',
+        'const suitelets = new Map(\n    [{ slug: "bad", params: [], slot: "slot", restlet: false, allowed: [], setKeys: [] },',
       );
-    assert.match(source, /\["bad", \[\], "slot"/);
+    assert.match(source, /slug: "bad", params: \[\], slot: "slot"/);
     let ran = 0;
     const runner = load<Runner>(source, sandbox, {}, { run: () => ran++ });
     const answer = runner.post({ probe: "bad" }) as Answer;

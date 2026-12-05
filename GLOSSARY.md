@@ -31,7 +31,7 @@ _Avoid_: Write test, unsafe probe
 The role the runner's token logs in with. It holds what logging in and calling the runner need, plus Other Addresses, which NetSuite adds. From 3.0 it never holds a probe's permissions.
 
 **Execution role**:
-A role the deploy writes for one set of permissions that probes declare. Every probe declaring exactly that set runs under it, and no token ever logs in with it.
+A role the deploy writes for one set of permissions that probes declare. Every probe declaring exactly that set runs under it, and no token ever logs in with it. One that no slot uses, and every one after cleanup, is inactive, and nothing the package deploys names an inactive one.
 _Avoid_: Write role, probe role
 
 **Slot**:

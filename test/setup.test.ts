@@ -90,7 +90,7 @@ if (command === "account:setup:ci") {
   fs.writeFileSync(path.join(os.homedir(), ".suitecloud-sdk", "credentials_ci.p12"), "x");
   fs.writeFileSync("project.json", JSON.stringify({ defaultAuthId: "suitescript-verify" }));
 }
-if (command === "project:deploy" && !process.argv.includes("--dryrun")) {
+if (command === "project:deploy" && !process.argv.includes("--dryrun") && fs.existsSync(path.join("src", "FileCabinet"))) {
   const cabinet = path.join("src", "FileCabinet");
   const runner = fs
     .readdirSync(cabinet, { recursive: true })
@@ -277,7 +277,11 @@ describe("setup", () => {
       [...order].sort((a, b) => a - b),
     );
     // The deploy is the confirmed one, not a dry run, and no license was accepted.
-    assert.deepEqual(p.commands(), ["account:setup:ci", "project:deploy"]);
+    assert.deepEqual(p.commands(), [
+      "account:setup:ci",
+      "project:deploy",
+      "project:deploy",
+    ]);
     const env = localEnv(p);
     assert.match(env, /^SUITESCRIPT_VERIFY_ACCOUNT=7654321_SB2$/m);
     assert.match(env, /^SUITESCRIPT_VERIFY_CLIENT_ID=typed-client-id$/m);
@@ -366,7 +370,11 @@ describe("setup", () => {
       );
     }
     assert.match(result.stdout, /All checks passed\./);
-    assert.deepEqual(p.commands(), ["account:setup:ci", "project:deploy"]);
+    assert.deepEqual(p.commands(), [
+      "account:setup:ci",
+      "project:deploy",
+      "project:deploy",
+    ]);
     assert.equal(localEnv(p), before);
   });
 
@@ -402,7 +410,11 @@ describe("setup", () => {
     const right = project();
     write(right.dir, "verification/probes/edit-job.js", writer);
     cli(right, ["setup"], fakeTerminal(answers("EDIT")));
-    assert.deepEqual(right.commands(), ["account:setup:ci", "project:deploy"]);
+    assert.deepEqual(right.commands(), [
+      "account:setup:ci",
+      "project:deploy",
+      "project:deploy",
+    ]);
   });
 
   it("keeps an existing value on Enter, replaces one typed anew, and goes on to doctor when the deploy is declined", {

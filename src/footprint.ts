@@ -4,7 +4,7 @@ import type { Config } from "./config.ts";
 import type { Check } from "./doctor.ts";
 import { type ScriptType, scriptNames } from "./netsuite.ts";
 import { isRunnable, listProbes } from "./probes.ts";
-import { deploymentIds, runnerPrefix } from "./roles.ts";
+import { deploymentIds, runnerPrefix, runnerRolePermissions } from "./roles.ts";
 import { callSuiteql } from "./run.ts";
 import { scratchFolderName, scratchRecordId } from "./scratch.ts";
 import { requireSandbox, suitecloud } from "./shared.ts";
@@ -211,29 +211,77 @@ export function inactiveExecutionRoles(config: Config): number {
   ).length;
 }
 
+/** The custom record types that need no permission: the real columns at NetSuite 2026.2 (`customrecordtype` has no `accesstype`). */
+export const openRecordTypesQuery =
+  "SELECT scriptid FROM customrecordtype WHERE nopermissionrequired = 'T' AND isinactive = 'F'";
+
+/** The runner's role's permission keys, for an administrator or a token that may read them. */
+export const runnerRoleKeysQuery = (roleId: string) =>
+  `SELECT rp.permkey FROM rolepermissions rp JOIN role r ON rp.role = r.id WHERE LOWER(r.scriptid) = '${roleId.toLowerCase()}'`;
+
+/** Keys NetSuite adds itself to a role made in the UI; the runner's role may hold them. */
+const allowedExtraKeys = ["LIST_OTHER_ADDRESS"];
+
+/** A read the runner's token may refuse: the whole error and the query for an administrator to run, never cut off. */
+function refusedRead(what: string, reason: string, query: string): Check {
+  return {
+    name: `${what} could not be read: ${reason}`,
+    next: `The runner's role gets no permission for this, and doctor never widens it. To check by hand, an administrator runs this SuiteQL (Setup > Reports > SuiteAnalytics Workbook, or any SuiteQL console): ${query}`,
+    ok: true,
+    warn: true,
+  };
+}
+
+const failure = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
 /** The count line and the warnings `doctor` adds, whether or not the deployed runner passes its self-check. */
 export async function footprintChecks(config: Config): Promise<Check[]> {
   const checks: Check[] = [];
   const stale = await staleProbeFiles(config);
   let warnings: string[] | undefined;
   let unread: string | undefined;
+  let held: string[] | undefined;
+  let keysUnread: string | undefined;
+  const roleQuery = runnerRoleKeysQuery(config.roleId);
   try {
     const records = await callSuiteql(
       requireSandbox(config),
-      "SELECT scriptid FROM customrecordtype WHERE accesstype = 'NONENEEDED' AND isinactive = 'F'",
+      openRecordTypesQuery,
     );
     warnings = records.map((row) => String(row.scriptid).toLowerCase()).sort();
   } catch (error) {
-    unread = error instanceof Error ? error.message : String(error);
+    unread = failure(error);
+  }
+  try {
+    const rows = await callSuiteql(requireSandbox(config), roleQuery);
+    held = rows.map((row) => String(row.permkey)).sort();
+  } catch (error) {
+    keysUnread = failure(error);
   }
   checks.push({
     name: `Stale probe files: ${stale === undefined ? "not read" : stale.length}; inactive execution roles: ${inactiveExecutionRoles(config)} (counted in this checkout's generated folder; cleanup leaves roles inactive and the next deploy makes current ones active)`,
     ok: true,
   });
   if (unread !== undefined) {
+    checks.push(
+      refusedRead("Custom record types", unread, openRecordTypesQuery),
+    );
+  }
+  if (keysUnread !== undefined) {
+    checks.push(
+      refusedRead("The runner's role's permissions", keysUnread, roleQuery),
+    );
+  }
+  const minimal = new Set([
+    ...runnerRolePermissions.map(({ permkey }) => permkey),
+    ...allowedExtraKeys,
+  ]);
+  const extra = (held ?? []).filter((key) => !minimal.has(key));
+  if (extra.length > 0) {
     checks.push({
-      name: `Custom record types could not be read: ${unread}`,
-      next: "The warnings about record types that need no permission were not checked. Run doctor again once the SuiteQL query works.",
+      name: `The runner's role holds ${extra.join(", ")}, beyond its minimal set`,
+      next: `A deploy writes only ${runnerRolePermissions.map(({ permkey }) => permkey).join(" and ")} and never removes others, so a 2.x upgrade leaves its probe keys here. Remove each by hand (Setup > Users/Roles > Manage Roles, delete the line and save); a probe that needs one declares it with @permission and runs under an execution role. Nothing here changed the role.`,
       ok: true,
       warn: true,
     });

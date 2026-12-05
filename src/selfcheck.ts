@@ -56,17 +56,17 @@ const built = (version: string | undefined, build: string | undefined) =>
     : `version ${version} build ${build}`;
 
 /** Whether the generated SDF project here last switched the runner on: a local trace of a deploy. */
-function deployedHere(config: Config): boolean {
+function deployState(config: Config): "on" | "off" | "none" {
   const file = join(
     config.sdfDir,
     "src",
     "Objects",
     `${scriptNames(config.runnerId, "rl").scriptId}.xml`,
   );
-  return (
-    existsSync(file) &&
-    readFileSync(file, "utf8").includes("<isdeployed>T</isdeployed>")
-  );
+  if (!existsSync(file)) return "none";
+  const text = readFileSync(file, "utf8");
+  if (text.includes("<isdeployed>T</isdeployed>")) return "on";
+  return text.includes("<isdeployed>F</isdeployed>") ? "off" : "none";
 }
 
 /** Why the deployment differs from this project, each reason a short clause; empty when it matches. */
@@ -146,8 +146,14 @@ export async function selfCheckStep(config: Config): Promise<Check> {
       detail.problems.length > 0
         ? "an answer that cannot be printed"
         : detail.text.replace(/\s+/g, " ").trim();
+    const state = deployState(config);
+    if (state === "off" && /SSS_INVALID_SCRIPTLET_ID/.test(detail.text)) {
+      return fail(
+        `The runner was switched off by cleanup (it answered SSS_INVALID_SCRIPTLET_ID, and this checkout's generated runner is switched off). Deploy to switch it on: ${redeployHow}`,
+      );
+    }
     return fail(
-      deployedHere(config)
+      state === "on"
         ? `The runner did not answer the self-check: ${seen}. If cleanup switched it off, or the deploy failed, redeploy. ${redeployHow}`
         : `Deploy first: this project has not deployed the runner, and it did not answer (${seen}). ${redeployHow}`,
     );

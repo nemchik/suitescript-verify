@@ -531,6 +531,18 @@ describe("doctor's footprint lines", () => {
       },
       contains: "FROM customrecordtype",
     },
+    {
+      answer: {
+        body: {
+          items: [
+            { permkey: "ADMI_LOGIN_OAUTH2" },
+            { permkey: "ADMI_RESTWEBSERVICES" },
+          ],
+        },
+        status: 200,
+      },
+      contains: "FROM rolepermissions",
+    },
   ];
 
   it("counts stale probe files and inactive execution roles, and warns for each record type needing no permission, the scratch one in its own louder words", () => {
@@ -560,7 +572,7 @@ describe("doctor's footprint lines", () => {
       /ok {3}Stale probe files: 2; inactive execution roles: 2/,
     );
     assert.equal(
-      p.requests().some((r) => r.body.includes("FROM role")),
+      p.requests().some((r) => /FROM role(?!permissions)/.test(r.body)),
       false,
     );
     assert.match(
@@ -592,6 +604,98 @@ describe("doctor's footprint lines", () => {
       /Stale probe files: 0; inactive execution roles: 0/,
     );
     assert.doesNotMatch(result.stdout, /^FAIL (Custom record|Stale probe)/m);
+  });
+
+  it("queries the record types by their real columns, never accesstype", () => {
+    const p = healthy(answers);
+    cli(p, ["doctor"]);
+    const queries = p
+      .requests()
+      .filter((r) => r.body.includes("customrecordtype"));
+    assert.equal(queries.length, 1);
+    assert.match(
+      queries[0]?.body ?? "",
+      /nopermissionrequired = 'T' AND isinactive = 'F'/,
+    );
+    assert.doesNotMatch(queries[0]?.body ?? "", /accesstype/);
+  });
+
+  it("prints a refused read whole, with the SuiteQL for an administrator, and doctor still passes", () => {
+    const long = `Invalid search query. Your current role does not have permission to perform this action. ${"x".repeat(400)} o:errorCode END_OF_ERROR`;
+    const p = healthy([
+      {
+        answer: { body: { title: long }, status: 400 },
+        contains: "FROM customrecordtype",
+      },
+    ]);
+    const result = cli(p, ["doctor"]);
+    assert.match(
+      result.stdout,
+      /Custom record types could not be read: .*END_OF_ERROR/s,
+    );
+    assert.match(
+      result.stdout,
+      /administrator runs this SuiteQL.*SELECT scriptid FROM customrecordtype WHERE nopermissionrequired = 'T' AND isinactive = 'F'/,
+    );
+  });
+
+  it("warns, naming each, when the runner's role holds keys beyond its minimal set and Other Addresses", () => {
+    const rows = [
+      "ADMI_LOGIN_OAUTH2",
+      "ADMI_RESTWEBSERVICES",
+      "LIST_OTHER_ADDRESS",
+      "LIST_CUSTJOB",
+      "TRAN_FIND",
+    ].map((permkey) => ({ permkey }));
+    const p = healthy([
+      {
+        answer: { body: { items: rows }, status: 200 },
+        contains: "FROM rolepermissions",
+      },
+      ...answers,
+    ]);
+    const result = cli(p, ["doctor"]);
+    assert.match(
+      result.stdout,
+      /warn The runner's role holds LIST_CUSTJOB, TRAN_FIND, beyond its minimal set/,
+    );
+    assert.doesNotMatch(result.stdout, /holds .*LIST_OTHER_ADDRESS/);
+  });
+
+  it("does not warn when the runner's role holds only its minimal set and Other Addresses", () => {
+    const rows = [
+      "ADMI_LOGIN_OAUTH2",
+      "ADMI_RESTWEBSERVICES",
+      "LIST_OTHER_ADDRESS",
+    ].map((permkey) => ({ permkey }));
+    const p = healthy([
+      {
+        answer: { body: { items: rows }, status: 200 },
+        contains: "FROM rolepermissions",
+      },
+      ...answers,
+    ]);
+    assert.doesNotMatch(cli(p, ["doctor"]).stdout, /beyond its minimal set/);
+  });
+
+  it("says cleanup switched the runner off, not Deploy first, when it answers SSS_INVALID_SCRIPTLET_ID", () => {
+    const p = project();
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    p.script({
+      restlet: {
+        body: {
+          "o:errorDetails": [{ "o:errorCode": "SSS_INVALID_SCRIPTLET_ID" }],
+        },
+        status: 404,
+      },
+      token,
+    });
+    const cleaned = approvedCleanup(p);
+    assert.equal(cleaned.status, 0, cleaned.all);
+    const result = cli(p, ["doctor"]);
+    assert.equal(result.status, 1, result.all);
+    assert.match(result.stdout, /switched off by cleanup/);
+    assert.doesNotMatch(result.stdout, /Deploy first/);
   });
 
   it("still prints the count line when the self-check fails (the runner is off after cleanup)", () => {

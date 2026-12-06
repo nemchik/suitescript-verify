@@ -1,9 +1,7 @@
 <role scriptid="%%ROLE_ID%%">
   <centertype>ACCOUNTCENTER</centertype>
-  <issalesrole>F</issalesrole>
+%%INACTIVE%%  <issalesrole>F</issalesrole>
   <issupportrole>F</issupportrole>
   <name>%%NAME%%</name>
   <restricttimeandexpenses>F</restricttimeandexpenses>
-  <permissions>
-%%PERMISSIONS%%  </permissions>
-</role>
+%%PERMISSIONS%%</role>

@@ -90,7 +90,7 @@ if (command === "account:setup:ci") {
   fs.writeFileSync(path.join(os.homedir(), ".suitecloud-sdk", "credentials_ci.p12"), "x");
   fs.writeFileSync("project.json", JSON.stringify({ defaultAuthId: "suitescript-verify" }));
 }
-if (command === "project:deploy" && !process.argv.includes("--dryrun")) {
+if (command === "project:deploy" && !process.argv.includes("--dryrun") && fs.existsSync(path.join("src", "FileCabinet"))) {
   const cabinet = path.join("src", "FileCabinet");
   const runner = fs
     .readdirSync(cabinet, { recursive: true })
@@ -167,8 +167,14 @@ function project(): Project {
   }
   write(dir, ".gitignore", "verification/.env.local\n");
   return {
+    // The read-only listings (doctor's footprint) change nothing, so they are left out.
     commands: () =>
-      existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [],
+      existsSync(log)
+        ? readFileSync(log, "utf8")
+            .trim()
+            .split("\n")
+            .filter((command) => !/^(file|object):list$/.test(command))
+        : [],
     dir,
     healthy: () => writeFileSync(script, deployed),
     home,
@@ -235,14 +241,14 @@ describe("setup", () => {
     assert.deepEqual(p.commands(), []);
   });
 
-  /** The answers of a first run: Enter after the checklist, the four hidden values, then DEPLOY. */
+  /** The answers of a first run: Enter after the checklist, the four hidden values, then the level word, VIEW when no probe writes. */
   const firstRun = [
     "",
     typed.account,
     typed.clientId,
     typed.certificateId,
     typed.sdfCertificateId,
-    "DEPLOY",
+    "VIEW",
   ];
 
   it("walks a first run through every step, in order, and ends with a passing doctor", {
@@ -271,7 +277,11 @@ describe("setup", () => {
       [...order].sort((a, b) => a - b),
     );
     // The deploy is the confirmed one, not a dry run, and no license was accepted.
-    assert.deepEqual(p.commands(), ["account:setup:ci", "project:deploy"]);
+    assert.deepEqual(p.commands(), [
+      "account:setup:ci",
+      "project:deploy",
+      "project:deploy",
+    ]);
     const env = localEnv(p);
     assert.match(env, /^SUITESCRIPT_VERIFY_ACCOUNT=7654321_SB2$/m);
     assert.match(env, /^SUITESCRIPT_VERIFY_CLIENT_ID=typed-client-id$/m);
@@ -360,8 +370,51 @@ describe("setup", () => {
       );
     }
     assert.match(result.stdout, /All checks passed\./);
-    assert.deepEqual(p.commands(), ["account:setup:ci", "project:deploy"]);
+    assert.deepEqual(p.commands(), [
+      "account:setup:ci",
+      "project:deploy",
+      "project:deploy",
+    ]);
     assert.equal(localEnv(p), before);
+  });
+
+  it("asks for the highest level among the writing probes instead of DEPLOY, and deploys on it alone", {
+    skip: !hasOpenssl ? "needs openssl" : needsJava,
+  }, () => {
+    const writer = [
+      "/**",
+      " * A writing probe.",
+      " *",
+      " * @NApiVersion 2.1",
+      " * @scriptType Restlet",
+      " * @permission LIST_CUSTJOB EDIT",
+      " */",
+      "define([], () => ({ post() { return {}; } }));",
+      "",
+    ].join("\n");
+    const answers = (word: string) => [
+      "",
+      typed.account,
+      typed.clientId,
+      typed.certificateId,
+      typed.sdfCertificateId,
+      word,
+    ];
+    const wrong = project();
+    write(wrong.dir, "verification/probes/edit-job.js", writer);
+    const refused = cli(wrong, ["setup"], fakeTerminal(answers("DEPLOY")));
+    assert.match(refused.stdout, /Type EDIT to deploy now/);
+    assert.match(refused.stdout, /LIST_CUSTJOB/);
+    assert.match(refused.stdout, /Skipped the deploy\./);
+    assert.deepEqual(wrong.commands(), ["account:setup:ci"]);
+    const right = project();
+    write(right.dir, "verification/probes/edit-job.js", writer);
+    cli(right, ["setup"], fakeTerminal(answers("EDIT")));
+    assert.deepEqual(right.commands(), [
+      "account:setup:ci",
+      "project:deploy",
+      "project:deploy",
+    ]);
   });
 
   it("keeps an existing value on Enter, replaces one typed anew, and goes on to doctor when the deploy is declined", {

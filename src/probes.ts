@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { moduleProblems, type ProbeImports, probeImports } from "./modules.ts";
 import { permissionKeys } from "./permissions.ts";
 
 export const read = (path: string) =>
@@ -14,11 +15,13 @@ export interface ProbeParam {
 
 /** A role permission a probe declares with `@permission <permkey> <level>`. */
 export interface ProbePermission {
-  level: string;
+  level: PermissionLevel;
   permkey: string;
 }
 
 export interface Probe {
+  /** The modules the probe's `define` dependencies and `require` calls name. */
+  imports: ProbeImports;
   /** What is wrong with the probe's `@param` tags, if anything. */
   paramProblems: string[];
   params: ProbeParam[];
@@ -82,27 +85,70 @@ export const maxTimeoutSeconds = 300;
 /**
  * The most a Suitelet probe may declare: the runner reaches the Suitelet host
  * through `requestSuitelet`, which gave up with SSS_REQUEST_TIME_EXCEEDED at
- * about 45 seconds in a sandbox at NetSuite 2026.2.
+ * about 45 seconds in a sandbox at NetSuite 2026.2. A RESTlet probe that
+ * declares a permission runs behind the same call (runner, then slot, then
+ * RESTlet host), and `requestRestlet` gave up at about 46 seconds, so it has
+ * the same maximum.
  */
 export const suiteletMaxTimeoutSeconds = 45;
 
-/** Whether a declared `@scriptType` is Suitelet, in any case. */
-const isSuiteletType = (scriptType: string) =>
-  scriptType.toLowerCase() === "suitelet";
+/** The script a probe runs in. */
+export type ProbeHost = "restlet-host" | "runner" | "suitelet";
+
+/** What a probe's `@timeout` and its timeout message depend on: where the probe runs. */
+type Route = {
+  /** The most seconds `@timeout` may declare: NetSuite cuts the probe off there. */
+  ceiling: number;
+  /** Where the probe runs: the runner itself, the Suitelet host (through a slot) or the RESTlet host (through a slot, then `requestRestlet`). */
+  host: ProbeHost;
+  /** The kind of probe, as a timeout message names it. */
+  label: string;
+  /** Why the ceiling is what it is, when it is below the usual one. */
+  why: string;
+};
+
+/** The parts of a probe that decide where it runs; `parseTimeout` needs them before the probe exists. */
+type Placement = Pick<Probe, "permissions" | "scriptType" | "writes">;
 
 /**
- * The most `@timeout` may declare for a declared `@scriptType`: NetSuite cuts
- * the probe off there. It takes the tag's text, since `parseTimeout` runs before
- * the probe exists.
+ * Where a probe runs decides its ceiling and how to word it: a Suitelet probe
+ * and a RESTlet probe reached through a slot (it declares a permission or
+ * `@writes`) go through requestSuitelet and requestRestlet; any other RESTlet
+ * probe runs in the runner itself.
  */
-export const timeoutCeiling = (scriptType: string) =>
-  isSuiteletType(scriptType) ? suiteletMaxTimeoutSeconds : maxTimeoutSeconds;
+export const routeOf = (probe: Placement): Route => {
+  if (isSuitelet(probe)) {
+    return {
+      ceiling: suiteletMaxTimeoutSeconds,
+      host: "suitelet",
+      label: "a Suitelet probe",
+      why: " for a Suitelet probe, since requestSuitelet gave up at about 45 seconds in a sandbox at 2026.2",
+    };
+  }
+  if (isRestlet(probe) && needsExecutionRole(probe)) {
+    return {
+      ceiling: suiteletMaxTimeoutSeconds,
+      host: "restlet-host",
+      label: "a RESTlet probe that declares a permission or @writes",
+      why: " for a RESTlet probe that declares a permission or @writes, since it runs through requestSuitelet and requestRestlet, which gave up at about 45 and 46 seconds in a sandbox at 2026.2",
+    };
+  }
+  return {
+    ceiling: maxTimeoutSeconds,
+    host: "runner",
+    label: "a RESTlet probe",
+    why: "",
+  };
+};
+
+/** The most seconds this probe's `@timeout` may declare. */
+export const timeoutCeiling = (probe: Placement) => routeOf(probe).ceiling;
 
 function parseTimeout(
   block: string,
-  scriptType: string,
+  probe: Placement,
 ): Pick<Probe, "timeoutProblems" | "timeoutSeconds"> {
-  const ceiling = timeoutCeiling(scriptType);
+  const { ceiling, why } = routeOf(probe);
   const fallback = Math.min(defaultTimeoutSeconds, ceiling);
   const values = [
     ...block.matchAll(/^[ \t]*\*?[ \t]*@timeout\b[ \t]*(.*)$/gm),
@@ -118,9 +164,6 @@ function parseTimeout(
   if (more.length > 0) return problem("@timeout is declared more than once");
   const seconds = /^[0-9]+$/.test(value) ? Number(value) : Number.NaN;
   if (!(seconds >= 1 && seconds <= ceiling)) {
-    const why = isSuiteletType(scriptType)
-      ? " for a Suitelet probe, since requestSuitelet gave up at about 45 seconds in a sandbox at 2026.2"
-      : "";
     return problem(
       `@timeout "${value}" must be a whole number of seconds from 1 to ${ceiling}${why}: @timeout <seconds>`,
     );
@@ -129,18 +172,14 @@ function parseTimeout(
 }
 
 /** The permission levels SDF knows, lowest first. */
-export const permissionLevels: readonly string[] = [
-  "VIEW",
-  "CREATE",
-  "EDIT",
-  "FULL",
-];
+export const permissionLevels = ["VIEW", "CREATE", "EDIT", "FULL"] as const;
 
-/**
- * The highest level a probe may declare. Probes do not write (`@writes` is
- * refused), so VIEW is the cap.
- */
-const maxPermissionLevel = "VIEW";
+/** One of the permission levels SDF knows. */
+export type PermissionLevel = (typeof permissionLevels)[number];
+
+/** Whether `level` is a permission level SDF knows. */
+export const isPermissionLevel = (level: string): level is PermissionLevel =>
+  (permissionLevels as readonly string[]).includes(level);
 
 function parsePermissions(
   block: string,
@@ -160,16 +199,9 @@ function parsePermissions(
       permissionProblems.push(
         `@permission ${permkey} is not a permission key the package knows (an SDF permkey such as LIST_CUSTJOB)`,
       );
-    } else if (!permissionLevels.includes(level)) {
+    } else if (!isPermissionLevel(level)) {
       permissionProblems.push(
-        `@permission ${permkey} ${level}: ${level} is not a permission level; use ${maxPermissionLevel}`,
-      );
-    } else if (
-      permissionLevels.indexOf(level) >
-      permissionLevels.indexOf(maxPermissionLevel)
-    ) {
-      permissionProblems.push(
-        `@permission ${permkey} ${level}: probes do not write, so the level must be ${maxPermissionLevel}`,
+        `@permission ${permkey} ${level}: ${level} is not a permission level; use VIEW, CREATE, EDIT or FULL`,
       );
     } else if (permissions.some((p) => p.permkey === permkey)) {
       permissionProblems.push(
@@ -229,10 +261,16 @@ export function parseProbe(
       !registered.has(name.toLowerCase()),
   );
   const scriptType = tags("scriptType")[0] ?? "";
+  const permissions = parsePermissions(block);
   return {
     ...parseParams(block),
-    ...parsePermissions(block),
-    ...parseTimeout(block, scriptType),
+    ...permissions,
+    ...parseTimeout(block, {
+      permissions: permissions.permissions,
+      scriptType,
+      writes: tags("writes").length > 0,
+    }),
+    imports: probeImports(source),
     scriptType,
     slug,
     unknownTags,
@@ -253,11 +291,39 @@ export function listProbes(
     .map((slug) => parseProbe(slug, read(join(dir, `${slug}.js`)), extraTags));
 }
 
-export const isRestlet = (probe: Probe) =>
+/** Whether a declared `@scriptType` is Suitelet, in any case. */
+const isSuiteletType = (scriptType: string) =>
+  scriptType.toLowerCase() === "suitelet";
+
+export const isRestlet = (probe: Pick<Probe, "scriptType">) =>
   probe.scriptType.toLowerCase() === "restlet";
 
 /** A Suitelet probe runs in the Suitelet host, which the runner calls. */
-export const isSuitelet = (probe: Probe) => isSuiteletType(probe.scriptType);
+export const isSuitelet = (probe: Pick<Probe, "scriptType">) =>
+  isSuiteletType(probe.scriptType);
+
+/** Whether a probe that declares these permissions and `@writes` runs under an execution role: it declares a permission or writes (every writing probe holds the scratch permissions). */
+export const needsExecutionRole = (
+  probe: Pick<Probe, "permissions" | "writes">,
+) => probe.permissions.length > 0 || probe.writes;
+
+/** A RESTlet probe that declares a permission, or `@writes` with or without one: it runs in the RESTlet host, reached through its set's Suitelet slot. */
+export const isRestletHosted = (probe: Placement) =>
+  routeOf(probe).host === "restlet-host";
+
+/** A probe that goes through a Suitelet host slot: a Suitelet probe, or a RESTlet probe that declares a permission or `@writes`. */
+export const needsSlot = (probe: Probe) => routeOf(probe).host !== "runner";
+
+/** The runnable probes grouped by where they run, the one place the three hosts are told apart. */
+export const probesByHost = (probes: Probe[]) => ({
+  "restlet-host": probes.filter(
+    (probe) => isRestlet(probe) && routeOf(probe).host === "restlet-host",
+  ),
+  runner: probes.filter(
+    (probe) => isRestlet(probe) && routeOf(probe).host === "runner",
+  ),
+  suitelet: probes.filter(isSuitelet),
+});
 
 /** A probe the runner can run, itself or through a script host. */
 export const isRunnable = (probe: Probe) =>
@@ -306,11 +372,25 @@ export const listDifferences = (paths: string[]) =>
     ? `${paths.slice(0, 10).join(", ")} and ${paths.length - 10} more`
     : paths.join(", ");
 
-/** What is wrong with a probe's tags, for the commands that refuse to run it. */
+/** Whether a permission level is above VIEW. */
+export const aboveView = (level: string) =>
+  (permissionLevels as readonly string[]).indexOf(level) >
+  permissionLevels.indexOf("VIEW");
+
+/** Whether a probe declares no `@writes` and nothing above VIEW, so the module allowlist applies to it. */
+export const doesNotWrite = (probe: Pick<Probe, "permissions" | "writes">) =>
+  !probe.writes && probe.permissions.every((p) => !aboveView(p.level));
+
+/** A writing probe declares `@writes` or a level above VIEW: it only ever runs through its execution role's slot. */
+export const isWriting = (probe: Pick<Probe, "permissions" | "writes">) =>
+  !doesNotWrite(probe);
+
+/** What is wrong with a probe's tags and imports, for the commands that refuse to run it. */
 export const tagProblems = (probe: Probe) => [
   ...probe.paramProblems,
   ...probe.permissionProblems,
   ...probe.timeoutProblems,
+  ...(doesNotWrite(probe) ? moduleProblems(probe.slug, probe.imports) : []),
   ...probe.unknownTags.map(
     (name) =>
       `@${name} is not a tag the package knows; register it with SUITESCRIPT_VERIFY_EXTRA_TAGS=${name}`,

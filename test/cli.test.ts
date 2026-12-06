@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const bin = join(
   import.meta.dirname,
@@ -90,7 +91,8 @@ function fakeProject({ withCli = true } = {}) {
     );
     writeFileSync(
       join(dir, "suitecloud.js"),
-      `require("node:fs").writeFileSync(${JSON.stringify(join(project, "calls.json"))}, JSON.stringify({
+      `process.stdout.write([process.argv.includes("--dryrun") ? "PREVIEW SUMMARY" : "DEPLOY SUMMARY", "Account: Example Co", "Account ID: TSTDRV0000000", "Project: example", ""].join("\\n"));
+      require("node:fs").writeFileSync(${JSON.stringify(join(project, "calls.json"))}, JSON.stringify({
         args: process.argv.slice(2),
         cwd: process.cwd(),
         license: process.env.SUITECLOUD_CLI_ACCEPT_LICENSE ?? null,
@@ -100,6 +102,20 @@ function fakeProject({ withCli = true } = {}) {
   }
   return project;
 }
+
+/** Replaces the fake SuiteCloud CLI's script, for a test that needs it to print something else. */
+const fakeCliScript = (project: string, script: string) =>
+  writeFileSync(
+    join(
+      project,
+      "node_modules",
+      "@oracle",
+      "suitecloud-cli",
+      "src",
+      "suitecloud.js",
+    ),
+    script,
+  );
 
 const calls = (project: string) =>
   JSON.parse(readFileSync(join(project, "calls.json"), "utf8")) as {
@@ -165,6 +181,86 @@ describe("deploy", () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /needs the user at a terminal/);
     assert.equal(existsSync(join(project, "calls.json")), false);
+  });
+
+  it("prints the SuiteCloud summary without the company name or account ID, dry run and approved", () => {
+    const leaks = /Example Co|TSTDRV0000000/;
+    const project = fakeProject();
+    const dry = cli(["deploy"], project);
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /PREVIEW SUMMARY/);
+    assert.match(dry.stdout, /Project: example/);
+    assert.doesNotMatch(dry.stdout + dry.stderr, leaks);
+    const approved = cli(
+      ["deploy", "--approved"],
+      project,
+      fakeTerminal(["VIEW"]),
+    );
+    assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+    assert.match(approved.stdout, /DEPLOY SUMMARY/);
+    assert.doesNotMatch(approved.stdout + approved.stderr, leaks);
+  });
+
+  it("scrubs the summary the SuiteCloud CLI prints on stderr too", () => {
+    const project = fakeProject();
+    fakeCliScript(
+      project,
+      `process.stderr.write(["DEPLOY SUMMARY", "Company Name: Example Co", "Account ID: TSTDRV0000000", "Project: example", ""].join("\\n"));`,
+    );
+    const result = cli(["deploy"], project);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /DEPLOY SUMMARY/);
+    assert.match(result.stderr, /Project: example/);
+    assert.doesNotMatch(
+      result.stdout + result.stderr,
+      /Example Co|TSTDRV0000000/,
+    );
+  });
+
+  it("scrubs the old Company Name shape and leaves other lines that start with Account", () => {
+    const project = fakeProject();
+    fakeCliScript(
+      project,
+      `process.stdout.write(["DEPLOY SUMMARY", "Company Name: Example Co", "Account ID: TSTDRV0000000", "Account center: kept", "Accounting: kept", ""].join("\\n"));`,
+    );
+    const result = cli(["deploy"], project);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(
+      result.stdout + result.stderr,
+      /Example Co|TSTDRV0000000/,
+    );
+    assert.match(result.stdout, /Account center: kept/);
+    assert.match(result.stdout, /Accounting: kept/);
+  });
+
+  it("shows an unfinished prompt line at once, even one that starts with a or c", async () => {
+    const project = fakeProject();
+    const go = join(project, "go");
+    // The fake prints a prompt with no newline and goes on only once the test has seen it (it gives up after 8 s).
+    fakeCliScript(
+      project,
+      `const fs = require("node:fs");
+      process.stdout.write("Are you sure you want to deploy? (y/n) ");
+      const started = Date.now();
+      const timer = setInterval(() => {
+        if (fs.existsSync(${JSON.stringify(go)})) process.exit(0);
+        if (Date.now() - started > 8000) process.exit(1);
+      }, 50);`,
+    );
+    const env: NodeJS.ProcessEnv = { ...process.env, ...sandboxEnv };
+    delete env.SUITECLOUD_CLI_ACCEPT_LICENSE;
+    const child = spawn(process.execPath, [bin, "deploy"], {
+      cwd: project,
+      env,
+    });
+    let seen = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      seen += chunk.toString("utf8");
+      if (seen.includes("(y/n) ")) writeFileSync(go, "");
+    });
+    const status = await new Promise((done) => child.on("close", done));
+    assert.match(seen, /Are you sure you want to deploy\? \(y\/n\) /);
+    assert.equal(status, 0, "the prompt was held back until the CLI gave up");
   });
 
   it("says what to install when the SuiteCloud CLI is missing", () => {
@@ -626,7 +722,7 @@ describe("SUITESCRIPT_VERIFY_RUNNER_ID", () => {
       // 1.x cleanup cannot build this folder while it holds the 2.0 objects.
       assert.match(
         result.stderr,
-        /first delete customrole_\*\.xml, customscript_\*_rl\.xml and customscript_\*_sl\.xml from [^\n]*Objects[^\n]*"Upgrading from 1\.x"/,
+        /first delete customrole_\*\.xml, customscript_\*_rl\.xml, customscript_\*_sl\.xml and customscript_\*_rh\.xml from [^\n]*Objects[^\n]*"Upgrading from 1\.x"/,
       );
       assert.equal(
         cli([command], project).stderr.includes("still be deployed"),
@@ -677,12 +773,30 @@ describe("SUITESCRIPT_VERIFY_RUNNER_ID", () => {
     const hostValues = [
       ...host.matchAll(/scriptid="([^"]+)"|<(?:name|title)>([^<]+)</g),
     ].map((m) => m[1] ?? m[2] ?? "");
-    assert.deepEqual(hostValues.sort(), [
-      "customdeploy_aaaaaaaaaaaaaaaaaaaaaaaa_sl",
-      "customscript_aaaaaaaaaaaaaaaaaaaaaaaa_sl",
-      "ssv suitelet aaaaaaaaaaaaaaaaaaaaaaaa",
-      "ssv suitelet aaaaaaaaaaaaaaaaaaaaaaaa",
-    ]);
+    // The host's script, and each of its 36 slots with the slot's own title.
+    assert.deepEqual(
+      hostValues
+        .filter(
+          (value) =>
+            !/^customdeploy_.*_s[0-9a-z]$|suitelet aaaaaaaaaaaaaaaaaaaaaaaa s[0-9a-z]$/.test(
+              value,
+            ),
+        )
+        .sort(),
+      [
+        "customscript_aaaaaaaaaaaaaaaaaaaaaaaa_sl",
+        "ssv suitelet aaaaaaaaaaaaaaaaaaaaaaaa",
+      ],
+    );
+    assert.deepEqual(
+      hostValues
+        .filter((value) => /^customdeploy_.*_s[0-9a-z]$/.test(value))
+        .sort(),
+      Array.from(
+        { length: 36 },
+        (_, i) => `customdeploy_aaaaaaaaaaaaaaaaaaaaaaaa_s${i.toString(36)}`,
+      ),
+    );
     for (const value of hostValues) assert.ok(value.length <= 40, value);
   });
 

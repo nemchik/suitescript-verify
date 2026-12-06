@@ -201,7 +201,7 @@ function generateScript<T extends Pick<Probe, "params" | "slug">>(
 
 /**
  * The runner's list of probes it hands to the Suitelet host: their names,
- * parameters, the deployment of their slot and the permission keys each declared (the scratch permissions a writing probe's set adds are not reported), never their code.
+ * parameters, the deployment of their slot and the permission keys each declared (`allowed`, what results report) and every key of its set, the scratch permissions included (`setKeys`, what a refusal lists), never their code.
  */
 const hostedEntries = (
   hosted: Probe[],

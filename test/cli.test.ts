@@ -91,7 +91,7 @@ function fakeProject({ withCli = true } = {}) {
     );
     writeFileSync(
       join(dir, "suitecloud.js"),
-      `process.stdout.write([process.argv.includes("--dryrun") ? "PREVIEW SUMMARY" : "DEPLOY SUMMARY", "Company Name: Example Co", "Account ID: TSTDRV0000000", "Project: example", ""].join("\\n"));
+      `process.stdout.write([process.argv.includes("--dryrun") ? "PREVIEW SUMMARY" : "DEPLOY SUMMARY", "Account: Example Co", "Account ID: TSTDRV0000000", "Project: example", ""].join("\\n"));
       require("node:fs").writeFileSync(${JSON.stringify(join(project, "calls.json"))}, JSON.stringify({
         args: process.argv.slice(2),
         cwd: process.cwd(),
@@ -215,6 +215,22 @@ describe("deploy", () => {
       result.stdout + result.stderr,
       /Example Co|TSTDRV0000000/,
     );
+  });
+
+  it("scrubs the old Company Name shape and leaves other lines that start with Account", () => {
+    const project = fakeProject();
+    fakeCliScript(
+      project,
+      `process.stdout.write(["DEPLOY SUMMARY", "Company Name: Example Co", "Account ID: TSTDRV0000000", "Account center: kept", "Accounting: kept", ""].join("\\n"));`,
+    );
+    const result = cli(["deploy"], project);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(
+      result.stdout + result.stderr,
+      /Example Co|TSTDRV0000000/,
+    );
+    assert.match(result.stdout, /Account center: kept/);
+    assert.match(result.stdout, /Accounting: kept/);
   });
 
   it("shows an unfinished prompt line at once, even one that starts with a or c", async () => {

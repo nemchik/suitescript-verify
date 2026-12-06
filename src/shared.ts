@@ -60,13 +60,23 @@ function suitecloudEntry(project: string): string {
 /** What the SuiteCloud CLI said, for a hint the CLI can add: the last part of its output is enough. */
 const OUTPUT_KEPT = 64 * 1024;
 
-/** The summary lines that name the account: the words of each label, which the scrub allows any spacing between. */
+/**
+ * The summary lines that name the account: the words of each label, which the
+ * scrub allows any spacing between. A bare `Account` (the SuiteCloud CLI 4.1.1
+ * company name line) counts only with a separator, so "Account center" and
+ * "Accounting" are left alone.
+ */
 const summaryLabels = [
-  ["company", "name"],
-  ["account", "id"],
+  { needsSeparator: false, words: ["company", "name"] },
+  { needsSeparator: false, words: ["account", "id"] },
+  { needsSeparator: true, words: ["account"] },
 ];
 const labelPattern = summaryLabels
-  .map((words) => words.join(String.raw`\s*`))
+  .map(({ words, needsSeparator }) =>
+    needsSeparator
+      ? `${words.join(String.raw`\s*`)}${String.raw`(?=\s*[:=|])`}`
+      : words.join(String.raw`\s*`),
+  )
   .join("|");
 /** A line's start before its text: indentation and an optional bullet. */
 const linePrefix = String.raw`\s*(?:[-*•]\s*)?`;
@@ -93,7 +103,7 @@ const canBecomeSummaryLine = (partial: string) => {
   if (new RegExp(String.raw`^(?:${labelPattern})\b`, "i").test(rest))
     return true;
   const typed = rest.replace(/\s+/g, "").toLowerCase();
-  return summaryLabels.some((words) => words.join("").startsWith(typed));
+  return summaryLabels.some(({ words }) => words.join("").startsWith(typed));
 };
 
 /**

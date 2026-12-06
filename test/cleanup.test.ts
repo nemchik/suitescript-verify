@@ -66,7 +66,7 @@ const read2 = (suffix) => list(cabinet)
 const dry = process.argv.includes("--dryrun");
 process.stdout.write([
   dry ? "PREVIEW SUMMARY" : "DEPLOY SUMMARY",
-  "Company Name: Example Co",
+  "Account: Example Co",
   "Account ID: TSTDRV0000000",
   "Project: suitescript-verify",
   "",

@@ -55,7 +55,7 @@ const built = (version: string | undefined, build: string | undefined) =>
     ? `version ${version} with no build fingerprint (deployed by an older build)`
     : `version ${version} build ${build}`;
 
-/** Whether the generated SDF project here last switched the runner on: a local trace of a deploy. */
+/** What the generated SDF project here last did to the runner, a local trace: switched it on (a deploy), off (a cleanup), or `none` when there is no trace. */
 function deployState(config: Config): "on" | "off" | "none" {
   const file = join(
     config.sdfDir,

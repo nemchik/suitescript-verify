@@ -663,15 +663,11 @@ A refresh clears the token mappings and, presumably, the deployed runner. Redo t
 
 ### npm says install scripts were blocked or are not covered by `allowScripts`
 
-npm 12 prints `1 package had install scripts blocked because they are not covered by allowScripts`, and npm 11 `1 package has install scripts not yet covered by allowScripts`, naming `@oracle/suitecloud-cli`. On npm 12 the CLI's postinstall did not run, so no license was shown and `doctor` fails "The SuiteCloud SDK jar is downloaded". Approve it and run it, as step 2 of [Doing it by hand](#doing-it-by-hand) shows: `npm install-scripts approve @oracle/suitecloud-cli`, then `npm rebuild @oracle/suitecloud-cli`. The approval names the installed version, so an upgraded CLI is blocked again until you approve it again.
+npm 12 prints `1 package had install scripts blocked because they are not covered by allowScripts`, and npm 11 `1 package has install scripts not yet covered by allowScripts`, naming `@oracle/suitecloud-cli`. npm 12.2.3 skipped the CLI's postinstall until it was approved, so no license was shown. The postinstall downloads the SDK jar, so on a machine without the jar in `~/.suitecloud-sdk/cli`, `doctor`'s "The SuiteCloud SDK jar is downloaded" should fail; that is **unverified**, since the run had the jar already. The maintainer approves it and runs it, as step 2 of [Doing it by hand](#doing-it-by-hand) shows: `npm install-scripts approve @oracle/suitecloud-cli`, then `npm rebuild @oracle/suitecloud-cli`. The approval names the installed version, so an upgraded CLI is blocked again until you approve it again.
 
 ### The SuiteCloud CLI postinstall exits 3
 
 On a headless machine, with `SUITECLOUD_CLI_ACCEPT_LICENSE` unset, the postinstall opens the license with `start`, `open` or `xdg-open`, which fails without a desktop. A desktop install is fine. A headless job needs the maintainer to accept the license, or an install with `--ignore-scripts`. On npm 12 the postinstall runs only once approved (see [the entry above](#npm-says-install-scripts-were-blocked-or-are-not-covered-by-allowscripts)).
-
-### npm warns `install-scripts` and skips the SuiteCloud CLI postinstall
-
-npm 12.2.3 skipped `@oracle/suitecloud-cli`'s postinstall with an `install-scripts` warning, until it is approved. The postinstall downloads the SDK jar, so on a machine without the jar in `~/.suitecloud-sdk/cli`, `doctor`'s "The SuiteCloud SDK jar is downloaded" should fail; that is **unverified**, since the run had the jar already. To run it, the maintainer approves it with `npm install-scripts approve @oracle/suitecloud-cli` and accepts Oracle's license.
 
 ### `doctor`, `deploy` and `run` fail in a git worktree but pass in the main checkout
 

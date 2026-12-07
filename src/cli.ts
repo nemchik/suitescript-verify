@@ -479,8 +479,10 @@ async function reuseOrRefuseStoredSdfLogin(
   if (!stored) {
     const cannotRead = `\nThe SuiteCloud CLI already holds an SDF login (auth id ${AUTH_ID}), and setup-ci could not read which account and role it is for.`;
     if (info.status !== 0) {
-      // Say why --info failed, in the CLI's words with the account lines hidden.
-      console.log(`\naccount:manageauth --info said:\n${info.output.trim()}`);
+      // Its output can name the account on any line, so none of it is printed: only a hint it matches.
+      console.log(
+        `\naccount:manageauth --info failed. setup-ci does not show its output, which can name the account; run the command below to see it.`,
+      );
       printHints(info.output);
       if (CANNOT_DECRYPT.test(info.output)) {
         // A wrong passkey: replacing the login needs the right one anyway, and costs every other project.

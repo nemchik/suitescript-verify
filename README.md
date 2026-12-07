@@ -630,7 +630,7 @@ To replace the login, the person removes it, with `SUITECLOUD_CI_PASSKEY` set to
 
 ### `setup-ci` or `deploy` fails with "The current passkey cannot decrypt the credentials file"
 
-The SuiteCloud CLI keeps every SDF login on the machine in one file, encrypted with one passkey, and this project's passkey is not that one, usually because another project on the machine generated its own. Copy `SUITESCRIPT_VERIFY_PASSKEY` from that project's `verification/.env.local` into this project's, by editing the file (`env set` does not set the passkey). Do not delete the credentials file as the message suggests: that removes the SDF login every other project on the machine deploys with. This is **unverified**: it comes from the SuiteCloud CLI's code (4.1.1, SDK 2026.2), not yet from a run.
+This entry is **unverified**: it comes from the SuiteCloud CLI's code (4.1.1, SDK 2026.2), not yet from a run. The SuiteCloud CLI keeps every SDF login on the machine in one file, encrypted with one passkey, and this project's passkey is not that one, usually because another project on the machine generated its own. Copy `SUITESCRIPT_VERIFY_PASSKEY` from that project's `verification/.env.local` into this project's, by editing the file (`env set` does not set the passkey). Do not delete the credentials file as the message suggests: that removes the SDF login every other project on the machine deploys with.
 
 ### `deploy` fails with "You need the 'Bulk Manage Roles' permission"
 

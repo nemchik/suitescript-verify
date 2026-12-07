@@ -677,6 +677,16 @@ describe("init offers setup", () => {
   });
 });
 
+describe("setup-ci", () => {
+  it("stops with the missing settings, and no stack trace, when none are set", () => {
+    const p = project();
+    const result = cli(p, ["setup-ci"]);
+    assert.equal(result.status, 1, result.all);
+    assert.match(result.stderr, /Missing SUITESCRIPT_VERIFY_ACCOUNT/);
+    assert.doesNotMatch(result.all, /UsageError|\n\s+at /);
+  });
+});
+
 describe("setup-ci finds the SDF login already registered", () => {
   const inUseFailure = {
     "account:setup:ci":
@@ -752,14 +762,6 @@ describe("setup-ci finds the SDF login already registered", () => {
     });
   });
 
-  it("stops with the missing settings, and no stack trace, when none are set", () => {
-    const p = project();
-    const result = cli(p, ["setup-ci"]);
-    assert.equal(result.status, 1, result.all);
-    assert.match(result.stderr, /Missing SUITESCRIPT_VERIFY_ACCOUNT/);
-    assert.doesNotMatch(result.all, /UsageError|\n\s+at /);
-  });
-
   it("keeps the rest of an existing project.json when it reuses the login", () => {
     const p = project();
     write(
@@ -790,19 +792,23 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.equal(readFileSync(projectJson(p), "utf8"), "{ hand-edited, broken");
   });
 
-  it("shows the CLI's own error, account lines hidden, when --info fails for a reason it does not know", () => {
+  it("prints none of --info's output when it fails for a reason it does not know, and says how to see it", () => {
     const p = project();
     const result = setupCi(p, {
       FAKE_SUITECLOUD_FAILS: JSON.stringify({
         ...inUseFailure,
-        "account:manageauth":
-          "Something unexpected went wrong.\nAccount ID: 9999999_SB1",
+        "account:manageauth": `Something unexpected went wrong.\n${info("9999999_SB1")}`,
       }),
     });
     assert.equal(result.status, 1, result.all);
-    assert.match(result.stdout, /Something unexpected went wrong\./);
+    // Any of its lines can name the account: the company, the id, the domain.
+    assert.doesNotMatch(
+      result.all,
+      /Something unexpected|Stored Company|9999999|stored\.example/,
+    );
+    assert.match(result.stdout, /--info failed/);
     assert.match(result.stdout, /could not read/);
-    assert.doesNotMatch(result.all, /9999999/);
+    assert.match(result.stdout, /manageauth --info suitescript-verify/);
   });
 
   /** The remove-and-register advice, warning that other projects share the login. */

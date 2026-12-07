@@ -141,11 +141,10 @@ export function suitecloud(
     // Output is cleaned a line at a time: a chunk may end mid-line.
     const tee = (to: NodeJS.WriteStream) => {
       let held = "";
-      const emit = (text: string, line: string) => {
+      const emit = (text: string, raw: string) => {
         if (!silent) to.write(text);
         output = (output + text).slice(-OUTPUT_KEPT);
-        if (keepUnscrubbed)
-          unscrubbed = (unscrubbed + line).slice(-OUTPUT_KEPT);
+        if (keepUnscrubbed) unscrubbed = (unscrubbed + raw).slice(-OUTPUT_KEPT);
       };
       return {
         end: () => {

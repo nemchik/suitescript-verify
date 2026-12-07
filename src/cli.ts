@@ -346,10 +346,10 @@ const WITH_PASSKEY =
 /** How to replace the stored SDF login, and what that costs the other projects. */
 const REPLACE_SDF_LOGIN = `Every project on this machine deploys with that login, so removing it affects them all: they deploy with whatever this project registers next. To replace it, run npx suitecloud account:manageauth --remove ${AUTH_ID} ${WITH_PASSKEY}, then run suitescript-verify setup-ci (or setup) again. See "Troubleshooting" in the README.`;
 
-/** A fix to print when the SuiteCloud CLI's output shows a failure with a known cause. */
 /** What the SuiteCloud CLI says when this project's passkey cannot decrypt the machine's SDF logins. */
 const CANNOT_DECRYPT = /passkey cannot decrypt the credentials file/i;
 
+/** A fix to print when the SuiteCloud CLI's output shows a failure with a known cause. */
 const SUITECLOUD_HINTS: [RegExp, string][] = [
   [
     CANNOT_DECRYPT,
@@ -463,9 +463,10 @@ async function reuseOrRefuseStoredSdfLogin(
     process.cwd(),
     config,
     ["account:manageauth", "--info", AUTH_ID],
-    { raw: true },
+    { keepUnscrubbed: true },
   );
-  const stored = info.status === 0 ? parseSdfLogin(info.raw ?? "") : undefined;
+  const stored =
+    info.status === 0 ? parseSdfLogin(info.unscrubbed ?? "") : undefined;
   if (stored && stored.account.toUpperCase() !== account.toUpperCase()) {
     // Never the other account's id: only that it differs.
     console.log(
@@ -481,13 +482,13 @@ async function reuseOrRefuseStoredSdfLogin(
       // Say why --info failed, in the CLI's words with the account lines hidden.
       console.log(`\naccount:manageauth --info said:\n${info.output.trim()}`);
       printHints(info.output);
-    }
-    if (info.status !== 0 && CANNOT_DECRYPT.test(info.output)) {
-      // A wrong passkey: replacing the login needs the right one anyway, and costs every other project.
-      console.log(
-        `${cannotRead} Leave the login in place: fix the passkey as above, then run setup-ci again.`,
-      );
-      return 1;
+      if (CANNOT_DECRYPT.test(info.output)) {
+        // A wrong passkey: replacing the login needs the right one anyway, and costs every other project.
+        console.log(
+          `${cannotRead} Leave the login in place: fix the passkey as above, then run setup-ci again.`,
+        );
+        return 1;
+      }
     }
     console.log(
       `${cannotRead} ${CHECK_SDF_LOGIN} If it is for this project's account and the role this project's SDF certificate maps to, reuse it: write {"defaultAuthId": "${AUTH_ID}"} to ${projectJsonPath}. Otherwise: ${REPLACE_SDF_LOGIN}`,
@@ -501,7 +502,7 @@ async function reuseOrRefuseStoredSdfLogin(
     return 1;
   }
   console.log(
-    `\nReusing the SDF login the SuiteCloud CLI already holds under the auth id ${AUTH_ID}: same account, role ${stored.role}. If this project's SDF certificate maps to another role, replace the login. ${REPLACE_SDF_LOGIN}\n`,
+    `\nReusing the SDF login (auth id ${AUTH_ID}) the SuiteCloud CLI already holds: same account, role ${stored.role}. If this project's SDF certificate maps to another role, replace the login. See "Troubleshooting" in the README.\n`,
   );
   console.log(CI_NOTES);
   return 0;

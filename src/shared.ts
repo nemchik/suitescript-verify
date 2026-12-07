@@ -109,8 +109,8 @@ const canBecomeSummaryLine = (partial: string) => {
 /**
  * Runs the project's SuiteCloud CLI from the SDF project folder, showing its
  * output as it comes (unless `quiet`) and returning its status with the end of that output.
- * `raw` implies `quiet` and also returns that output with the account lines
- * intact, for a caller that compares them and prints none of them.
+ * `keepUnscrubbed` implies `quiet` and also returns that output as `unscrubbed`,
+ * account lines intact, for a caller that compares them and prints none of them.
  * The package never sets SUITECLOUD_CLI_ACCEPT_LICENSE (ADR 0001): the child
  * gets the parent's environment plus the passkey, nothing about the license.
  */
@@ -118,9 +118,12 @@ export function suitecloud(
   project: string,
   config: Config,
   args: string[],
-  { quiet = false, raw = false }: { quiet?: boolean; raw?: boolean } = {},
-): Promise<{ output: string; raw?: string; status: number }> {
-  const silent = quiet || raw;
+  {
+    quiet = false,
+    keepUnscrubbed = false,
+  }: { quiet?: boolean; keepUnscrubbed?: boolean } = {},
+): Promise<{ output: string; unscrubbed?: string; status: number }> {
+  const silent = quiet || keepUnscrubbed;
   const env: NodeJS.ProcessEnv = { ...process.env, ...config.values };
   // Hand the passkey to the CLI for this child process only.
   if (env.SUITESCRIPT_VERIFY_PASSKEY) {
@@ -141,7 +144,8 @@ export function suitecloud(
       const emit = (text: string, line: string) => {
         if (!silent) to.write(text);
         output = (output + text).slice(-OUTPUT_KEPT);
-        if (raw) unscrubbed = (unscrubbed + line).slice(-OUTPUT_KEPT);
+        if (keepUnscrubbed)
+          unscrubbed = (unscrubbed + line).slice(-OUTPUT_KEPT);
       };
       return {
         end: () => {
@@ -167,7 +171,7 @@ export function suitecloud(
     const err = tee(process.stderr);
     child.stdout?.on("data", out.write);
     child.stderr?.on("data", err.write);
-    const result = () => (raw ? { output, raw: unscrubbed } : { output });
+    const result = () => (keepUnscrubbed ? { output, unscrubbed } : { output });
     child.on("error", () => done({ ...result(), status: 1 }));
     child.on("close", (code) => {
       out.end();

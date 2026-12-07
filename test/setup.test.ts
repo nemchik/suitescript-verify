@@ -722,6 +722,12 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.match(result.stdout, /Reusing the SDF login/);
     assert.match(result.stdout, /role Administrator/);
     assert.match(result.stdout, /SUITESCRIPT_VERIFY_SDF_CERTIFICATE_ID/);
+    // A reuse that passed points to the README for a wrong role; it never invites removing a login that may be fine.
+    assert.match(
+      result.stdout,
+      /replace the login\. See "Troubleshooting" in the README/,
+    );
+    assert.doesNotMatch(result.stdout, /--remove/);
     // What --info printed stays out of the output.
     assert.doesNotMatch(result.all, /Stored Company/);
     assert.deepEqual(p.commands(), ["account:setup:ci", "account:manageauth"]);

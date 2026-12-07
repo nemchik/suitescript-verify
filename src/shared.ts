@@ -109,6 +109,8 @@ const canBecomeSummaryLine = (partial: string) => {
 /**
  * Runs the project's SuiteCloud CLI from the SDF project folder, showing its
  * output as it comes (unless `quiet`) and returning its status with the end of that output.
+ * `unscrubbed` (with `quiet` only) returns the account lines intact, for a
+ * caller that compares them and prints none of them.
  * The package never sets SUITECLOUD_CLI_ACCEPT_LICENSE (ADR 0001): the child
  * gets the parent's environment plus the passkey, nothing about the license.
  */
@@ -116,8 +118,12 @@ export function suitecloud(
   project: string,
   config: Config,
   args: string[],
-  { quiet = false }: { quiet?: boolean } = {},
+  {
+    quiet = false,
+    unscrubbed = false,
+  }: { quiet?: boolean; unscrubbed?: boolean } = {},
 ): Promise<{ output: string; status: number }> {
+  const keepAccount = quiet && unscrubbed;
   const env: NodeJS.ProcessEnv = { ...process.env, ...config.values };
   // Hand the passkey to the CLI for this child process only.
   if (env.SUITESCRIPT_VERIFY_PASSKEY) {
@@ -134,13 +140,13 @@ export function suitecloud(
     // Output is cleaned a line at a time: a chunk may end mid-line.
     const tee = (to: NodeJS.WriteStream) => {
       let held = "";
-      const emit = (text: string) => {
+      const emit = (text: string, raw: string) => {
         if (!quiet) to.write(text);
-        output = (output + text).slice(-OUTPUT_KEPT);
+        output = (output + (keepAccount ? raw : text)).slice(-OUTPUT_KEPT);
       };
       return {
         end: () => {
-          if (held) emit(scrubSummaryLine(held));
+          if (held) emit(scrubSummaryLine(held), held);
           held = "";
         },
         write: (chunk: Buffer) => {
@@ -153,7 +159,7 @@ export function suitecloud(
           }
           for (const line of lines) {
             const body = line.replace(/\r?\n$/, "");
-            emit(scrubSummaryLine(body) + line.slice(body.length));
+            emit(scrubSummaryLine(body) + line.slice(body.length), line);
           }
         },
       };

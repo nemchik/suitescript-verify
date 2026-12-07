@@ -421,8 +421,8 @@ async function reuseSdfLogin(config: Config, account: string): Promise<number> {
     process.cwd(),
     config,
     ["account:manageauth", "--info", AUTH_ID],
-    // Its output names the account; keep it off the screen.
-    { quiet: true },
+    // Its output names the account: keep it off the screen, but intact to compare.
+    { quiet: true, unscrubbed: true },
   );
   const stored = info.status === 0 ? parseSdfLogin(info.output) : undefined;
   if (stored && stored.account.toUpperCase() !== account.toUpperCase()) {

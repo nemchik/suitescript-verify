@@ -722,6 +722,33 @@ describe("setup-ci finds the SDF login already registered", () => {
     });
   });
 
+  it("leaves a project.json that is not JSON alone and says to fix it", () => {
+    const p = project();
+    write(p.dir, "verification/sdf/project.json", "{ hand-edited, broken");
+    const result = setupCi(p, {
+      FAKE_SUITECLOUD_FAILS: inUse,
+      FAKE_SUITECLOUD_INFO: info(typed.account),
+    });
+    assert.equal(result.status, 1, result.all);
+    assert.match(result.stdout, /project\.json is not a JSON object/);
+    assert.equal(readFileSync(projectJson(p), "utf8"), "{ hand-edited, broken");
+  });
+
+  it("shows the CLI's own error, account lines hidden, when --info fails for a reason it does not know", () => {
+    const p = project();
+    const result = setupCi(p, {
+      FAKE_SUITECLOUD_FAILS: JSON.stringify({
+        ...JSON.parse(inUse),
+        "account:manageauth":
+          "Something unexpected went wrong.\nAccount ID: 9999999_SB1",
+      }),
+    });
+    assert.equal(result.status, 1, result.all);
+    assert.match(result.stdout, /Something unexpected went wrong\./);
+    assert.match(result.stdout, /could not read/);
+    assert.doesNotMatch(result.all, /9999999/);
+  });
+
   /** The remove-and-register advice, warning that other projects share the login. */
   const removeAdvice = (stdout: string) => {
     assert.match(stdout, /every project on this machine/i);

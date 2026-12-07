@@ -182,7 +182,7 @@ export function runChecks(
     "The SuiteCloud SDK jar is downloaded",
     jarName !== "" && existsSync(join(sdkRoot, "cli", jarName)),
     "maintainer",
-    `The CLI's postinstall downloads the jar. Most likely it did not run: npm 12 blocks it until you approve its install script. In your project, run ${rerunCliScriptSteps} Read and accept Oracle's license yourself when it asks. This package never accepts it. After upgrading the CLI, approve and rebuild again. A headless machine needs a desktop install, or the maintainer to accept the license first.`,
+    `The CLI's postinstall downloads the jar, and most likely it was skipped: npm 12.2.3 skipped it until its install script was approved, and an install with --ignore-scripts skips it too. In your project, run ${rerunCliScriptSteps} Read and accept Oracle's license yourself when it asks. This package never accepts it. If a CLI upgrade skipped it, approve and rebuild again. A headless machine needs a desktop install, or the maintainer to accept the license first.`,
   );
 
   add(

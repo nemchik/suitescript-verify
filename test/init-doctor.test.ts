@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
-import { installCliHint } from "./fixtures/hints.ts";
+import { installCliHint, rerunCliHint } from "./fixtures/hints.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -525,16 +525,9 @@ describe("doctor: Java, the SuiteCloud SDK and the login", () => {
     const missing = withHome(project, []);
     assert.match(line(missing, jar) ?? "", /^FAIL /);
     assert.match(missing, /accept Oracle's license yourself|license/i);
-    // npm 12 blocks the postinstall until the person approves it; on any
-    // npm, a rebuild runs it.
-    assert.match(
-      missing,
-      /npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
-    );
-    assert.match(
-      missing,
-      /On an npm without the install-scripts command, run npm rebuild @oracle\/suitecloud-cli alone\./,
-    );
+    // The postinstall was skipped: unapproved on npm 12, or --ignore-scripts.
+    assert.match(missing, /--ignore-scripts/);
+    assert.match(missing, rerunCliHint);
     assert.doesNotMatch(missing, /postinstall\.js/);
     const there = withHome(project, [".suitecloud-sdk/cli/cli-9.9.9.jar"]);
     assert.match(line(there, jar) ?? "", /^ok /);

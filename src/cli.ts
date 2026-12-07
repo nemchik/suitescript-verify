@@ -353,7 +353,7 @@ const CANNOT_DECRYPT = /passkey cannot decrypt the credentials file/i;
 const SUITECLOUD_HINTS: [RegExp, string][] = [
   [
     CANNOT_DECRYPT,
-    "The SuiteCloud CLI most likely keeps this machine's SDF logins in one file under one passkey (unverified), and this project's passkey cannot decrypt it: it was probably registered with another passkey, usually another project's on this machine, and every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. See \"Troubleshooting\" in the README.",
+    "The SuiteCloud CLI keeps this machine's SDF login in one file under one passkey, and this project's passkey cannot decrypt it: it was most likely registered with another passkey, usually another project's on this machine, and every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. See \"Troubleshooting\" in the README.",
   ],
   [
     /'Bulk Manage Roles' permission/i,
@@ -452,8 +452,8 @@ function useStoredSdfLogin(file: string): boolean {
 
 /**
  * `account:setup:ci` refused {@link AUTH_ID} because it already holds an auth
- * id by that name. Runs have shown that for the same account and role; for
- * another account or role it is unverified (README, "Troubleshooting").
+ * id by that name. At NetSuite 2026.2 it refuses on the name alone, before it
+ * logs in, whatever the account, role or certificate (README, "Troubleshooting").
  * Another project on this machine may have registered the SDF login: reuse it
  * when it is for this project's account, and otherwise refuse with what was found.
  */

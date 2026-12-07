@@ -339,21 +339,21 @@ const AUTH_ID = "suitescript-verify";
 /** What `account:setup:ci` says when it already holds an auth id by that name. */
 const AUTH_ID_IN_USE = /authentication ID is already in use/i;
 
-/** How a person runs a SuiteCloud CLI command against the machine's SDF logins. */
+/** How a person runs a SuiteCloud CLI command against the machine's SDF login. */
 const WITH_PASSKEY =
   "with SUITECLOUD_CI_PASSKEY set to this project's passkey (SUITESCRIPT_VERIFY_PASSKEY)";
 
 /** How to replace the stored SDF login, and what that costs the other projects. */
 const REPLACE_SDF_LOGIN = `Every project on this machine deploys with that login, so removing it affects them all: they deploy with whatever this project registers next. To replace it, run npx suitecloud account:manageauth --remove ${AUTH_ID} ${WITH_PASSKEY}, then run suitescript-verify setup-ci (or setup) again. See "Troubleshooting" in the README.`;
 
-/** What the SuiteCloud CLI says when this project's passkey cannot decrypt the machine's SDF logins. */
+/** What the SuiteCloud CLI says when this project's passkey cannot decrypt the machine's SDF login. */
 const CANNOT_DECRYPT = /passkey cannot decrypt the credentials file/i;
 
 /** A fix to print when the SuiteCloud CLI's output shows a failure with a known cause. */
 const SUITECLOUD_HINTS: [RegExp, string][] = [
   [
     CANNOT_DECRYPT,
-    "The SuiteCloud CLI keeps this machine's SDF login in one file under one passkey, and this project's passkey cannot decrypt it: it was most likely registered with another passkey, usually another project's on this machine, and every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. See \"Troubleshooting\" in the README.",
+    "The SuiteCloud CLI keeps this machine's SDF login in one file under one passkey (seen with setup-ci; for deploy this is unverified), and this project's passkey cannot decrypt it: it was most likely registered with another passkey, usually another project's on this machine, and every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. See \"Troubleshooting\" in the README.",
   ],
   [
     /'Bulk Manage Roles' permission/i,
@@ -452,8 +452,9 @@ function useStoredSdfLogin(file: string): boolean {
 
 /**
  * `account:setup:ci` refused {@link AUTH_ID} because it already holds an auth
- * id by that name. At NetSuite 2026.2 it refuses on the name alone, before it
- * logs in, whatever the account, role or certificate (README, "Troubleshooting").
+ * id by that name. At NetSuite 2026.2 with SuiteCloud CLI 4.1.1 it refused on
+ * the name alone, before logging in, for the same account, another role and
+ * another account (README, "Troubleshooting").
  * Another project on this machine may have registered the SDF login: reuse it
  * when it is for this project's account, and otherwise refuse with what was found.
  */

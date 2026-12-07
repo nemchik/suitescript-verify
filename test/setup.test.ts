@@ -233,7 +233,7 @@ const filesUnder = (dir: string) =>
 const localEnv = (p: Project) =>
   readFileSync(join(p.dir, "verification", ".env.local"), "utf8");
 
-/** What the SuiteCloud CLI says when the passkey cannot decrypt the machine's SDF logins. */
+/** What the SuiteCloud CLI says when the passkey cannot decrypt the machine's SDF login. */
 const cannotDecrypt =
   "The current passkey cannot decrypt the credentials file credentials_ci.p12. Try deleting the file and setting up your account again.";
 
@@ -575,7 +575,7 @@ describe("setup", () => {
     );
   });
 
-  it("says the machine's SDF logins use another passkey when the deploy cannot decrypt them", {
+  it("says the machine's SDF login uses another passkey when the deploy cannot decrypt it", {
     skip: !hasOpenssl ? "needs openssl" : needsJava,
   }, () => {
     const p = project();
@@ -839,7 +839,7 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.equal(existsSync(projectJson(p)), false);
   });
 
-  it("says to fix the passkey, not to replace the login, when --info cannot decrypt the SDF logins", () => {
+  it("says to fix the passkey, not to replace the login, when --info cannot decrypt the SDF login", () => {
     const p = project();
     const result = setupCi(p, {
       FAKE_SUITECLOUD_FAILS: JSON.stringify({
@@ -856,7 +856,7 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.equal(existsSync(projectJson(p)), false);
   });
 
-  it("says the machine's SDF logins use another passkey when the CLI cannot decrypt them", () => {
+  it("says the machine's SDF login uses another passkey when the CLI cannot decrypt it", () => {
     const p = project();
     const result = setupCi(p, {
       FAKE_SUITECLOUD_FAILS: JSON.stringify({

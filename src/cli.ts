@@ -353,7 +353,7 @@ const CANNOT_DECRYPT = /passkey cannot decrypt the credentials file/i;
 const SUITECLOUD_HINTS: [RegExp, string][] = [
   [
     CANNOT_DECRYPT,
-    "The SuiteCloud CLI keeps this machine's SDF logins in one file under one passkey, and this project's passkey cannot decrypt it: it was most likely registered with another passkey, usually another project's on this machine, and every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. See \"Troubleshooting\" in the README.",
+    "The SuiteCloud CLI most likely keeps this machine's SDF logins in one file under one passkey (unverified), and this project's passkey cannot decrypt it: it was probably registered with another passkey, usually another project's on this machine, and every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. See \"Troubleshooting\" in the README.",
   ],
   [
     /'Bulk Manage Roles' permission/i,
@@ -430,6 +430,9 @@ function readSdfProject(file: string): Record<string, unknown> | undefined {
   }
 }
 
+/** How each refusal names the login the SuiteCloud CLI already holds. */
+const HOLDS_SDF_LOGIN = `The SuiteCloud CLI already holds an SDF login (auth id ${AUTH_ID})`;
+
 /** How a person checks which account and role the stored SDF login is for. */
 const CHECK_SDF_LOGIN = `Check with npx suitecloud account:manageauth --info ${AUTH_ID}, ${WITH_PASSKEY}.`;
 
@@ -470,14 +473,14 @@ async function reuseOrRefuseStoredSdfLogin(
   if (stored && stored.account.toUpperCase() !== account.toUpperCase()) {
     // Never the other account's id: only that it differs.
     console.log(
-      `\nThe SuiteCloud CLI already holds an SDF login (auth id ${AUTH_ID}) for a different account, role ${stored.role}. ${CHECK_SDF_LOGIN} ${REPLACE_SDF_LOGIN}`,
+      `\n${HOLDS_SDF_LOGIN} for a different account, role ${stored.role}. ${CHECK_SDF_LOGIN} ${REPLACE_SDF_LOGIN}`,
     );
     return 1;
   }
   const file = join(config.sdfDir, "project.json");
   const projectJsonPath = relative(process.cwd(), file) || file;
   if (!stored) {
-    const cannotRead = `\nThe SuiteCloud CLI already holds an SDF login (auth id ${AUTH_ID}), and setup-ci could not read which account and role it is for.`;
+    const cannotRead = `\n${HOLDS_SDF_LOGIN}, and setup-ci could not read which account and role it is for.`;
     if (info.status !== 0) {
       // Its output can name the account on any line, so none of it is printed: only a hint it matches.
       console.log(

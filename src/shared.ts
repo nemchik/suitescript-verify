@@ -167,12 +167,12 @@ export function suitecloud(
     const err = tee(process.stderr);
     child.stdout?.on("data", out.write);
     child.stderr?.on("data", err.write);
-    const kept = () => (raw ? { output, raw: unscrubbed } : { output });
-    child.on("error", () => done({ ...kept(), status: 1 }));
+    const result = () => (raw ? { output, raw: unscrubbed } : { output });
+    child.on("error", () => done({ ...result(), status: 1 }));
     child.on("close", (code) => {
       out.end();
       err.end();
-      done({ ...kept(), status: code ?? 1 });
+      done({ ...result(), status: code ?? 1 });
     });
   });
 }

@@ -233,6 +233,10 @@ const filesUnder = (dir: string) =>
 const localEnv = (p: Project) =>
   readFileSync(join(p.dir, "verification", ".env.local"), "utf8");
 
+/** What the SuiteCloud CLI says when the passkey cannot decrypt the machine's SDF logins. */
+const cannotDecrypt =
+  "The current passkey cannot decrypt the credentials file credentials_ci.p12. Try deleting the file and setting up your account again.";
+
 describe("setup", () => {
   it("refuses without a terminal and changes nothing", () => {
     const p = project();
@@ -520,7 +524,7 @@ describe("setup", () => {
     );
   });
 
-  it("says how to check the auth id when setup-ci finds it in use but cannot read it, and removes nothing itself", {
+  it("says how to check the SDF login when setup-ci finds it in use but cannot read it, and removes nothing itself", {
     skip: !hasOpenssl ? "needs openssl" : needsJava,
   }, () => {
     const p = project();
@@ -580,8 +584,7 @@ describe("setup", () => {
       ["setup"],
       fakeTerminal(firstRun, {
         FAKE_SUITECLOUD_FAILS: JSON.stringify({
-          "project:deploy":
-            "The current passkey cannot decrypt the credentials file credentials_ci.p12. Try deleting the file and setting up your account again.",
+          "project:deploy": cannotDecrypt,
         }),
       }),
     );
@@ -675,10 +678,11 @@ describe("init offers setup", () => {
 });
 
 describe("setup-ci finds the SDF login already registered", () => {
-  const inUse = JSON.stringify({
+  const inUseFailure = {
     "account:setup:ci":
       "This authentication ID is already in use. Choose a different authentication ID for this account-role combination.",
-  });
+  };
+  const inUse = JSON.stringify(inUseFailure);
   /** What `account:manageauth --info` prints for a stored SDF login. */
   const info = (accountId: string) =>
     [
@@ -724,6 +728,8 @@ describe("setup-ci finds the SDF login already registered", () => {
   });
 
   it("reads the login when --info indents and colours its lines", () => {
+    // Defensive: no real run has shown --info indented or coloured (4.1.1 prints
+    // plain lines), but a colour change must not turn a reusable login unreadable.
     const p = project();
     const coloured = info(typed.account)
       .split("\n")
@@ -782,7 +788,7 @@ describe("setup-ci finds the SDF login already registered", () => {
     const p = project();
     const result = setupCi(p, {
       FAKE_SUITECLOUD_FAILS: JSON.stringify({
-        ...JSON.parse(inUse),
+        ...inUseFailure,
         "account:manageauth":
           "Something unexpected went wrong.\nAccount ID: 9999999_SB1",
       }),
@@ -821,20 +827,20 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.equal(existsSync(projectJson(p)), false);
   });
 
-  it("says how to check the login when --info fails, with the CLI's own cause", () => {
+  it("says to fix the passkey, not to replace the login, when --info cannot decrypt the SDF logins", () => {
     const p = project();
     const result = setupCi(p, {
       FAKE_SUITECLOUD_FAILS: JSON.stringify({
-        ...JSON.parse(inUse),
-        "account:manageauth":
-          "The current passkey cannot decrypt the credentials file credentials_ci.p12.",
+        ...inUseFailure,
+        "account:manageauth": cannotDecrypt,
       }),
     });
     assert.equal(result.status, 1, result.all);
     assert.match(result.stdout, /another passkey/);
     assert.match(result.stdout, /could not read/);
-    assert.match(result.stdout, /manageauth --info suitescript-verify/);
-    removeAdvice(result.stdout);
+    assert.match(result.stdout, /fix the passkey[^\n]*then run setup-ci again/);
+    // Removing the login needs the right passkey too, and would cost every other project.
+    assert.doesNotMatch(result.stdout, /--remove/);
     assert.equal(existsSync(projectJson(p)), false);
   });
 
@@ -842,8 +848,7 @@ describe("setup-ci finds the SDF login already registered", () => {
     const p = project();
     const result = setupCi(p, {
       FAKE_SUITECLOUD_FAILS: JSON.stringify({
-        "account:setup:ci":
-          "The current passkey cannot decrypt the credentials file credentials_ci.p12. Try deleting the file and setting up your account again.",
+        "account:setup:ci": cannotDecrypt,
       }),
     });
     assert.equal(result.status, 1, result.all);

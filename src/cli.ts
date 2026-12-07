@@ -347,14 +347,17 @@ const WITH_PASSKEY =
 const REPLACE_SDF_LOGIN = `Every project on this machine deploys with that login, so removing it affects them all: they deploy with whatever this project registers next. To replace it, run npx suitecloud account:manageauth --remove ${AUTH_ID} ${WITH_PASSKEY}, then run suitescript-verify setup-ci (or setup) again. See "Troubleshooting" in the README.`;
 
 /** A fix to print when the SuiteCloud CLI's output shows a failure with a known cause. */
+/** What the SuiteCloud CLI says when this project's passkey cannot decrypt the machine's SDF logins. */
+const CANNOT_DECRYPT = /passkey cannot decrypt the credentials file/i;
+
 const SUITECLOUD_HINTS: [RegExp, string][] = [
   [
-    /passkey cannot decrypt the credentials file/i,
+    CANNOT_DECRYPT,
     "The SuiteCloud CLI keeps this machine's SDF logins in one file under one passkey, and this project's passkey cannot decrypt it: it was most likely registered with another passkey, usually another project's on this machine, and every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. See \"Troubleshooting\" in the README.",
   ],
   [
     /'Bulk Manage Roles' permission/i,
-    "The SDF login's role needs Bulk Manage Roles (or Administrator) to deploy the runner's role, and setup-ci must have registered that role: the deploy runs as the role behind the auth id setup-ci saved. See \"Troubleshooting\" in the README.",
+    "The SDF login's role needs Bulk Manage Roles (or Administrator) to deploy the runner's role, and setup-ci must have registered that role: the deploy runs as the role of the SDF login setup-ci registered. See \"Troubleshooting\" in the README.",
   ],
 ];
 
@@ -396,7 +399,11 @@ interface SdfLogin {
   role: string;
 }
 
-/** Terminal colour and style codes, which a CLI may wrap around its labels. */
+/**
+ * Terminal colour and style codes, which a CLI may wrap around its labels.
+ * Built from the escape character's code, not a literal, because Biome's
+ * noControlCharactersInRegex flags a literal one; the escape is the point here.
+ */
 const ANSI_CODES = new RegExp(
   String.raw`${String.fromCharCode(27)}\[[0-9;]*m`,
   "g",
@@ -462,26 +469,34 @@ async function reuseOrRefuseStoredSdfLogin(
   if (stored && stored.account.toUpperCase() !== account.toUpperCase()) {
     // Never the other account's id: only that it differs.
     console.log(
-      `\nThe SuiteCloud CLI already holds the auth id ${AUTH_ID} for a different account, role ${stored.role}. ${CHECK_SDF_LOGIN} ${REPLACE_SDF_LOGIN}`,
+      `\nThe SuiteCloud CLI already holds an SDF login (auth id ${AUTH_ID}) for a different account, role ${stored.role}. ${CHECK_SDF_LOGIN} ${REPLACE_SDF_LOGIN}`,
     );
     return 1;
   }
   const file = join(config.sdfDir, "project.json");
-  const shown = relative(process.cwd(), file) || file;
+  const projectJsonPath = relative(process.cwd(), file) || file;
   if (!stored) {
+    const cannotRead = `\nThe SuiteCloud CLI already holds an SDF login (auth id ${AUTH_ID}), and setup-ci could not read which account and role it is for.`;
     if (info.status !== 0) {
       // Say why --info failed, in the CLI's words with the account lines hidden.
       console.log(`\naccount:manageauth --info said:\n${info.output.trim()}`);
       printHints(info.output);
     }
+    if (info.status !== 0 && CANNOT_DECRYPT.test(info.output)) {
+      // A wrong passkey: replacing the login needs the right one anyway, and costs every other project.
+      console.log(
+        `${cannotRead} Leave the login in place: fix the passkey as above, then run setup-ci again.`,
+      );
+      return 1;
+    }
     console.log(
-      `\nThe SuiteCloud CLI already holds the auth id ${AUTH_ID}, and setup-ci could not read which account and role it is for. ${CHECK_SDF_LOGIN} If it is for this project's account and the role this project's SDF certificate maps to, reuse it: write {"defaultAuthId": "${AUTH_ID}"} to ${shown}. Otherwise: ${REPLACE_SDF_LOGIN}`,
+      `${cannotRead} ${CHECK_SDF_LOGIN} If it is for this project's account and the role this project's SDF certificate maps to, reuse it: write {"defaultAuthId": "${AUTH_ID}"} to ${projectJsonPath}. Otherwise: ${REPLACE_SDF_LOGIN}`,
     );
     return 1;
   }
   if (!useStoredSdfLogin(file)) {
     console.log(
-      `\nThe SDF login under the auth id ${AUTH_ID} is for this account, but ${shown} is not a JSON object, so setup-ci left it alone. Fix it, or delete it, then run setup-ci again.`,
+      `\nThe SDF login under the auth id ${AUTH_ID} is for this account, but ${projectJsonPath} is not a JSON object, so setup-ci left it alone. Fix it, or delete it, then run setup-ci again.`,
     );
     return 1;
   }

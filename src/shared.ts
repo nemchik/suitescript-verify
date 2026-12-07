@@ -2,8 +2,9 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { installCliSteps } from "./cli-install.ts";
 import { type Config, resultsDirGuidance, resultsDirKey } from "./config.ts";
-import { cliPostinstallApproval, isSandboxAccount, names } from "./doctor.ts";
+import { isSandboxAccount, names } from "./doctor.ts";
 import { applyEnvUpdate, planEnvUpdate } from "./envfile.ts";
 
 /** A refusal or mistake to report to the person; the message holds no secret. */
@@ -51,7 +52,7 @@ function suitecloudEntry(project: string): string {
   );
   if (!existsSync(entry)) {
     throw new UsageError(
-      `Install @oracle/suitecloud-cli in this project with npm install --save-dev @oracle/suitecloud-cli, then approve its install script: ${cliPostinstallApproval}. Accept Oracle's license yourself.`,
+      `Install the SuiteCloud CLI in this project: ${installCliSteps} Accept Oracle's license yourself.`,
     );
   }
   return entry;

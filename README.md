@@ -133,7 +133,7 @@ suitescript-verify setup   # the guided setup, at your own terminal
 
 Install the SuiteCloud CLI and gitignore `verification/.env.local` first (steps 2 and 3 below). Then `setup` walks through the rest in order. It skips each step `doctor` already passes, so after a failure you fix the cause and run it again, and it picks up where it stopped. It refuses to run without a terminal, so an agent never handles a credential or a typed confirmation, and it needs the folders `init` creates.
 
-1. **SuiteCloud CLI and Java.** If `doctor`'s CLI or Java check fails, `setup` prints the fix and stops. Installing the CLI and accepting Oracle's license stay yours.
+1. **SuiteCloud CLI and Java.** If `doctor`'s CLI or Java check fails, `setup` prints the fix and stops. Installing the CLI, approving its install script and accepting Oracle's license stay yours (step 2 under [Doing it by hand](#doing-it-by-hand)).
 2. **Certificate pairs.** It generates the missing pairs as `certificate` does and saves their key paths (`setup --keys-dir <path>` moves them).
 3. **The sandbox checklist.** It prints the one-trip checklist (the integration record's flags and scopes, the role's name and id to assign to yourself, which public certificate file goes to which mapping, with its path, and the one-time browser login) and waits for Enter. Step 5 under [Doing it by hand](#doing-it-by-hand) explains each item. It is not skipped when step 2 generated a pair, since a new pair needs a new mapping.
 4. **Account, client id and certificate ids.** It asks for each without echoing it (the terminal is in raw mode, so nothing typed appears on screen or in a terminal log) and writes it to `verification/.env.local` only, never printing it. Press Enter to keep a value that is already set, or type a new one to replace it. When step 2 generated a pair, this step is not skipped and asks for that pair's new certificate id, with no value to keep. An account that is not a sandbox (`digits_SBn`) is asked again.
@@ -158,9 +158,9 @@ Install the SuiteCloud CLI and gitignore `verification/.env.local` first (steps 
     npm rebuild @oracle/suitecloud-cli
     ```
 
-    - The CLI's postinstall shows the license and downloads the SuiteCloud SDK jar. npm 12 blocks it until you approve it, and approving is yours, like the license: approve this package only, never every package's scripts. `npm rebuild` then runs it.
-    - npm 11 runs it during the install and warns; approve anyway, which clears the warning and readies the project for npm 12. An npm with no `install-scripts` command already ran it: skip the last two commands.
-    - The approval names the installed version, so after upgrading the CLI, approve and rebuild again.
+    - The CLI's postinstall shows the license and downloads the SuiteCloud SDK jar. npm 12.2.3 skipped it until it was approved. Approving is yours, like the license: approve this package only, never every package's scripts. `npm rebuild` then runs it.
+    - npm 11.19.1 warned that the script is not covered by `allowScripts`; whether it still ran the script is **unverified** (npm 11's documentation says it does). Approving there too readies the project for npm 12. On an npm with no `install-scripts` command, skip the last two commands; that it ran the script during the install is **unverified**.
+    - npm's documentation says the approval names the installed version (**unverified** here), so after upgrading the CLI, approve and rebuild again.
     - On a desktop machine the postinstall opens the license. A headless machine needs the maintainer to accept it first, or an install with `--ignore-scripts` (see [Troubleshooting](#the-suitecloud-cli-postinstall-exits-3)).
 3. **Gitignore `verification/.env.local`** before saving any value: it holds credentials.
 4. **Create the certificate pairs.** `suitescript-verify certificate` generates both key pairs outside the project with `openssl` (`--keys-dir`, default `~/.suitescript-verify`; `--only runner|sdf`; `--overwrite` or `--keep`).
@@ -663,7 +663,7 @@ A refresh clears the token mappings and, presumably, the deployed runner. Redo t
 
 ### npm says install scripts were blocked or are not covered by `allowScripts`
 
-npm 12 prints `1 package had install scripts blocked because they are not covered by allowScripts`, and npm 11 `1 package has install scripts not yet covered by allowScripts`, naming `@oracle/suitecloud-cli`. npm 12.2.3 skipped the CLI's postinstall until it was approved, so no license was shown. The postinstall downloads the SDK jar, so on a machine without the jar in `~/.suitecloud-sdk/cli`, `doctor`'s "The SuiteCloud SDK jar is downloaded" should fail; that is **unverified**, since the run had the jar already. The maintainer approves it and runs it, as step 2 of [Doing it by hand](#doing-it-by-hand) shows: `npm install-scripts approve @oracle/suitecloud-cli`, then `npm rebuild @oracle/suitecloud-cli`. The approval names the installed version, so an upgraded CLI is blocked again until you approve it again.
+npm 12 prints `1 package had install scripts blocked because they are not covered by allowScripts`, and npm 11 `1 package has install scripts not yet covered by allowScripts`, naming `@oracle/suitecloud-cli`. npm 12.2.3 skipped the CLI's postinstall until it was approved, so no license was shown. The postinstall downloads the SDK jar, so on a machine without the jar in `~/.suitecloud-sdk/cli`, `doctor`'s "The SuiteCloud SDK jar is downloaded" should fail; that is **unverified**, since the run had the jar already. The maintainer approves it and runs it, as step 2 of [Doing it by hand](#doing-it-by-hand) shows: `npm install-scripts approve @oracle/suitecloud-cli`, then `npm rebuild @oracle/suitecloud-cli`. npm's documentation says the approval names the installed version (**unverified** here), so an upgraded CLI is blocked again until you approve it again.
 
 ### The SuiteCloud CLI postinstall exits 3
 

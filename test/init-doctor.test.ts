@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { installCliHint } from "./fixtures/hints.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -235,11 +236,7 @@ describe("init", () => {
   it("prints a to-do list for the person", () => {
     const out = cli(["init", ...suggested], empty()).stdout;
     assert.match(out, /To do/);
-    assert.match(out, /@oracle\/suitecloud-cli/);
-    assert.match(
-      out,
-      /approve its install script: npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
-    );
+    assert.match(out, installCliHint);
     assert.match(out, /license/i);
     assert.match(out, /\.env\.local/);
     assert.match(out, /doctor/);
@@ -516,18 +513,28 @@ describe("doctor: Java, the SuiteCloud SDK and the login", () => {
     return cli(["doctor"], project, { HOME: home, USERPROFILE: home }).stdout;
   };
 
+  it("says how to install the SuiteCloud CLI when it is missing", () => {
+    const out = cli(["doctor"], empty()).stdout;
+    assert.match(line(out, /SuiteCloud CLI/) ?? "", /^FAIL /);
+    assert.match(out, installCliHint);
+  });
+
   it("checks the SDK jar the installed CLI names is downloaded", () => {
     const project = withCli(empty());
     sdk(project);
     const missing = withHome(project, []);
     assert.match(line(missing, jar) ?? "", /^FAIL /);
     assert.match(missing, /accept Oracle's license yourself|license/i);
-    // npm 12 blocks the postinstall until the person approves it.
+    // npm 12 blocks the postinstall until the person approves it; on any
+    // npm, a rebuild runs it.
     assert.match(
       missing,
-      /npm install-scripts approve @oracle\/suitecloud-cli/,
+      /npm install-scripts approve @oracle\/suitecloud-cli, then npm rebuild @oracle\/suitecloud-cli/,
     );
-    assert.match(missing, /npm rebuild @oracle\/suitecloud-cli/);
+    assert.match(
+      missing,
+      /On an npm without the install-scripts command, run npm rebuild @oracle\/suitecloud-cli alone\./,
+    );
     assert.doesNotMatch(missing, /postinstall\.js/);
     const there = withHome(project, [".suitecloud-sdk/cli/cli-9.9.9.jar"]);
     assert.match(line(there, jar) ?? "", /^ok /);

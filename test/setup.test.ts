@@ -571,6 +571,25 @@ describe("setup", () => {
     );
   });
 
+  it("says the machine's SDF logins use another passkey when the deploy cannot decrypt them", {
+    skip: !hasOpenssl ? "needs openssl" : needsJava,
+  }, () => {
+    const p = project();
+    const result = cli(
+      p,
+      ["setup"],
+      fakeTerminal(firstRun, {
+        FAKE_SUITECLOUD_FAILS: JSON.stringify({
+          "project:deploy":
+            "The current passkey cannot decrypt the credentials file credentials_ci.p12. Try deleting the file and setting up your account again.",
+        }),
+      }),
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /another passkey/);
+    assert.match(result.stdout, /Do not delete the credentials file/);
+  });
+
   it("stops with the fix when the SuiteCloud CLI is not installed, before anything else", () => {
     const p = project();
     rmSync(join(p.dir, "node_modules"), { force: true, recursive: true });
@@ -704,6 +723,31 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.deepEqual(p.commands(), ["account:setup:ci", "account:manageauth"]);
   });
 
+  it("reads the login when --info indents and colours its lines", () => {
+    const p = project();
+    const coloured = info(typed.account)
+      .split("\n")
+      .map((line) => `  \u001b[1m${line.replace(": ", ":\u001b[22m ")}`)
+      .join("\n");
+    const result = setupCi(p, {
+      FAKE_SUITECLOUD_FAILS: inUse,
+      FAKE_SUITECLOUD_INFO: coloured,
+    });
+    assert.equal(result.status, 0, result.all);
+    assert.match(result.stdout, /role Administrator\./);
+    assert.deepEqual(JSON.parse(readFileSync(projectJson(p), "utf8")), {
+      defaultAuthId: "suitescript-verify",
+    });
+  });
+
+  it("stops with the missing settings, and no stack trace, when none are set", () => {
+    const p = project();
+    const result = cli(p, ["setup-ci"]);
+    assert.equal(result.status, 1, result.all);
+    assert.match(result.stderr, /Missing SUITESCRIPT_VERIFY_ACCOUNT/);
+    assert.doesNotMatch(result.all, /UsageError|\n\s+at /);
+  });
+
   it("keeps the rest of an existing project.json when it reuses the login", () => {
     const p = project();
     write(
@@ -768,6 +812,10 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.equal(result.status, 1, result.all);
     assert.match(result.stdout, /a different account/);
     assert.match(result.stdout, /role Administrator/);
+    assert.match(
+      result.stdout,
+      /a different account[^\n]*manageauth --info suitescript-verify[^\n]*passkey/,
+    );
     removeAdvice(result.stdout);
     assert.doesNotMatch(result.all, /9999999/);
     assert.equal(existsSync(projectJson(p)), false);

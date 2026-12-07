@@ -38,7 +38,6 @@ import {
   positionals,
   requireSandbox,
   saveEnv,
-  scrubSummaryLine,
   suitecloud,
   UsageError,
 } from "./shared.ts";
@@ -397,10 +396,17 @@ interface SdfLogin {
   role: string;
 }
 
+/** Terminal colour and style codes, which a CLI may wrap around its labels. */
+const ANSI_CODES = new RegExp(
+  String.raw`${String.fromCharCode(27)}\[[0-9;]*m`,
+  "g",
+);
+
 /** Reads `account:manageauth --info`'s text; undefined unless it names both the account and the role. */
 function parseSdfLogin(output: string): SdfLogin | undefined {
-  const account = /^Account ID:[ \t]*(\S+)/m.exec(output)?.[1];
-  const role = /^Role:[ \t]*(.+?)\s*$/m.exec(output)?.[1];
+  const plain = output.replace(ANSI_CODES, "");
+  const account = /^[ \t]*Account ID:[ \t]*(\S+)/m.exec(plain)?.[1];
+  const role = /^[ \t]*Role:[ \t]*(.+?)\s*$/m.exec(plain)?.[1];
   return account && role ? { account, role } : undefined;
 }
 
@@ -417,28 +423,46 @@ function readSdfProject(file: string): Record<string, unknown> | undefined {
   }
 }
 
+/** How a person checks which account and role the stored SDF login is for. */
+const CHECK_SDF_LOGIN = `Check with npx suitecloud account:manageauth --info ${AUTH_ID}, ${WITH_PASSKEY}.`;
+
 /**
- * `account:setup:ci` refuses any auth id it already holds, whatever its
- * account or role. Another project on this machine may have registered the
- * SDF login: reuse it when it is for this project's account, and otherwise
- * refuse with what was found.
+ * Points this project's SDF project at the stored SDF login, keeping the rest
+ * of `project.json`. False, with the file left alone, when it is not a JSON object.
  */
-async function settleStoredSdfLogin(
+function useStoredSdfLogin(file: string): boolean {
+  const project = readSdfProject(file);
+  if (!project) return false;
+  writeFileSync(
+    file,
+    `${JSON.stringify({ ...project, defaultAuthId: AUTH_ID }, null, 2)}\n`,
+  );
+  return true;
+}
+
+/**
+ * `account:setup:ci` refused {@link AUTH_ID} because it already holds an auth
+ * id by that name. Runs have shown that for the same account and role; for
+ * another account or role it is unverified (README, "Troubleshooting").
+ * Another project on this machine may have registered the SDF login: reuse it
+ * when it is for this project's account, and otherwise refuse with what was found.
+ */
+async function reuseOrRefuseStoredSdfLogin(
   config: Config,
   account: string,
 ): Promise<number> {
+  // Its output names the account: keep it off the screen, but intact to compare.
   const info = await suitecloud(
     process.cwd(),
     config,
     ["account:manageauth", "--info", AUTH_ID],
-    // Its output names the account: keep it off the screen, but intact to compare.
-    { quiet: true, unscrubbed: true },
+    { raw: true },
   );
-  const stored = info.status === 0 ? parseSdfLogin(info.output) : undefined;
+  const stored = info.status === 0 ? parseSdfLogin(info.raw ?? "") : undefined;
   if (stored && stored.account.toUpperCase() !== account.toUpperCase()) {
     // Never the other account's id: only that it differs.
     console.log(
-      `\nThe SuiteCloud CLI already holds the auth id ${AUTH_ID} for a different account, role ${stored.role}. ${REPLACE_SDF_LOGIN}`,
+      `\nThe SuiteCloud CLI already holds the auth id ${AUTH_ID} for a different account, role ${stored.role}. ${CHECK_SDF_LOGIN} ${REPLACE_SDF_LOGIN}`,
     );
     return 1;
   }
@@ -447,26 +471,20 @@ async function settleStoredSdfLogin(
   if (!stored) {
     if (info.status !== 0) {
       // Say why --info failed, in the CLI's words with the account lines hidden.
-      const said = info.output.split(/\r?\n/).map(scrubSummaryLine).join("\n");
-      console.log(`\naccount:manageauth --info said:\n${said.trim()}`);
+      console.log(`\naccount:manageauth --info said:\n${info.output.trim()}`);
       printHints(info.output);
     }
     console.log(
-      `\nThe SuiteCloud CLI already holds the auth id ${AUTH_ID}, and setup-ci could not read which account and role it is for. Check with npx suitecloud account:manageauth --info ${AUTH_ID}, ${WITH_PASSKEY}. If it is for this project's account and the role this project's SDF certificate maps to, reuse it: write {"defaultAuthId": "${AUTH_ID}"} to ${shown}. Otherwise: ${REPLACE_SDF_LOGIN}`,
+      `\nThe SuiteCloud CLI already holds the auth id ${AUTH_ID}, and setup-ci could not read which account and role it is for. ${CHECK_SDF_LOGIN} If it is for this project's account and the role this project's SDF certificate maps to, reuse it: write {"defaultAuthId": "${AUTH_ID}"} to ${shown}. Otherwise: ${REPLACE_SDF_LOGIN}`,
     );
     return 1;
   }
-  const project = readSdfProject(file);
-  if (!project) {
+  if (!useStoredSdfLogin(file)) {
     console.log(
       `\nThe SDF login under the auth id ${AUTH_ID} is for this account, but ${shown} is not a JSON object, so setup-ci left it alone. Fix it, or delete it, then run setup-ci again.`,
     );
     return 1;
   }
-  writeFileSync(
-    file,
-    `${JSON.stringify({ ...project, defaultAuthId: AUTH_ID }, null, 2)}\n`,
-  );
   console.log(
     `\nReusing the SDF login the SuiteCloud CLI already holds under the auth id ${AUTH_ID}: same account, role ${stored.role}. If this project's SDF certificate maps to another role, replace the login. ${REPLACE_SDF_LOGIN}\n`,
   );
@@ -498,7 +516,7 @@ async function setupCi(args: string[]): Promise<number> {
     return 0;
   }
   if (AUTH_ID_IN_USE.test(output)) {
-    return settleStoredSdfLogin(config, creds.account);
+    return reuseOrRefuseStoredSdfLogin(config, creds.account);
   }
   printHints(output);
   return status;
@@ -556,7 +574,7 @@ export async function main(args: string[]): Promise<number> {
       return 0;
     }
     if (command === "env") return await envCommand(rest);
-    if (command === "setup-ci") return setupCi(rest);
+    if (command === "setup-ci") return await setupCi(rest);
     if (command === "doctor") return await doctor(rest);
     if (command === "init") return await initCommand(rest);
     if (command === "setup") return await setupCommand(rest);

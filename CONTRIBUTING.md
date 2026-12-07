@@ -10,7 +10,7 @@ npm run skills:install   # optional unless you use agents
 npm test
 ```
 
-`npm run format` type-checks and applies Biome's fixes. Write features test-first through the CLI (`test/cli.test.ts`, against a fake SuiteCloud CLI). Use Conventional Commits. A lesson about using the package goes where the README's "Adding a lesson" section says. A release, build or toolchain problem in this repository goes in `docs/maintaining.md` instead, which does not ship because it does not apply to anyone using the package. Never set `SUITECLOUD_CLI_ACCEPT_LICENSE`; accepting Oracle's license is each project maintainer's act.
+`npm run format` type-checks and applies Biome's fixes. Write features test-first through the CLI (`test/cli.test.ts`, against a fake SuiteCloud CLI). Use Conventional Commits. A lesson about using the package goes where the README's "Adding a lesson" section says. A release, build or toolchain problem in this repository goes in `docs/maintaining.md` instead, which does not ship because it does not apply to anyone using the package. Never set `SUITECLOUD_CLI_ACCEPT_LICENSE`; accepting Oracle's license is each project maintainer's act. For the same reason `package.json` denies the SuiteCloud CLI's install script in `allowScripts`: the tests use a fake CLI, so a contributor's install should never show the license or download the SDK. On npm 12.2.3, `npm ci` gave no warning and `npm rebuild @oracle/suitecloud-cli` skipped the script; whether npm 11 honours the deny is unverified.
 
 ## Writing the README
 

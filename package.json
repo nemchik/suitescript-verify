@@ -72,6 +72,7 @@
     }
   },
   "allowScripts": {
-    "lefthook": true
+    "lefthook": true,
+    "@oracle/suitecloud-cli": false
   }
 }

@@ -6,10 +6,12 @@
 
 Run probes in a NetSuite **sandbox** to verify what SuiteScript modules do, from a CLI that is safe to hand to an agent: sandbox only, a person approves every write at a terminal, and output is scrubbed of identifiers.
 
-**Note:** this package never accepts Oracle's SuiteCloud license. Install `@oracle/suitecloud-cli` in your project and accept the license yourself.
+**Note:** this package never accepts Oracle's SuiteCloud license. Install `@oracle/suitecloud-cli` in your project, approve its install script and accept the license yourself (see [Setup](#doing-it-by-hand), step 2, which also covers an npm without the `install-scripts` command).
 
 ```sh
 npm install --save-dev suitescript-verify @oracle/suitecloud-cli
+npm install-scripts approve @oracle/suitecloud-cli
+npm rebuild @oracle/suitecloud-cli
 npx suitescript-verify help
 ```
 
@@ -131,7 +133,7 @@ suitescript-verify setup   # the guided setup, at your own terminal
 
 Install the SuiteCloud CLI and gitignore `verification/.env.local` first (steps 2 and 3 below). Then `setup` walks through the rest in order. It skips each step `doctor` already passes, so after a failure you fix the cause and run it again, and it picks up where it stopped. It refuses to run without a terminal, so an agent never handles a credential or a typed confirmation, and it needs the folders `init` creates.
 
-1. **SuiteCloud CLI and Java.** If `doctor`'s CLI or Java check fails, `setup` prints the fix and stops. Installing the CLI and accepting Oracle's license stay yours.
+1. **SuiteCloud CLI and Java.** If `doctor`'s CLI or Java check fails, `setup` prints the fix and stops. Installing the CLI, approving its install script and accepting Oracle's license stay yours (step 2 under [Doing it by hand](#doing-it-by-hand)).
 2. **Certificate pairs.** It generates the missing pairs as `certificate` does and saves their key paths (`setup --keys-dir <path>` moves them).
 3. **The sandbox checklist.** It prints the one-trip checklist (the integration record's flags and scopes, the role's name and id to assign to yourself, which public certificate file goes to which mapping, with its path, and the one-time browser login) and waits for Enter. Step 5 under [Doing it by hand](#doing-it-by-hand) explains each item. It is not skipped when step 2 generated a pair, since a new pair needs a new mapping.
 4. **Account, client id and certificate ids.** It asks for each without echoing it (the terminal is in raw mode, so nothing typed appears on screen or in a terminal log) and writes it to `verification/.env.local` only, never printing it. Press Enter to keep a value that is already set, or type a new one to replace it. When step 2 generated a pair, this step is not skipped and asks for that pair's new certificate id, with no value to keep. An account that is not a sandbox (`digits_SBn`) is asked again.
@@ -148,7 +150,18 @@ Install the SuiteCloud CLI and gitignore `verification/.env.local` first (steps 
     - The package imposes no layout for results. Where results pages live is your choice, set as `SUITESCRIPT_VERIFY_RESULTS_DIR` in the committed `.env` (a path inside the project).
     - `init` will not pick it for you: at a terminal it asks (suggesting `docs/verification/results`), and without one it needs `--results-dir <path>`, for example `init --results-dir docs/verification/results`.
     - A project that already sets the key is not asked again, and a command that needs the folder without the key stops and names it.
-2. **Install the SuiteCloud CLI** (`@oracle/suitecloud-cli`) in your project and accept Oracle's license yourself. On a desktop machine its postinstall opens the license. A headless machine needs the maintainer to accept it first, or an install with `--ignore-scripts` (see [Troubleshooting](#the-suitecloud-cli-postinstall-exits-3)).
+2. **Install the SuiteCloud CLI** (`@oracle/suitecloud-cli`) in your project, approve its install script and accept Oracle's license yourself:
+
+    ```sh
+    npm install --save-dev @oracle/suitecloud-cli
+    npm install-scripts approve @oracle/suitecloud-cli
+    npm rebuild @oracle/suitecloud-cli
+    ```
+
+    - The CLI's postinstall shows the license and downloads the SuiteCloud SDK jar. npm 12.2.3 skipped it until it was approved. Approving is yours, like the license: approve this package only, never every package's scripts. `npm rebuild` then runs it.
+    - npm 11.19.1 warned that the script is not covered by `allowScripts`; whether it still ran the script is **unverified** (npm 11's documentation disagrees with itself, and a stand-in package with a postinstall, not the CLI, did run). Approving there too readies the project for npm 12. On an npm with no `install-scripts` command, skip the last two commands; that it ran the script during the install is **unverified**.
+    - npm 12.2.3's approval named the installed version (`"@oracle/suitecloud-cli@4.1.1": true` in `allowScripts`), so after upgrading the CLI, approve and rebuild again. That an upgraded CLI is then blocked again is what npm's documentation says, **unverified** here.
+    - On a desktop machine the postinstall opens the license. A headless machine needs the maintainer to accept it first, or an install with `--ignore-scripts` (see [Troubleshooting](#the-suitecloud-cli-postinstall-exits-3)).
 3. **Gitignore `verification/.env.local`** before saving any value: it holds credentials.
 4. **Create the certificate pairs.** `suitescript-verify certificate` generates both key pairs outside the project with `openssl` (`--keys-dir`, default `~/.suitescript-verify`; `--only runner|sdf`; `--overwrite` or `--keep`).
 
@@ -648,13 +661,13 @@ A role without _Log in using OAuth 2.0 Access Tokens_ does not appear in the mac
 
 A refresh clears the token mappings and, presumably, the deployed runner. Redo the role, mapping and deploy steps.
 
+### npm says install scripts were blocked or are not covered by `allowScripts`
+
+npm 12.2.3 printed `1 package had install scripts blocked because they are not covered by allowScripts`, and npm 11.19.1 `1 package has install scripts not yet covered by allowScripts`, each naming `@oracle/suitecloud-cli@4.1.1`. npm 12.2.3 skipped the CLI's postinstall until it was approved, so no license was shown. The postinstall downloads the SDK jar, so on a machine without the jar in `~/.suitecloud-sdk/cli`, `doctor`'s "The SuiteCloud SDK jar is downloaded" should fail; that is **unverified**, since the run had the jar already. The maintainer approves it and runs it, as step 2 of [Doing it by hand](#doing-it-by-hand) shows: `npm install-scripts approve @oracle/suitecloud-cli`, then `npm rebuild @oracle/suitecloud-cli`. After upgrading the CLI, approve and rebuild again (see step 2 for why).
+
 ### The SuiteCloud CLI postinstall exits 3
 
-On a headless machine, with `SUITECLOUD_CLI_ACCEPT_LICENSE` unset, the postinstall opens the license with `start`, `open` or `xdg-open`, which fails without a desktop. A desktop install is fine. A headless job needs the maintainer to accept the license, or an install with `--ignore-scripts`.
-
-### npm warns `install-scripts` and skips the SuiteCloud CLI postinstall
-
-npm 12.2.3 skipped `@oracle/suitecloud-cli`'s postinstall with an `install-scripts` warning, until it is approved. The postinstall downloads the SDK jar, so on a machine without the jar in `~/.suitecloud-sdk/cli`, `doctor`'s "The SuiteCloud SDK jar is downloaded" should fail; that is **unverified**, since the run had the jar already. To run it, the maintainer approves it with `npm install-scripts approve @oracle/suitecloud-cli` and accepts Oracle's license.
+On a headless machine, with `SUITECLOUD_CLI_ACCEPT_LICENSE` unset, the postinstall opens the license with `start`, `open` or `xdg-open`, which fails without a desktop. A desktop install is fine. A headless job needs the maintainer to accept the license, or an install with `--ignore-scripts`. On npm 12 the postinstall runs only once approved (see [the entry above](#npm-says-install-scripts-were-blocked-or-are-not-covered-by-allowscripts)).
 
 ### `doctor`, `deploy` and `run` fail in a git worktree but pass in the main checkout
 

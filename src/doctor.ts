@@ -3,6 +3,7 @@ import { createPrivateKey } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { installCliSteps, rerunCliScriptSteps } from "./cli-install.ts";
 import {
   type Config,
   insideProject,
@@ -161,7 +162,7 @@ export function runChecks(
       ),
     ),
     "maintainer",
-    "Run npm install --save-dev @oracle/suitecloud-cli, read Oracle's license and accept it yourself. This package never accepts it.",
+    `Run ${installCliSteps} Read Oracle's license and accept it yourself. This package never accepts it.`,
     "cli",
   );
 
@@ -181,7 +182,7 @@ export function runChecks(
     "The SuiteCloud SDK jar is downloaded",
     jarName !== "" && existsSync(join(sdkRoot, "cli", jarName)),
     "maintainer",
-    "Run the SuiteCloud CLI's postinstall script in your project (node node_modules/@oracle/suitecloud-cli/postinstall.js) and read and accept Oracle's license yourself when it asks. This package never accepts it. A headless machine needs a desktop install, or the maintainer to accept the license first.",
+    `The CLI's postinstall downloads the jar, and most likely it was skipped: npm 12.2.3 skipped it until its install script was approved, and an install with --ignore-scripts skips it too. In your project, run ${rerunCliScriptSteps} Read and accept Oracle's license yourself when it asks. This package never accepts it. If a CLI upgrade skipped it, approve and rebuild again. A headless machine needs a desktop install, or the maintainer to accept the license first.`,
   );
 
   add(

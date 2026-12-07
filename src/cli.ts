@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { deployApproval } from "./approval.ts";
 import { certificate } from "./certificate.ts";
+import { installCliSteps } from "./cli-install.ts";
 import {
   type Config,
   loadConfig,
@@ -63,8 +64,9 @@ Commands:
 
 Every command takes --dir <path> to move the verification folder (default verification).
 
-Probes run in a NetSuite sandbox only. The package never accepts Oracle's SuiteCloud license:
-install @oracle/suitecloud-cli in your project and accept the license yourself.`;
+Probes run in a NetSuite sandbox only. The package never accepts Oracle's SuiteCloud license.
+Install the SuiteCloud CLI in your project and accept the license yourself:
+${installCliSteps}`;
 
 const dirFlag = (args: string[]) => flagValue(args, "--dir");
 

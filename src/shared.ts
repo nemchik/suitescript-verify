@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { installCliSteps } from "./cli-install.ts";
 import { type Config, resultsDirGuidance, resultsDirKey } from "./config.ts";
 import { isSandboxAccount, names } from "./doctor.ts";
 import { applyEnvUpdate, planEnvUpdate } from "./envfile.ts";
@@ -51,7 +52,7 @@ function suitecloudEntry(project: string): string {
   );
   if (!existsSync(entry)) {
     throw new UsageError(
-      "Install @oracle/suitecloud-cli in this project (npm install --save-dev @oracle/suitecloud-cli), and accept Oracle's license yourself.",
+      `Install the SuiteCloud CLI in this project: ${installCliSteps} Accept Oracle's license yourself.`,
     );
   }
   return entry;

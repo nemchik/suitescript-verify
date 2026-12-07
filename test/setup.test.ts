@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { installCliHint } from "./fixtures/hints.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -598,10 +599,7 @@ describe("setup", () => {
     rmSync(join(p.dir, "node_modules"), { force: true, recursive: true });
     const result = cli(p, ["setup"], fakeTerminal([]));
     assert.equal(result.status, 1);
-    assert.match(
-      result.stdout,
-      /npm install --save-dev @oracle\/suitecloud-cli/,
-    );
+    assert.match(result.stdout, installCliHint);
     assert.match(result.stdout, /accept it yourself/);
     assert.doesNotMatch(result.stdout, /Step 2 of 8/);
     assert.equal(existsSync(join(p.dir, "verification", ".env.local")), false);

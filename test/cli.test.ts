@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { installCliHint } from "./fixtures/hints.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const bin = join(
@@ -131,6 +132,10 @@ describe("help", () => {
     assert.equal(result.status, 0);
     assert.match(result.stdout, /Usage: suitescript-verify/);
     assert.match(result.stdout, /deploy/);
+  });
+
+  it("says to approve the SuiteCloud CLI's install script", () => {
+    assert.match(cli(["help"], tmpdir()).stdout, installCliHint);
   });
 
   it("is what a bare run and --help show", () => {
@@ -266,7 +271,7 @@ describe("deploy", () => {
   it("says what to install when the SuiteCloud CLI is missing", () => {
     const result = cli(["deploy"], fakeProject({ withCli: false }));
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /@oracle\/suitecloud-cli/);
+    assert.match(result.stderr, installCliHint);
   });
 });
 

@@ -109,6 +109,8 @@ const canBecomeSummaryLine = (partial: string) => {
 /**
  * Runs the project's SuiteCloud CLI from the SDF project folder, showing its
  * output as it comes (unless `quiet`) and returning its status with the end of that output.
+ * `keepUnscrubbed` implies `quiet` and also returns that output as `unscrubbed`,
+ * account lines intact, for a caller that compares them and prints none of them.
  * The package never sets SUITECLOUD_CLI_ACCEPT_LICENSE (ADR 0001): the child
  * gets the parent's environment plus the passkey, nothing about the license.
  */
@@ -116,8 +118,12 @@ export function suitecloud(
   project: string,
   config: Config,
   args: string[],
-  { quiet = false }: { quiet?: boolean } = {},
-): Promise<{ output: string; status: number }> {
+  {
+    quiet = false,
+    keepUnscrubbed = false,
+  }: { quiet?: boolean; keepUnscrubbed?: boolean } = {},
+): Promise<{ output: string; unscrubbed?: string; status: number }> {
+  const silent = quiet || keepUnscrubbed;
   const env: NodeJS.ProcessEnv = { ...process.env, ...config.values };
   // Hand the passkey to the CLI for this child process only.
   if (env.SUITESCRIPT_VERIFY_PASSKEY) {
@@ -126,6 +132,7 @@ export function suitecloud(
   if (env.SUITECLOUD_CI_PASSKEY) env.SUITECLOUD_CI = "1";
   return new Promise((done) => {
     let output = "";
+    let unscrubbed = "";
     const child = spawn(process.execPath, [suitecloudEntry(project), ...args], {
       cwd: config.sdfDir,
       env,
@@ -134,13 +141,14 @@ export function suitecloud(
     // Output is cleaned a line at a time: a chunk may end mid-line.
     const tee = (to: NodeJS.WriteStream) => {
       let held = "";
-      const emit = (text: string) => {
-        if (!quiet) to.write(text);
+      const emit = (text: string, raw: string) => {
+        if (!silent) to.write(text);
         output = (output + text).slice(-OUTPUT_KEPT);
+        if (keepUnscrubbed) unscrubbed = (unscrubbed + raw).slice(-OUTPUT_KEPT);
       };
       return {
         end: () => {
-          if (held) emit(scrubSummaryLine(held));
+          if (held) emit(scrubSummaryLine(held), held);
           held = "";
         },
         write: (chunk: Buffer) => {
@@ -153,7 +161,7 @@ export function suitecloud(
           }
           for (const line of lines) {
             const body = line.replace(/\r?\n$/, "");
-            emit(scrubSummaryLine(body) + line.slice(body.length));
+            emit(scrubSummaryLine(body) + line.slice(body.length), line);
           }
         },
       };
@@ -162,11 +170,12 @@ export function suitecloud(
     const err = tee(process.stderr);
     child.stdout?.on("data", out.write);
     child.stderr?.on("data", err.write);
-    child.on("error", () => done({ output, status: 1 }));
+    const result = () => (keepUnscrubbed ? { output, unscrubbed } : { output });
+    child.on("error", () => done({ ...result(), status: 1 }));
     child.on("close", (code) => {
       out.end();
       err.end();
-      done({ output, status: code ?? 1 });
+      done({ ...result(), status: code ?? 1 });
     });
   });
 }

@@ -64,5 +64,9 @@ The `<probe>.expect.json` file holding the result a probe produced when it was v
 **Downstream project**:
 A project that installs this package and keeps its own probes and results pages.
 
+**SDF login**:
+The login the SuiteCloud CLI stores on a machine under the auth id `suitescript-verify`, which deploys and cleanup run as. There is one per machine, shared by every downstream project there, and a project with another passkey cannot use it.
+_Avoid_: Auth id (that's only its name), CI login
+
 **Verification package**:
 This package, `suitescript-verify`: the runner template, the CLI and the guardrails.

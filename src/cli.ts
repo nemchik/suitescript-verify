@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { deployApproval } from "./approval.ts";
@@ -53,7 +54,7 @@ Commands:
   passkey [--overwrite | --keep]       Generate the SuiteCloud passkey into .env.local
   env set NAME=value [--overwrite | --keep]
                                        Save a setting in .env.local
-  setup-ci                             Register the SDF credentials (account:setup:ci)
+  setup-ci                             Register the SDF login (account:setup:ci)
   deploy [--approved]                  Dry-run the runner deployment; --approved deploys, from your own terminal
   run <probe> [--param name=value ...] [--draft]              Run one RESTlet or Suitelet probe through the runner; --draft writes a results page
   cleanup [--approved]                 List what the runner id left in the sandbox; --approved empties the scratch area, switches the deployments off and the execution roles inactive (dry run without it)
@@ -335,28 +336,44 @@ async function cleanup(args: string[]): Promise<number> {
 /** The auth id `setup-ci` registers the SDF login under. */
 const AUTH_ID = "suitescript-verify";
 
+/** What `account:setup:ci` says when it already holds an auth id by that name. */
+const AUTH_ID_IN_USE = /authentication ID is already in use/i;
+
+/** How a person runs a SuiteCloud CLI command against the machine's SDF login. */
+const WITH_PASSKEY =
+  "with SUITECLOUD_CI_PASSKEY set to this project's passkey (SUITESCRIPT_VERIFY_PASSKEY)";
+
+/** How to replace the stored SDF login, and what that costs the other projects. */
+const REPLACE_SDF_LOGIN = `Every project on this machine deploys with that login, so removing it affects them all: they deploy with whatever this project registers next. To replace it, run npx suitecloud account:manageauth --remove ${AUTH_ID} ${WITH_PASSKEY}, then run suitescript-verify setup-ci (or setup) again. See "Troubleshooting" in the README.`;
+
+/** What the SuiteCloud CLI says when this project's passkey cannot decrypt the machine's SDF login. */
+const CANNOT_DECRYPT = /passkey cannot decrypt the credentials file/i;
+
 /** A fix to print when the SuiteCloud CLI's output shows a failure with a known cause. */
 const SUITECLOUD_HINTS: [RegExp, string][] = [
   [
-    /authentication ID is already in use/i,
-    `The SuiteCloud CLI already holds the auth id ${AUTH_ID}, registered for another role (or account). Remove it yourself: run npx suitecloud account:manageauth --remove ${AUTH_ID} with SUITECLOUD_CI_PASSKEY set to this project's passkey (SUITESCRIPT_VERIFY_PASSKEY), then run suitescript-verify setup-ci (or setup) again. See "Troubleshooting" in the README.`,
+    CANNOT_DECRYPT,
+    "The SuiteCloud CLI keeps this machine's SDF login in one file under one passkey (seen with setup-ci; for deploy this is unverified), and this project's passkey cannot decrypt it: it was most likely registered with another passkey, usually another project's on this machine, and every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. See \"Troubleshooting\" in the README.",
   ],
   [
     /'Bulk Manage Roles' permission/i,
-    "The SDF login's role needs Bulk Manage Roles (or Administrator) to deploy the runner's role, and setup-ci must have registered that role: the deploy runs as the role behind the auth id setup-ci saved. See \"Troubleshooting\" in the README.",
+    "The SDF login's role needs Bulk Manage Roles (or Administrator) to deploy the runner's role, and setup-ci must have registered that role: the deploy runs as the role of the SDF login setup-ci registered. See \"Troubleshooting\" in the README.",
   ],
 ];
+
+/** Says how to fix a SuiteCloud CLI failure whose output shows a known cause. */
+function printHints(output: string) {
+  for (const [cause, hint] of SUITECLOUD_HINTS) {
+    if (cause.test(output))
+      console.log(`
+${hint}`);
+  }
+}
 
 /** Runs the SuiteCloud CLI and, when it fails for a known cause, says how to fix it. */
 async function runSuitecloud(config: Config, args: string[]) {
   const { output, status } = await suitecloud(process.cwd(), config, args);
-  if (status !== 0) {
-    for (const [cause, hint] of SUITECLOUD_HINTS) {
-      if (cause.test(output))
-        console.log(`
-${hint}`);
-    }
-  }
+  if (status !== 0) printHints(output);
   return status;
 }
 
@@ -371,16 +388,136 @@ const CI_SETTINGS = [
 ].map((name) => `  SUITESCRIPT_VERIFY_${name}`);
 
 const CI_NOTES = [
-  "",
-  "Registered the SDF credentials with the SuiteCloud CLI. To run probes from a pipeline, the pipeline supplies these settings as its own secrets and variables (names only; this command wrote none and holds no value):",
+  "To run probes from a pipeline, the pipeline supplies these settings as its own secrets and variables (names only; this command wrote none and holds no value):",
   ...CI_SETTINGS,
   "Accept Oracle's SuiteCloud license yourself in the pipeline; this package never does.",
 ].join("\n");
 
+/** The SDF login the SuiteCloud CLI already holds under {@link AUTH_ID}, as `account:manageauth --info` shows it. */
+interface SdfLogin {
+  account: string;
+  role: string;
+}
+
+/**
+ * Terminal colour and style codes, which a CLI may wrap around its labels.
+ * Built from the escape character's code, not a literal, because Biome's
+ * noControlCharactersInRegex flags a literal one; the escape is the point here.
+ */
+const ANSI_CODES = new RegExp(
+  String.raw`${String.fromCharCode(27)}\[[0-9;]*m`,
+  "g",
+);
+
+/** Reads `account:manageauth --info`'s text; undefined unless it names both the account and the role. */
+function parseSdfLogin(output: string): SdfLogin | undefined {
+  const plain = output.replace(ANSI_CODES, "");
+  const account = /^[ \t]*Account ID:[ \t]*(\S+)/m.exec(plain)?.[1];
+  const role = /^[ \t]*Role:[ \t]*(.+?)\s*$/m.exec(plain)?.[1];
+  return account && role ? { account, role } : undefined;
+}
+
+/** `sdf/project.json` as an object: empty when missing, undefined when it is not a JSON object (someone edited it). */
+function readSdfProject(file: string): Record<string, unknown> | undefined {
+  if (!existsSync(file)) return {};
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** How each refusal names the login the SuiteCloud CLI already holds. */
+const HOLDS_SDF_LOGIN = `The SuiteCloud CLI already holds an SDF login (auth id ${AUTH_ID})`;
+
+/** How a person checks which account and role the stored SDF login is for. */
+const CHECK_SDF_LOGIN = `Check with npx suitecloud account:manageauth --info ${AUTH_ID}, ${WITH_PASSKEY}.`;
+
+/**
+ * Points this project's SDF project at the stored SDF login, keeping the rest
+ * of `project.json`. False, with the file left alone, when it is not a JSON object.
+ */
+function useStoredSdfLogin(file: string): boolean {
+  const project = readSdfProject(file);
+  if (!project) return false;
+  writeFileSync(
+    file,
+    `${JSON.stringify({ ...project, defaultAuthId: AUTH_ID }, null, 2)}\n`,
+  );
+  return true;
+}
+
+/**
+ * `account:setup:ci` refused {@link AUTH_ID} because it already holds an auth
+ * id by that name. At NetSuite 2026.2 with SuiteCloud CLI 4.1.1 it refused on
+ * the name alone, before logging in, for the same account, another role and
+ * another account (README, "Troubleshooting").
+ * Another project on this machine may have registered the SDF login: reuse it
+ * when it is for this project's account, and otherwise refuse with what was found.
+ */
+async function reuseOrRefuseStoredSdfLogin(
+  config: Config,
+  account: string,
+): Promise<number> {
+  // Its output names the account: keep it off the screen, but intact to compare.
+  const info = await suitecloud(
+    process.cwd(),
+    config,
+    ["account:manageauth", "--info", AUTH_ID],
+    { keepUnscrubbed: true },
+  );
+  const stored =
+    info.status === 0 ? parseSdfLogin(info.unscrubbed ?? "") : undefined;
+  if (stored && stored.account.toUpperCase() !== account.toUpperCase()) {
+    // Never the other account's id: only that it differs.
+    console.log(
+      `\n${HOLDS_SDF_LOGIN} for a different account, role ${stored.role}. ${CHECK_SDF_LOGIN} ${REPLACE_SDF_LOGIN}`,
+    );
+    return 1;
+  }
+  const file = join(config.sdfDir, "project.json");
+  const projectJsonPath = relative(process.cwd(), file) || file;
+  if (!stored) {
+    const cannotRead = `\n${HOLDS_SDF_LOGIN}, and setup-ci could not read which account and role it is for.`;
+    if (info.status !== 0) {
+      // Its output can name the account on any line, so none of it is printed: only a hint it matches.
+      console.log(
+        `\naccount:manageauth --info failed. setup-ci does not show its output, which can name the account; run the command below to see it.`,
+      );
+      printHints(info.output);
+      if (CANNOT_DECRYPT.test(info.output)) {
+        // A wrong passkey: replacing the login needs the right one anyway, and costs every other project.
+        console.log(
+          `${cannotRead} Leave the login in place: fix the passkey as above, then run setup-ci again.`,
+        );
+        return 1;
+      }
+    }
+    console.log(
+      `${cannotRead} ${CHECK_SDF_LOGIN} If it is for this project's account and the role this project's SDF certificate maps to, reuse it: write {"defaultAuthId": "${AUTH_ID}"} to ${projectJsonPath}. Otherwise: ${REPLACE_SDF_LOGIN}`,
+    );
+    return 1;
+  }
+  if (!useStoredSdfLogin(file)) {
+    console.log(
+      `\nThe SDF login under the auth id ${AUTH_ID} is for this account, but ${projectJsonPath} is not a JSON object, so setup-ci left it alone. Fix it, or delete it, then run setup-ci again.`,
+    );
+    return 1;
+  }
+  console.log(
+    `\nReusing the SDF login (auth id ${AUTH_ID}) the SuiteCloud CLI already holds: same account, role ${stored.role}. If this project's SDF certificate maps to another role, replace the login. See "Troubleshooting" in the README.\n`,
+  );
+  console.log(CI_NOTES);
+  return 0;
+}
+
 async function setupCi(args: string[]): Promise<number> {
   const config = configure(args, true);
   const creds = requireSandbox(config);
-  const status = await runSuitecloud(config, [
+  const { output, status } = await suitecloud(process.cwd(), config, [
     "account:setup:ci",
     "--account",
     creds.account,
@@ -394,7 +531,16 @@ async function setupCi(args: string[]): Promise<number> {
       ? ["--domain", config.values.SUITESCRIPT_VERIFY_DOMAIN]
       : []),
   ]);
-  if (status === 0) console.log(CI_NOTES);
+  if (status === 0) {
+    console.log(
+      `\nRegistered the SDF login with the SuiteCloud CLI.\n${CI_NOTES}`,
+    );
+    return 0;
+  }
+  if (AUTH_ID_IN_USE.test(output)) {
+    return reuseOrRefuseStoredSdfLogin(config, creds.account);
+  }
+  printHints(output);
   return status;
 }
 
@@ -450,7 +596,7 @@ export async function main(args: string[]): Promise<number> {
       return 0;
     }
     if (command === "env") return await envCommand(rest);
-    if (command === "setup-ci") return setupCi(rest);
+    if (command === "setup-ci") return await setupCi(rest);
     if (command === "doctor") return await doctor(rest);
     if (command === "init") return await initCommand(rest);
     if (command === "setup") return await setupCommand(rest);

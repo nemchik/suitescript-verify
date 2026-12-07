@@ -296,7 +296,7 @@ export function runChecks(
     absent.length > 0 ? "agent" : "maintainer",
     absent.length > 0
       ? "Run suitescript-verify init to create the missing folders."
-      : "Run account:setup:ci from the SDF folder once the steps above pass, so project.json gets a default auth id.",
+      : "Run suitescript-verify setup-ci once the steps above pass, so project.json gets a default auth id (it reuses the SDF login another project on this machine registered for the same account).",
     "files",
   );
 

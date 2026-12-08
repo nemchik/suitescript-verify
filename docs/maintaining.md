@@ -1,6 +1,6 @@
 # Maintaining
 
-Lessons about releasing and developing this repository. They apply to maintainers, not to a project that uses the package, so they live here and not in the shipped README. A lesson about using the package goes in the README section it belongs to.
+Lessons about releasing and developing this repository. They apply to maintainers, not to a project that uses the package, so they live here and not in the shipped guide. A lesson about using the package goes in the guide file it belongs to, as "Adding a lesson" in `guide/troubleshooting.md` says.
 
 A maintainer or agent who hits a problem with releasing, the build or the toolchain that is not described here **adds it in the same pull request that found it**: what happened, what it cost, how to avoid it. Keep each entry short and concrete, fix an entry that proves wrong instead of adding a contradicting one, and never put an account number, id or token in it.
 

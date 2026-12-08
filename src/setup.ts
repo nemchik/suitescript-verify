@@ -227,7 +227,7 @@ export async function setup(
     const status = await commands.setupCi();
     if (status !== 0) {
       console.log(
-        "\nsetup-ci failed; see Troubleshooting in the README, then run suitescript-verify setup again.",
+        "\nsetup-ci failed; see the installed package's guide/troubleshooting.md, then run suitescript-verify setup again.",
       );
       return status;
     }

@@ -242,15 +242,21 @@ describe("init", () => {
     assert.match(out, /doctor/);
   });
 
-  it("points at the README of the running package, wherever it is installed", () => {
+  it("points at the setup and agent guides of the running package, wherever it is installed", () => {
     const project = empty();
     const out = cli(["init", ...suggested], project).stdout;
-    const printed = /installed package README: (\S+)/.exec(out)?.[1];
-    assert.ok(printed, "the to-do list names the README");
+    const setup = /installed package's setup guide: (\S+)/.exec(out)?.[1];
+    const agents = /an agent reads (\S+) first/.exec(out)?.[1];
+    assert.ok(setup, "the to-do list names the setup guide");
+    assert.ok(agents, "the to-do list names the agent guide");
     // `.native` agrees on the drive-letter case on Windows (`C:` and `c:` are one file).
     assert.equal(
-      realpathSync.native(resolve(project, printed)),
-      realpathSync.native(join(root, "README.md")),
+      realpathSync.native(resolve(project, setup)),
+      realpathSync.native(join(root, "guide", "setup.md")),
+    );
+    assert.equal(
+      realpathSync.native(resolve(project, agents)),
+      realpathSync.native(join(root, "guide", "agents.md")),
     );
     assert.doesNotMatch(out, /github\.com/);
   });

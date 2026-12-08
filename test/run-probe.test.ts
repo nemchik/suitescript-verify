@@ -4936,8 +4936,8 @@ describe("probe timeouts", () => {
     assert.equal(patientDispatcher(), dispatcher, "it is built once");
   });
 
-  it("states in the README the same grace the CLI waits past 300", () => {
-    const readme = readFileSync(join(root, "README.md"), "utf8");
+  it("states in the probes guide the same grace the CLI waits past 300", () => {
+    const readme = readFileSync(join(root, "guide", "probes.md"), "utf8");
     assert.ok(readme.includes(`waits ${graceSeconds} seconds longer`));
   });
 
@@ -5070,8 +5070,8 @@ describe("probe timeouts", () => {
       assert.doesNotMatch(result.stderr, /timed out/);
     });
 
-    it("states the Suitelet cut-off in the README", () => {
-      const readme = readFileSync(join(root, "README.md"), "utf8");
+    it("states the Suitelet cut-off in the probes guide", () => {
+      const readme = readFileSync(join(root, "guide", "probes.md"), "utf8");
       assert.match(readme, /`SSS_REQUEST_TIME_EXCEEDED`/);
       assert.ok(readme.includes("from 1 to 45"));
     });

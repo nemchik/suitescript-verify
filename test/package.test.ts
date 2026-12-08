@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { posix } from "node:path";
 import { describe, it } from "node:test";
 
 const root = new URL("..", import.meta.url);
@@ -31,10 +32,50 @@ function repositoryFiles(): string[] {
   return result.stdout.split("\n").filter(Boolean);
 }
 
+/** The guide files that ship beside the README. */
+const guideFiles = [
+  "guide/agents.md",
+  "guide/verification-method.md",
+  "guide/setup.md",
+  "guide/deploy.md",
+  "guide/probes.md",
+  "guide/suitelet-probes.md",
+  "guide/troubleshooting.md",
+];
+
+/** No file of the guide passes this many lines: past it, the next split is due. */
+const lineCap = 300;
+
+/** GitHub's anchor for a heading: lower case, punctuation dropped, spaces as hyphens. */
+function slug(heading: string): string {
+  return heading
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .replace(/\s/g, "-");
+}
+
+/** The anchors a Markdown file's headings give, outside code blocks, numbered as GitHub numbers repeats. */
+function anchors(markdown: string): Set<string> {
+  const found = new Set<string>();
+  let fenced = false;
+  for (const line of markdown.split("\n")) {
+    if (line.startsWith("```")) fenced = !fenced;
+    const heading = !fenced && /^#{1,6} (.+)$/.exec(line)?.[1];
+    if (!heading) continue;
+    const base = slug(heading);
+    let anchor = base;
+    for (let n = 1; found.has(anchor); n++) anchor = `${base}-${n}`;
+    found.add(anchor);
+  }
+  return found;
+}
+
 /** What a published version must hold; a build that is missing fails here instead of passing the stray check on an empty list. */
 const required = [
   "LICENSE",
   "README.md",
+  ...guideFiles,
   "dist/bin/suitescript-verify.js",
   "dist/cli.js",
   "package.json",
@@ -45,7 +86,7 @@ const required = [
 describe("the published package", () => {
   const files = packedFiles();
 
-  it("holds the built CLI, its templates, the README, the license and package.json", () => {
+  it("holds the built CLI, its templates, the guide, the license and package.json", () => {
     assert.deepEqual(
       required.filter((file) => !files.includes(file)),
       [],
@@ -57,6 +98,7 @@ describe("the published package", () => {
       /^dist\//,
       /^templates\//,
       /^README\.md$/,
+      /^guide\/[a-z-]+\.md$/,
       /^LICENSE$/,
       /^package\.json$/,
     ];
@@ -64,26 +106,96 @@ describe("the published package", () => {
     assert.deepEqual(stray, []);
   });
 
-  it("ships a README that names no file the package leaves out", () => {
-    const readme = readFileSync(new URL("README.md", root), "utf8");
-    // A link is checked against what ships; a URL points outside the package.
-    const links = [...readme.matchAll(/\]\(([^)#\s]+)[^)]*\)/g)]
-      .map((m) => m[1] as string)
-      .filter((target) => !/^[a-z]+:/i.test(target));
-    const brokenLinks = links.filter((target) => !files.includes(target));
-    // Text is checked for this repository's files that do not ship.
-    // `.gitignore` names the downstream project's own file.
-    const text = readme.replace(/[a-z]+:\/\/\S+/gi, "");
+  const guide = files.filter((file) => file.endsWith(".md"));
+  const read = (file: string) => readFileSync(new URL(file, root), "utf8");
+
+  it("ships a guide that names no file the package leaves out", () => {
     const unshipped = repositoryFiles().filter(
       (file) => !files.includes(file) && file !== ".gitignore",
     );
-    const named = unshipped.filter((file) =>
-      new RegExp(
-        `(^|[\\s\`("'\\[])${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[\\s\`)"'\\],:;.])`,
-        "m",
-      ).test(text),
+    const found = guide.flatMap((page) => {
+      const markdown = read(page);
+      // A link is checked against what ships; a URL points outside the package.
+      const links = [...markdown.matchAll(/\]\(([^)#\s]+)[^)]*\)/g)]
+        .map((m) => m[1] as string)
+        .filter((target) => !/^[a-z]+:/i.test(target))
+        .map((target) => posix.join(posix.dirname(page), target));
+      const brokenLinks = links.filter((target) => !files.includes(target));
+      // Text is checked for this repository's files that do not ship.
+      // `.gitignore` names the downstream project's own file.
+      const text = markdown.replace(/[a-z]+:\/\/\S+/gi, "");
+      const named = unshipped.filter((file) =>
+        new RegExp(
+          `(^|[\\s\`("'\\[])${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[\\s\`)"'\\],:;.])`,
+          "m",
+        ).test(text),
+      );
+      return [...brokenLinks, ...named].map((target) => `${page}: ${target}`);
+    });
+    assert.deepEqual(found, []);
+  });
+
+  it("links every anchor to a heading in the file it names", () => {
+    const broken = guide.flatMap((page) =>
+      [...read(page).matchAll(/\]\(([^)\s]*)#([^)\s]+)\)/g)]
+        .filter((m) => !/^[a-z]+:/i.test(m[1] as string))
+        .map((m) => ({
+          anchor: m[2] as string,
+          target: m[1] ? posix.join(posix.dirname(page), m[1]) : page,
+        }))
+        .filter(
+          ({ target, anchor }) =>
+            !files.includes(target) || !anchors(read(target)).has(anchor),
+        )
+        .map(({ target, anchor }) => `${page} -> ${target}#${anchor}`),
     );
-    assert.deepEqual({ brokenLinks, named }, { brokenLinks: [], named: [] });
+    assert.deepEqual(broken, []);
+  });
+
+  it(`keeps every file of the guide under ${lineCap} lines`, () => {
+    const long = guide
+      .map((page) => ({ lines: read(page).split("\n").length, page }))
+      .filter(({ lines }) => lines > lineCap);
+    assert.deepEqual(long, []);
+  });
+
+  it("sends agents from the README to their rules and links every guide file", () => {
+    const readme = read("README.md");
+    const linked = guideFiles.filter((page) => !readme.includes(`](${page})`));
+    assert.deepEqual(linked, []);
+    assert.match(readme, /\*\*Agents:\*\* read \[guide\/agents\.md\]/);
+  });
+
+  it("names in the CLI's messages only guide files and sections that ship", () => {
+    const sources = spawnSync("git", ["ls-files", "src"], {
+      cwd: root,
+      encoding: "utf8",
+    })
+      .stdout.split("\n")
+      .filter((file) => file.endsWith(".ts"));
+    const wrong = sources.flatMap((source) => {
+      const code = read(source);
+      const readme = [...code.matchAll(/in the README|the README's/g)].map(
+        (m) => `${source}: ${m[0]}`,
+      );
+      const pages = [...code.matchAll(/guide\/[a-z-]+\.md/g)]
+        .map((m) => m[0])
+        .filter((page) => !files.includes(page))
+        .map((page) => `${source}: ${page}`);
+      const sections = [
+        ...code.matchAll(
+          /\\?"([^"\\]+)\\?" in the installed package's (guide\/[a-z-]+\.md)/g,
+        ),
+      ]
+        .filter(
+          (m) =>
+            !files.includes(m[2] as string) ||
+            !anchors(read(m[2] as string)).has(slug(m[1] as string)),
+        )
+        .map((m) => `${source}: "${m[1]}" in ${m[2]}`);
+      return [...readme, ...pages, ...sections];
+    });
+    assert.deepEqual(wrong, []);
   });
 
   it("carries no verification results, credentials or the repository's own docs and tests", () => {

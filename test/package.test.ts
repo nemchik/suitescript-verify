@@ -109,21 +109,31 @@ describe("the published package", () => {
   const guide = files.filter((file) => file.endsWith(".md"));
   const read = (file: string) => readFileSync(new URL(file, root), "utf8");
 
+  /** Whether a file ships and, for an anchor, holds a heading that gives it. */
+  const resolves = (file: string, anchor?: string) =>
+    files.includes(file) &&
+    (anchor === undefined || anchors(read(file)).has(anchor));
+
+  /** A page's links that stay in the package (a URL points outside it), against the page's folder. */
+  const links = (page: string) =>
+    [...read(page).matchAll(/\]\(([^)#\s]*)(?:#([^)\s]+))?[^)]*\)/g)]
+      .filter((m) => !/^[a-z]+:/i.test(m[1] as string))
+      .map((m) => ({
+        anchor: m[2],
+        target: m[1] ? posix.join(posix.dirname(page), m[1]) : page,
+      }));
+
   it("ships a guide that names no file the package leaves out", () => {
     const unshipped = repositoryFiles().filter(
       (file) => !files.includes(file) && file !== ".gitignore",
     );
     const found = guide.flatMap((page) => {
-      const markdown = read(page);
-      // A link is checked against what ships; a URL points outside the package.
-      const links = [...markdown.matchAll(/\]\(([^)#\s]+)[^)]*\)/g)]
-        .map((m) => m[1] as string)
-        .filter((target) => !/^[a-z]+:/i.test(target))
-        .map((target) => posix.join(posix.dirname(page), target));
-      const brokenLinks = links.filter((target) => !files.includes(target));
+      const brokenLinks = links(page)
+        .map(({ target }) => target)
+        .filter((target) => !files.includes(target));
       // Text is checked for this repository's files that do not ship.
       // `.gitignore` names the downstream project's own file.
-      const text = markdown.replace(/[a-z]+:\/\/\S+/gi, "");
+      const text = read(page).replace(/[a-z]+:\/\/\S+/gi, "");
       const named = unshipped.filter((file) =>
         new RegExp(
           `(^|[\\s\`("'\\[])${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[\\s\`)"'\\],:;.])`,
@@ -137,22 +147,17 @@ describe("the published package", () => {
 
   it("links every anchor to a heading in the file it names", () => {
     const broken = guide.flatMap((page) =>
-      [...read(page).matchAll(/\]\(([^)\s]*)#([^)\s]+)\)/g)]
-        .filter((m) => !/^[a-z]+:/i.test(m[1] as string))
-        .map((m) => ({
-          anchor: m[2] as string,
-          target: m[1] ? posix.join(posix.dirname(page), m[1]) : page,
-        }))
+      links(page)
         .filter(
           ({ target, anchor }) =>
-            !files.includes(target) || !anchors(read(target)).has(anchor),
+            anchor !== undefined && !resolves(target, anchor),
         )
         .map(({ target, anchor }) => `${page} -> ${target}#${anchor}`),
     );
     assert.deepEqual(broken, []);
   });
 
-  it(`keeps every file of the guide under ${lineCap} lines`, () => {
+  it(`keeps every file of the guide to ${lineCap} lines or fewer`, () => {
     const long = guide
       .map((page) => ({ lines: read(page).split("\n").length, page }))
       .filter(({ lines }) => lines > lineCap);
@@ -161,8 +166,10 @@ describe("the published package", () => {
 
   it("sends agents from the README to their rules and links every guide file", () => {
     const readme = read("README.md");
-    const linked = guideFiles.filter((page) => !readme.includes(`](${page})`));
-    assert.deepEqual(linked, []);
+    const unlinked = guideFiles.filter(
+      (page) => !readme.includes(`](${page})`),
+    );
+    assert.deepEqual(unlinked, []);
     assert.match(readme, /\*\*Agents:\*\* read \[guide\/agents\.md\]/);
   });
 
@@ -181,23 +188,14 @@ describe("the published package", () => {
       const pages = [
         ...code.matchAll(/(guide\/[a-z-]+\.md)(?:#([a-z0-9_-]+))?/g),
       ]
-        .filter(
-          ([, page, anchor]) =>
-            !files.includes(page as string) ||
-            (anchor !== undefined &&
-              !anchors(read(page as string)).has(anchor)),
-        )
+        .filter(([, page, anchor]) => !resolves(page as string, anchor))
         .map((m) => `${source}: ${m[0]}`);
       const sections = [
         ...code.matchAll(
           /\\?"([^"\\]+)\\?" in the installed package's (guide\/[a-z-]+\.md)/g,
         ),
       ]
-        .filter(
-          (m) =>
-            !files.includes(m[2] as string) ||
-            !anchors(read(m[2] as string)).has(slug(m[1] as string)),
-        )
+        .filter((m) => !resolves(m[2] as string, slug(m[1] as string)))
         .map((m) => `${source}: "${m[1]}" in ${m[2]}`);
       return [...readme, ...pages, ...sections];
     });

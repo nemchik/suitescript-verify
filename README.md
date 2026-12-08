@@ -30,7 +30,7 @@ Run these at your own terminal:
 
 ## Guide
 
-This README and the `guide/` folder are the whole guide, and they ship with each published version. Read the copy installed with the package, which matches the version you use (under npm and pnpm it is in `node_modules/suitescript-verify/`). Links on npmjs.com lead to the repository's newest text, which may not match your version.
+This README and the `guide/` folder ship with each version. The copy installed with your version is the authority (under npm and pnpm, in `node_modules/suitescript-verify/`), not the newer text that links on npmjs.com lead to.
 
 - [For agents](guide/agents.md): the rules an agent follows, read first
 - [Verification method](guide/verification-method.md): when to verify, how, and how to record it

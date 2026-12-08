@@ -1,5 +1,7 @@
 # Troubleshooting
 
+Each heading is what you see: the message or the failure. Run `suitescript-verify doctor` first: it only reads, so it is always safe to run. If your symptom is not here, see [Adding a lesson](#adding-a-lesson).
+
 ## `deploy` fails SDF validation on a role, the scratch record type or the RESTlet host
 
 Three generated-object rules, all enforced by SDF at 2026.2 and handled by the generator; a hand-edited object that breaks one fails the same way.

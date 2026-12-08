@@ -234,6 +234,10 @@ const filesUnder = (dir: string) =>
 const localEnv = (p: Project) =>
   readFileSync(join(p.dir, "verification", ".env.local"), "utf8");
 
+/** Where the CLI sends a person whose passkey cannot decrypt the machine's SDF login. */
+const passkeyGuide =
+  /See the installed package's guide\/troubleshooting\.md#setup-ci-or-deploy-fails-with-the-current-passkey-cannot-decrypt-the-credentials-file\./;
+
 /** What the SuiteCloud CLI says when the passkey cannot decrypt the machine's SDF login. */
 const cannotDecrypt =
   "The current passkey cannot decrypt the credentials file credentials_ci.p12. Try deleting the file and setting up your account again.";
@@ -552,6 +556,10 @@ describe("setup", () => {
       /suitecloud account:manageauth --remove suitescript-verify[^\n]*passkey/i,
     );
     assert.match(result.stdout, /then run [^\n]*setup[^\n]* again/);
+    assert.match(
+      result.stdout,
+      /setup-ci failed; see the installed package's guide\/troubleshooting\.md, then run suitescript-verify setup again\./,
+    );
     assert.deepEqual(p.commands(), ["account:setup:ci", "account:manageauth"]);
   });
 
@@ -574,6 +582,10 @@ describe("setup", () => {
       result.stdout,
       /The SDF login's role needs Bulk Manage Roles \(or Administrator\)[^\n]*setup-ci must have registered that role/,
     );
+    assert.match(
+      result.stdout,
+      /See the installed package's guide\/troubleshooting\.md#deploy-fails-with-you-need-the-bulk-manage-roles-permission\./,
+    );
   });
 
   it("says the machine's SDF login uses another passkey when the deploy cannot decrypt it", {
@@ -592,6 +604,7 @@ describe("setup", () => {
     assert.notEqual(result.status, 0);
     assert.match(result.stdout, /another passkey/);
     assert.match(result.stdout, /Do not delete the credentials file/);
+    assert.match(result.stdout, passkeyGuide);
   });
 
   it("stops with the fix when the SuiteCloud CLI is not installed, before anything else", () => {
@@ -730,10 +743,10 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.match(result.stdout, /Reusing the SDF login/);
     assert.match(result.stdout, /role Administrator/);
     assert.match(result.stdout, /SUITESCRIPT_VERIFY_SDF_CERTIFICATE_ID/);
-    // A reuse that passed points to the README for a wrong role; it never invites removing a login that may be fine.
+    // A reuse that passed points to the troubleshooting guide for a wrong role; it never invites removing a login that may be fine.
     assert.match(
       result.stdout,
-      /replace the login\. See "Troubleshooting" in the README/,
+      /replace the login\. See the installed package's guide\/troubleshooting\.md#setup-ci-fails-with-this-authentication-id-is-already-in-use\./,
     );
     assert.doesNotMatch(result.stdout, /--remove/);
     // What --info printed stays out of the output.
@@ -817,6 +830,10 @@ describe("setup-ci finds the SDF login already registered", () => {
       /suitecloud account:manageauth --remove suitescript-verify[^\n]*passkey/i,
     );
     assert.match(stdout, /then run [^\n]*setup-ci[^\n]* again/);
+    assert.match(
+      stdout,
+      /See the installed package's guide\/troubleshooting\.md#setup-ci-fails-with-this-authentication-id-is-already-in-use\./,
+    );
   };
 
   it("refuses a login for a different account, naming its role but not the account", () => {
@@ -865,6 +882,7 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.match(result.stdout, /another passkey/);
     assert.match(result.stdout, /SUITESCRIPT_VERIFY_PASSKEY[^\n]*\.env\.local/);
     assert.match(result.stdout, /Do not delete the credentials file/);
+    assert.match(result.stdout, passkeyGuide);
     assert.deepEqual(p.commands(), ["account:setup:ci"]);
   });
 });

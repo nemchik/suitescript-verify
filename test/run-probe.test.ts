@@ -4936,9 +4936,9 @@ describe("probe timeouts", () => {
     assert.equal(patientDispatcher(), dispatcher, "it is built once");
   });
 
-  it("states in the README the same grace the CLI waits past 300", () => {
-    const readme = readFileSync(join(root, "README.md"), "utf8");
-    assert.ok(readme.includes(`waits ${graceSeconds} seconds longer`));
+  it("states in the probes guide the same grace the CLI waits past 300", () => {
+    const probesGuide = readFileSync(join(root, "guide", "probes.md"), "utf8");
+    assert.ok(probesGuide.includes(`waits ${graceSeconds} seconds longer`));
   });
 
   it("refuses a bad @timeout at run and at deploy, before anything is generated or sent", () => {
@@ -5070,10 +5070,13 @@ describe("probe timeouts", () => {
       assert.doesNotMatch(result.stderr, /timed out/);
     });
 
-    it("states the Suitelet cut-off in the README", () => {
-      const readme = readFileSync(join(root, "README.md"), "utf8");
-      assert.match(readme, /`SSS_REQUEST_TIME_EXCEEDED`/);
-      assert.ok(readme.includes("from 1 to 45"));
+    it("states the Suitelet cut-off in the probes guide", () => {
+      const probesGuide = readFileSync(
+        join(root, "guide", "probes.md"),
+        "utf8",
+      );
+      assert.match(probesGuide, /`SSS_REQUEST_TIME_EXCEEDED`/);
+      assert.ok(probesGuide.includes("from 1 to 45"));
     });
   });
 });

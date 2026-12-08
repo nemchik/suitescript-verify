@@ -727,7 +727,7 @@ describe("SUITESCRIPT_VERIFY_RUNNER_ID", () => {
       // 1.x cleanup cannot build this folder while it holds the 2.0 objects.
       assert.match(
         result.stderr,
-        /first delete customrole_\*\.xml, customscript_\*_rl\.xml, customscript_\*_sl\.xml and customscript_\*_rh\.xml from [^\n]*Objects[^\n]*"Upgrading from 1\.x"/,
+        /first delete customrole_\*\.xml, customscript_\*_rl\.xml, customscript_\*_sl\.xml and customscript_\*_rh\.xml from [^\n]*Objects[^\n]*"Upgrading from 1\.x" in the installed package's guide\/setup\.md\./,
       );
       assert.equal(
         cli([command], project).stderr.includes("still be deployed"),
@@ -860,6 +860,10 @@ describe("a project nested in a subfolder of a repository", () => {
     );
     const out = cli(["doctor"], tools).stdout;
     assert.match(out, /--dir \./);
+    assert.match(
+      out,
+      /see "Keeping the tooling in a subfolder" in the installed package's guide\/setup\.md/,
+    );
     assert.equal(out.includes("suitescript-verify init"), false);
     // Only the real problem: no step sends the maintainer to create what exists.
     assert.equal(out.includes("Maintainer's own step"), false);

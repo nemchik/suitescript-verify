@@ -25,6 +25,7 @@
     "dist",
     "templates",
     "README.md",
+    "guide",
     "LICENSE"
   ],
   "scripts": {

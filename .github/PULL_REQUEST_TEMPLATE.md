@@ -5,5 +5,5 @@
 ## Checklist
 
 - [ ] `npm run format` is clean and `npm test` passes
-- [ ] A new lesson is added where the README's "Adding a lesson" section says
+- [ ] A new lesson is added where "Adding a lesson" in `guide/troubleshooting.md` says
 - [ ] Commit messages follow Conventional Commits

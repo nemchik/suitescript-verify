@@ -118,7 +118,7 @@ The full message is `PermissionViolationError: Permission Violation: You need th
 
 ## `doctor` fails with `Token request failed: HTTP 400 invalid_grant` after new certificates
 
-The saved certificate ids still name the old mappings. Save the new ids with `env set … --overwrite` (step 3 of [Changing a certificate's role](setup.md#changing-a-certificates-role)).
+The saved certificate ids still name the old mappings. Save the new ids with `env set ... --overwrite` (step 3 of [Changing a certificate's role](setup.md#changing-a-certificates-role)).
 
 ## The runner's role is not in the mapping's role list
 

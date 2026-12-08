@@ -2,6 +2,8 @@
 
 Every step that creates a credential or accepts a license is the person's. `init` creates none.
 
+## Guided setup
+
 ```sh
 suitescript-verify init    # scaffold the folders; at a terminal it offers to continue into setup
 suitescript-verify setup   # the guided setup, at your own terminal
@@ -118,7 +120,7 @@ Every setting is a `SUITESCRIPT_VERIFY_` key. They layer from the committed `ver
 
 2.0 renames the runner by script type, adds the Suitelet host and makes every deploy write the runner's role. Upgrade in this order:
 
-1. **Turn the 1.x runner off before upgrading.** With 1.x still installed, dry-run `cleanup`, then the person runs `cleanup --approved` (once per runner id the project used). 2.0 names the runner `customscript_<id>_rl` instead of `customscript_<id>_runner`, and the SuiteCloud CLI cannot delete a script, so 2.0 cannot turn the old one off: its first `deploy` or `cleanup` only removes the old object from the generated SDF folder and warns with its id. If you upgraded first, reinstall 1.x and delete `customrole_*.xml`, `customscript_*_rl.xml` and `customscript_*_sl.xml` from the generated `Objects` folder before its `cleanup`, or 1.x fails with `The file reference … restlet.js is missing`. 1.x `cleanup` then sets the old deployment's audience to 2.0's default role id when the project relies on the default.
+1. **Turn the 1.x runner off before upgrading.** With 1.x still installed, dry-run `cleanup`, then the person runs `cleanup --approved` (once per runner id the project used). 2.0 names the runner `customscript_<id>_rl` instead of `customscript_<id>_runner`, and the SuiteCloud CLI cannot delete a script, so 2.0 cannot turn the old one off: its first `deploy` or `cleanup` only removes the old object from the generated SDF folder and warns with its id. If you upgraded first, reinstall 1.x and delete `customrole_*.xml`, `customscript_*_rl.xml` and `customscript_*_sl.xml` from the generated `Objects` folder before its `cleanup`, or 1.x fails with `The file reference ... restlet.js is missing`. 1.x `cleanup` then sets the old deployment's audience to 2.0's default role id when the project relies on the default.
 2. **Upgrade the package** (`npm install --save-dev suitescript-verify@2`). The generated runner file is now `restlet.js`, beside the host's `suitelet.js`, and the runner id may be up to 24 characters.
 3. **Declare the permissions your probes need.** From 2.0 the deploy writes the runner's role under the name `ssv runner role <runner id>`, with `ADMI_LOGIN_OAUTH2` and `ADMI_RESTWEBSERVICES` at Full; from 3.0 that is all it holds, and each Suitelet probe's declared permissions go to an execution role (see [Permissions](probes.md#permissions)). Add `@permission <permkey> VIEW` to each probe that relied on a hand-added permission, so the project carries every permission it needs. A deploy never removes a hand-added permission: remove it by hand once a probe declares it (see the note in step 5 of [Doing it by hand](#doing-it-by-hand)).
 4. **Check the role id.** It now defaults to `customrole_<runner id>` instead of `customrole_suitescript_verify`. A project with the default runner id, or an explicit `SUITESCRIPT_VERIFY_ROLE_ID`, keeps its role. A project with its own runner id and no explicit role id gets a new default role, so create that role and map a new runner certificate to it (see [Changing a certificate's role](#changing-a-certificates-role)), or set `SUITESCRIPT_VERIFY_ROLE_ID` to the old id if no other project deploys it. Projects that shared one role in 1.x each need their own now.

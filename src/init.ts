@@ -12,7 +12,7 @@ import { type Config, insideProject, resultsDirKey } from "./config.ts";
 import { UsageError } from "./shared.ts";
 
 /** A file of the guide shipped with the running package, wherever the package manager put it. */
-const guide = (file: string) =>
+const guidePath = (file: string) =>
   fileURLToPath(new URL(`../guide/${file}`, import.meta.url));
 
 /** A path relative to the project, with forward slashes, for messages and the committed `.env`. */
@@ -110,7 +110,7 @@ export function init(
     `1. Install the SuiteCloud CLI: ${installCliSteps} Read Oracle's license and accept it yourself; this package never does.`,
     `2. Add ${local} to .gitignore before saving any value: it holds credentials.`,
     `3. Generate the private keys outside the repository. In a sandbox, in one visit, create the integration record, the runner's role (only its name and the id ${config.roleId}, assigned to yourself) and both certificate mappings: the SDF certificate to a role that can deploy, the runner certificate to the new role.`,
-    `4. Save the account, client id, certificate ids, key paths and a passkey in ${local}. Setup is described in the installed package's setup guide: ${shown(project, guide("setup.md"))} (an agent reads ${shown(project, guide("agents.md"))} first).`,
+    `4. Save the account, client id, certificate ids, key paths and a passkey in ${local}. Setup is described in the installed package's setup guide: ${shown(project, guidePath("setup.md"))} (an agent reads ${shown(project, guidePath("agents.md"))} first).`,
     "5. Run suitescript-verify doctor until every step passes.",
   ].join("\n");
 }

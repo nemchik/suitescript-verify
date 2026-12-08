@@ -2,6 +2,8 @@
 
 `deploy` puts the runner, its script hosts and the probes in the sandbox, and `cleanup` switches them off again. Each runs as a dry run first, and only a person at a terminal approves the real one.
 
+## Deploying
+
 ```sh
 suitescript-verify deploy              # generate, then dry-run
 suitescript-verify deploy --approved   # the real deploy: a person at a terminal types the highest level being deployed (VIEW when no probe writes)

@@ -159,7 +159,10 @@ describe("the published package", () => {
 
   it(`keeps every file of the guide to ${lineCap} lines or fewer`, () => {
     const long = guide
-      .map((page) => ({ lines: read(page).split("\n").length, page }))
+      .map((page) => ({
+        lines: read(page).replace(/\n$/, "").split("\n").length,
+        page,
+      }))
       .filter(({ lines }) => lines > lineCap);
     assert.deepEqual(long, []);
   });
@@ -174,12 +177,9 @@ describe("the published package", () => {
   });
 
   it("names in the CLI's messages only guide files and sections that ship", () => {
-    const sources = spawnSync("git", ["ls-files", "src"], {
-      cwd: root,
-      encoding: "utf8",
-    })
-      .stdout.split("\n")
-      .filter((file) => file.endsWith(".ts"));
+    const sources = repositoryFiles().filter(
+      (file) => file.startsWith("src/") && file.endsWith(".ts"),
+    );
     const wrong = sources.flatMap((source) => {
       const code = read(source);
       const readme = [...code.matchAll(/in the README|the README's/g)].map(

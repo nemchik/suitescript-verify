@@ -178,10 +178,16 @@ describe("the published package", () => {
       const readme = [...code.matchAll(/in the README|the README's/g)].map(
         (m) => `${source}: ${m[0]}`,
       );
-      const pages = [...code.matchAll(/guide\/[a-z-]+\.md/g)]
-        .map((m) => m[0])
-        .filter((page) => !files.includes(page))
-        .map((page) => `${source}: ${page}`);
+      const pages = [
+        ...code.matchAll(/(guide\/[a-z-]+\.md)(?:#([a-z0-9_-]+))?/g),
+      ]
+        .filter(
+          ([, page, anchor]) =>
+            !files.includes(page as string) ||
+            (anchor !== undefined &&
+              !anchors(read(page as string)).has(anchor)),
+        )
+        .map((m) => `${source}: ${m[0]}`);
       const sections = [
         ...code.matchAll(
           /\\?"([^"\\]+)\\?" in the installed package's (guide\/[a-z-]+\.md)/g,

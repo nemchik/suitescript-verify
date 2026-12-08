@@ -733,7 +733,7 @@ describe("setup-ci finds the SDF login already registered", () => {
     // A reuse that passed points to the troubleshooting guide for a wrong role; it never invites removing a login that may be fine.
     assert.match(
       result.stdout,
-      /replace the login\. See the installed package's guide\/troubleshooting\.md/,
+      /replace the login\. See the installed package's guide\/troubleshooting\.md#setup-ci-fails-with-this-authentication-id-is-already-in-use\./,
     );
     assert.doesNotMatch(result.stdout, /--remove/);
     // What --info printed stays out of the output.

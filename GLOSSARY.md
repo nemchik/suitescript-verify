@@ -70,3 +70,7 @@ _Avoid_: Auth id (that's only its name), CI login
 
 **Verification package**:
 This package, `suitescript-verify`: the runner template, the CLI and the guardrails.
+
+**Guide**:
+The documentation that ships with each version of the **verification package**: the README and its guide files. A **downstream project** reads it from its installed copy.
+_Avoid_: Docs (the repository's own docs do not ship), README (only the entry point)

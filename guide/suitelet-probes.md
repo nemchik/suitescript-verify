@@ -1,11 +1,17 @@
 # Suitelet probes
 
-A probe that declares `@scriptType Suitelet` runs in the **Suitelet host**, a Suitelet deployed beside the runner. It exports `run(params, context)`, with the same declared parameters as a RESTlet probe:
+A probe that declares `@scriptType Suitelet` runs in the **Suitelet host**, a Suitelet deployed beside the runner.
+
+## The probe and its context
+
+It exports `run(params, context)`, with the same declared parameters as a RESTlet probe:
 
 - `context.request` holds only `method` and `parameters` (the declared parameters). The request's headers, cookies and body are never shown, so a probe cannot return them.
 - `context.response` records every write, page, file and header call (`write`, `writeLine`, `writePage`, `writeFile`, `renderPdf`, `setCdnCacheable`, `setHeader`, `addHeader`). Nothing reaches the real response until the probe returns. `getHeader` and `headers` answer from what it recorded. A header set after a write still arrives.
 - `sendRedirect` is refused: `requestSuitelet` follows a redirect, so the runner would see the page it leads to (often the login page), never the redirect. A redirect cannot be probed this way.
 - The host runs in the `SUITELET` execution context under the execution role of its slot: exactly the permissions the probe declares with `@permission` (see [Permissions](probes.md#permissions)), and the runner's role never.
+
+## Response modes
 
 When the probe returns, the host answers in one of two modes. `run` does not print the mode: a `result` means `wrapped`, a `response` means `own`.
 
@@ -34,6 +40,8 @@ define([], () => ({
 
 A Suitelet probe that returns a Promise (see [Probes that return a Promise](probes.md#probes-that-return-a-promise)) is judged by the table once it settles: a resolved value is `wrapped`, response calls with `undefined` are `own`, and both is refused. A rejection is `wrapped` and the calls recorded before it are discarded, like a `THROWS`. The recorder is sealed when the Promise settles, so a response call a stray continuation makes later is ignored.
 
+## Errors
+
 The host names the mode in an `X-SSV-Mode` header, and the runner reads the body as JSON only when it says `wrapped`. An answer without it is reported as an error, never read. The errors particular to Suitelet probes:
 
 | Error                                                  | Raised by                            | Cause and fix                                                                                                                                                                              |
@@ -45,6 +53,8 @@ The host names the mode in an `X-SSV-Mode` header, and the runner reads the body
 | `UNKNOWN_PARAM`                                        | `requestSuitelet`                    | Its answer to a `params` option. The runner never passes one: it sends the parameters in `urlParams`.                                                                                      |
 | `UNEXPECTED_ERROR`                                     | `requestSuitelet`                    | The generic error it gives for a script that does not exist. See [Troubleshooting](troubleshooting.md#a-suitelet-probe-reports-that-the-suitelet-host-call-failed).                        |
 
+## Headers in an own response
+
 For an `own` response, the runner reports only headers that are safe to commit, since `run` output and expected outputs may be committed (the CLI applies the same value rules again):
 
 - **Platform headers: only the content ones.** Of the headers NetSuite adds, only `Content-Type`, `Content-Disposition`, `Content-Language`, `Content-Encoding` and `Cache-Control` are kept. Every other one is dropped and never reported: per-call ids and routing (`Date`, `Akamai-GRN`, `X-N-OperationId`, `X-Cache`, `Via`, any other `X-NS...` header), the platform's `Set-Cookie` and its security headers (`X-Content-Type-Options`, `Strict-Transport-Security`, `Vary`, `Expires`). They are dropped on purpose, so their absence in the output says nothing about what NetSuite sends.
@@ -54,6 +64,8 @@ For an `own` response, the runner reports only headers that are safe to commit, 
 - **One lower-cased key per header.** The runner saw two or three casings of each name from `requestSuitelet` at NetSuite 2026.2; values that differ are kept as a list.
 - **NetSuite's HTML trailer is dropped.** The trailing `<!-- ... -->` comments of a `text/html` body, which name the host, the account and the user's email, are removed before the body is cut at 64 KB (65,536 characters), when the response carries `"truncated": true`.
 - **The scrubber still applies**, as for any probe: a header, an `sv_` cookie or a body that names the account is refused, not printed.
+
+## How the runner reaches the host
 
 The runner stays the only entry point, because the machine-to-machine token reaches RESTlets and no Oracle page says it reaches Suitelets. For a Suitelet probe it checks the parameters, then calls the host from inside the account with `N/https.requestSuitelet` (10 governance units), passing `scriptId` (the host's `_sl` id), `deploymentId` (the probe's slot, `_s0` to `_sz`) and `urlParams` holding the probe name (`probe`) and the parameters as one JSON string (`params`); it rejects a `params` option and `external: true`.
 

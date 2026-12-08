@@ -190,6 +190,9 @@ describe("the published package", () => {
       ]
         .filter(([, page, anchor]) => !resolves(page as string, anchor))
         .map((m) => `${source}: ${m[0]}`);
+      const paths = [...code.matchAll(/guidePath\("([a-z-]+\.md)"\)/g)]
+        .filter(([, page]) => !resolves(`guide/${page}`))
+        .map((m) => `${source}: ${m[0]}`);
       const sections = [
         ...code.matchAll(
           /\\?"([^"\\]+)\\?" in the installed package's (guide\/[a-z-]+\.md)/g,
@@ -197,7 +200,7 @@ describe("the published package", () => {
       ]
         .filter((m) => !resolves(m[2] as string, slug(m[1] as string)))
         .map((m) => `${source}: "${m[1]}" in ${m[2]}`);
-      return [...readme, ...pages, ...sections];
+      return [...readme, ...pages, ...paths, ...sections];
     });
     assert.deepEqual(wrong, []);
   });

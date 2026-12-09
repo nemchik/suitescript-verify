@@ -109,7 +109,7 @@ function keyType(path: string): string {
 export const isSandboxAccount = (account: string) =>
   /^\d{5,8}_SB\d+$/i.test(account);
 
-const rerunWithDirGuidance = `This folder already looks like a verification folder, so the package is reading a nested one that does not exist. Run the command again with --dir . (run ${guideCommand("setup", `Keeping the tooling in a subfolder`)}). Do not run init: it would create a nested verification folder.`;
+const rerunWithDirGuidance = `This folder already looks like a verification folder, so the package is reading a nested one that does not exist. Run the command again with --dir . (for why, see ${guideCommand("setup", `Keeping the tooling in a subfolder`)}). Do not run init: it would create a nested verification folder.`;
 
 /**
  * Whether the command ran inside a verification folder without `--dir .`: the

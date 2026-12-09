@@ -26,18 +26,21 @@ const guideNames = () =>
  * included, so nothing outside the guide is read.
  */
 export function guide(args: string[]): number {
-  const [name] = args;
+  const [name, ...extra] = args;
+  if (extra.length > 0) {
+    throw new UsageError("Usage: suitescript-verify guide [<name>]");
+  }
   if (name === undefined) {
     process.stdout.write(readFileSync(shipped("README.md"), "utf8"));
     return 0;
   }
   const names = guideNames();
-  const bare = name.replace(/\.md$/, "");
-  if (!names.includes(bare)) {
+  const guideName = name.replace(/\.md$/, "");
+  if (!names.includes(guideName)) {
     throw new UsageError(
       `No guide file "${name}". Run suitescript-verify guide for the README, or guide <name> for one of: ${names.join(", ")}.`,
     );
   }
-  process.stdout.write(readFileSync(shipped(`guide/${bare}.md`), "utf8"));
+  process.stdout.write(readFileSync(shipped(`guide/${guideName}.md`), "utf8"));
   return 0;
 }

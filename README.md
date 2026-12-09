@@ -30,7 +30,7 @@ Run these at your own terminal:
 
 ## Guide
 
-This README and the `guide/` folder ship with each version. The copy installed with your version is the authority, not the newer text that links on npmjs.com lead to. `suitescript-verify guide` prints it under any package manager: the README with no name, or a guide file by its name, such as `suitescript-verify guide troubleshooting`.
+This README and the `guide/` folder ship with each version. The copy installed with your version is the authority, not the newer text that links on npmjs.com lead to. `suitescript-verify guide` prints it, with no path to find: the README with no name, or a guide file by its name, such as `suitescript-verify guide troubleshooting`.
 
 - [For agents](guide/agents.md): the rules an agent follows, read first
 - [Verification method](guide/verification-method.md): when to verify, how, and how to record it

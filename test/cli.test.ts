@@ -190,6 +190,13 @@ describe("guide", () => {
     }
   });
 
+  it("refuses more than one name", () => {
+    const result = cli(["guide", "setup", "extra"], bare());
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /Usage: suitescript-verify guide \[<name>\]/);
+  });
+
   it("refuses a name that is not a guide file and lists the names", () => {
     for (const name of ["frobnicate", "Setup", "../package", "readme"]) {
       const result = cli(["guide", name], bare());
@@ -915,7 +922,7 @@ describe("a project nested in a subfolder of a repository", () => {
     assert.match(out, /--dir \./);
     assert.match(
       out,
-      /run suitescript-verify guide setup, section: Keeping the tooling in a subfolder\)/,
+      /for why, see suitescript-verify guide setup, section: Keeping the tooling in a subfolder\)/,
     );
     assert.equal(out.includes("suitescript-verify init"), false);
     // Only the real problem: no step sends the maintainer to create what exists.

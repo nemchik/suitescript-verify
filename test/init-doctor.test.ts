@@ -8,18 +8,16 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { installCliHint, rerunCliHint } from "./fixtures/hints.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
-const root = join(import.meta.dirname, "..");
 const bin = join(
   import.meta.dirname,
   "..",
@@ -242,23 +240,19 @@ describe("init", () => {
     assert.match(out, /doctor/);
   });
 
-  it("points at the setup and agent guides of the running package, wherever it is installed", () => {
+  it("points at the setup and agent guides through the guide command, with no path", () => {
     const project = empty();
     const out = cli(["init", ...suggested], project).stdout;
-    const setup = /installed package's setup guide: (\S+)/.exec(out)?.[1];
-    const agents = /an agent reads (\S+) first/.exec(out)?.[1];
-    assert.ok(setup, "the to-do list names the setup guide");
-    assert.ok(agents, "the to-do list names the agent guide");
-    // `.native` agrees on the drive-letter case on Windows (`C:` and `c:` are one file).
-    assert.equal(
-      realpathSync.native(resolve(project, setup)),
-      realpathSync.native(join(root, "guide", "setup.md")),
-    );
-    assert.equal(
-      realpathSync.native(resolve(project, agents)),
-      realpathSync.native(join(root, "guide", "agents.md")),
-    );
-    assert.doesNotMatch(out, /github\.com/);
+    const setup = /the setup guide: suitescript-verify guide (\S+?)[ ,.]/.exec(
+      out,
+    )?.[1];
+    const agents =
+      /an agent first runs suitescript-verify guide (\S+?)[ ,.)]/.exec(
+        out,
+      )?.[1];
+    assert.equal(setup, "setup", "the to-do list names the setup guide");
+    assert.equal(agents, "agents", "the to-do list names the agent guide");
+    assert.doesNotMatch(out, /guide\/|\.md\b|node_modules|github\.com/);
   });
 
   it("keeps an existing .env and moves with --dir", () => {

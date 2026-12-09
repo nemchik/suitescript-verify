@@ -236,7 +236,7 @@ const localEnv = (p: Project) =>
 
 /** Where the CLI sends a person whose passkey cannot decrypt the machine's SDF login. */
 const passkeyGuide =
-  /See the installed package's guide\/troubleshooting\.md#setup-ci-or-deploy-fails-with-the-current-passkey-cannot-decrypt-the-credentials-file\./;
+  /Run suitescript-verify guide troubleshooting, section: `setup-ci` or `deploy` fails with "The current passkey cannot decrypt the credentials file"\./;
 
 /** What the SuiteCloud CLI says when the passkey cannot decrypt the machine's SDF login. */
 const cannotDecrypt =
@@ -558,7 +558,7 @@ describe("setup", () => {
     assert.match(result.stdout, /then run [^\n]*setup[^\n]* again/);
     assert.match(
       result.stdout,
-      /setup-ci failed; see the installed package's guide\/troubleshooting\.md, then run suitescript-verify setup again\./,
+      /setup-ci failed; run suitescript-verify guide troubleshooting, then run suitescript-verify setup again\./,
     );
     assert.deepEqual(p.commands(), ["account:setup:ci", "account:manageauth"]);
   });
@@ -584,7 +584,7 @@ describe("setup", () => {
     );
     assert.match(
       result.stdout,
-      /See the installed package's guide\/troubleshooting\.md#deploy-fails-with-you-need-the-bulk-manage-roles-permission\./,
+      /Run suitescript-verify guide troubleshooting, section: `deploy` fails with "You need the 'Bulk Manage Roles' permission"\./,
     );
   });
 
@@ -746,7 +746,7 @@ describe("setup-ci finds the SDF login already registered", () => {
     // A reuse that passed points to the troubleshooting guide for a wrong role; it never invites removing a login that may be fine.
     assert.match(
       result.stdout,
-      /replace the login\. See the installed package's guide\/troubleshooting\.md#setup-ci-fails-with-this-authentication-id-is-already-in-use\./,
+      /replace the login\. Run suitescript-verify guide troubleshooting, section: `setup-ci` fails with "This authentication ID is already in use"\./,
     );
     assert.doesNotMatch(result.stdout, /--remove/);
     // What --info printed stays out of the output.
@@ -832,7 +832,7 @@ describe("setup-ci finds the SDF login already registered", () => {
     assert.match(stdout, /then run [^\n]*setup-ci[^\n]* again/);
     assert.match(
       stdout,
-      /See the installed package's guide\/troubleshooting\.md#setup-ci-fails-with-this-authentication-id-is-already-in-use\./,
+      /Run suitescript-verify guide troubleshooting, section: `setup-ci` fails with "This authentication ID is already in use"\./,
     );
   };
 

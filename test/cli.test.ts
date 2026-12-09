@@ -161,6 +161,59 @@ describe("help", () => {
   });
 });
 
+describe("guide", () => {
+  const shipped = (file: string) =>
+    readFileSync(join(import.meta.dirname, "..", file), "utf8");
+
+  /** A folder with no verification folder and no configuration. */
+  const bare = () => {
+    const dir = mkdtempSync(join(tmpdir(), "suitescript-verify-guide-"));
+    temps.push(dir);
+    return dir;
+  };
+
+  it("prints the installed README with no name, in a folder with no configuration", () => {
+    const result = cli(["guide"], bare());
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, shipped("README.md"));
+  });
+
+  it("is listed in help", () => {
+    assert.match(cli(["help"], bare()).stdout, /^ {2}guide \[<name>\] /m);
+  });
+
+  it("prints a guide file by its name, with or without .md", () => {
+    for (const name of ["troubleshooting", "troubleshooting.md"]) {
+      const result = cli(["guide", name], bare());
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, shipped("guide/troubleshooting.md"));
+    }
+  });
+
+  it("refuses a name that is not a guide file and lists the names", () => {
+    for (const name of ["frobnicate", "Setup", "../package", "readme"]) {
+      const result = cli(["guide", name], bare());
+      assert.equal(result.status, 1, name);
+      assert.equal(result.stdout, "", name);
+      assert.ok(
+        result.stderr.includes(`No guide file "${name}"`),
+        result.stderr,
+      );
+      for (const known of [
+        "agents",
+        "deploy",
+        "probes",
+        "setup",
+        "suitelet-probes",
+        "troubleshooting",
+        "verification-method",
+      ]) {
+        assert.match(result.stderr, new RegExp(`\\b${known}\\b`), known);
+      }
+    }
+  });
+});
+
 describe("deploy", () => {
   it("dry-runs through the project's SuiteCloud CLI, from the SDF folder, without the license variable", () => {
     const project = fakeProject();
@@ -727,7 +780,7 @@ describe("SUITESCRIPT_VERIFY_RUNNER_ID", () => {
       // 1.x cleanup cannot build this folder while it holds the 2.0 objects.
       assert.match(
         result.stderr,
-        /first delete customrole_\*\.xml, customscript_\*_rl\.xml, customscript_\*_sl\.xml and customscript_\*_rh\.xml from [^\n]*Objects[^\n]*"Upgrading from 1\.x" in the installed package's guide\/setup\.md\./,
+        /first delete customrole_\*\.xml, customscript_\*_rl\.xml, customscript_\*_sl\.xml and customscript_\*_rh\.xml from [^\n]*Objects[^\n]*Run suitescript-verify guide setup, section: Upgrading from 1\.x\./,
       );
       assert.equal(
         cli([command], project).stderr.includes("still be deployed"),
@@ -862,7 +915,7 @@ describe("a project nested in a subfolder of a repository", () => {
     assert.match(out, /--dir \./);
     assert.match(
       out,
-      /see "Keeping the tooling in a subfolder" in the installed package's guide\/setup\.md/,
+      /run suitescript-verify guide setup, section: Keeping the tooling in a subfolder\)/,
     );
     assert.equal(out.includes("suitescript-verify init"), false);
     // Only the real problem: no step sends the maintainer to create what exists.

@@ -6,7 +6,7 @@
 
 Run probes in a NetSuite **sandbox** to verify what SuiteScript modules do, from a CLI that is safe to hand to an agent: sandbox only, a person approves every write at a terminal, and output is scrubbed of identifiers.
 
-**Agents:** read [guide/agents.md](guide/agents.md) before running anything.
+**Agents:** read [guide/agents.md](guide/agents.md) (`suitescript-verify guide agents`) before running anything.
 
 **Note:** this package never accepts Oracle's SuiteCloud license. Install `@oracle/suitecloud-cli` in your project, approve its install script and accept the license yourself (see [Setup](guide/setup.md#doing-it-by-hand), step 2, which also covers an npm without the `install-scripts` command).
 
@@ -30,7 +30,7 @@ Run these at your own terminal:
 
 ## Guide
 
-This README and the `guide/` folder ship with each version. The copy installed with your version is the authority (under npm and pnpm, in `node_modules/suitescript-verify/`), not the newer text that links on npmjs.com lead to.
+This README and the `guide/` folder ship with each version. The copy installed with your version is the authority, not the newer text that links on npmjs.com lead to. `suitescript-verify guide` prints it under any package manager: the README with no name, or a guide file by its name, such as `suitescript-verify guide troubleshooting`.
 
 - [For agents](guide/agents.md): the rules an agent follows, read first
 - [Verification method](guide/verification-method.md): when to verify, how, and how to record it

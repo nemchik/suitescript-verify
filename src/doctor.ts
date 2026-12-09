@@ -11,6 +11,7 @@ import {
   resultsDirGuidance,
   resultsDirKey,
 } from "./config.ts";
+import { guideCommand } from "./guide.ts";
 
 /** Who does the next step. The maintainer's own steps are never an agent's. */
 export type Owner = "maintainer" | "agent";
@@ -108,7 +109,7 @@ function keyType(path: string): string {
 export const isSandboxAccount = (account: string) =>
   /^\d{5,8}_SB\d+$/i.test(account);
 
-const rerunWithDirGuidance = `This folder already looks like a verification folder, so the package is reading a nested one that does not exist. Run the command again with --dir . (see "Keeping the tooling in a subfolder" in the installed package's guide/setup.md). Do not run init: it would create a nested verification folder.`;
+const rerunWithDirGuidance = `This folder already looks like a verification folder, so the package is reading a nested one that does not exist. Run the command again with --dir . (run ${guideCommand("setup", `Keeping the tooling in a subfolder`)}). Do not run init: it would create a nested verification folder.`;
 
 /**
  * Whether the command ran inside a verification folder without `--dir .`: the

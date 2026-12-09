@@ -25,7 +25,7 @@ import {
   formatFootprint,
   readFootprint,
 } from "./footprint.ts";
-import { guide, guideSection } from "./guide.ts";
+import { guide, guideSection, guideUsage } from "./guide.ts";
 import { init } from "./init.ts";
 import { scrub } from "./netsuite.ts";
 import { callRunner, knownIds, runProbe } from "./run.ts";
@@ -60,7 +60,7 @@ Commands:
   deploy [--approved]                  Dry-run the runner deployment; --approved deploys, from your own terminal
   run <probe> [--param name=value ...] [--draft]              Run one RESTlet or Suitelet probe through the runner; --draft writes a results page
   cleanup [--approved]                 List what the runner id left in the sandbox; --approved empties the scratch area, switches the deployments off and the execution roles inactive (dry run without it)
-  guide [<name>]                       Print the installed guide: the README, or the guide file of that name (for example guide troubleshooting); needs no setup
+  ${guideUsage.padEnd(37)}Print the installed guide: the README, or the guide file of that name (for example guide troubleshooting); needs no setup
   version, --version                   Print the package version
   help                                 Show this help
 

@@ -196,10 +196,18 @@ describe("the published package", () => {
     const sources = repositoryFiles().filter(
       (file) => file.startsWith("src/") && file.endsWith(".ts"),
     );
+    // Comments may name this repository's files; the code's strings may not
+    // name a guide file, the package's install folder or a path into it.
+    const code = (source: string) =>
+      read(source)
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "");
     const paths = sources.flatMap((source) =>
-      [...read(source).matchAll(/installed package's[^`"\n]*/g)].map(
-        (m) => `${source}: ${m[0]}`,
-      ),
+      [
+        ...code(source).matchAll(
+          /installed package's[^`"\n]*|guide\/[a-z-]+\.md\b|node_modules\/suitescript-verify/g,
+        ),
+      ].map((m) => `${source}: ${m[0]}`),
     );
     assert.deepEqual(paths, []);
   });

@@ -162,7 +162,7 @@ describe("help", () => {
 });
 
 describe("guide", () => {
-  const shipped = (file: string) =>
+  const shippedText = (file: string) =>
     readFileSync(join(import.meta.dirname, "..", file), "utf8");
 
   /** A folder with no verification folder and no configuration. */
@@ -175,7 +175,7 @@ describe("guide", () => {
   it("prints the installed README with no name, in a folder with no configuration", () => {
     const result = cli(["guide"], bare());
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, shipped("README.md"));
+    assert.equal(result.stdout, shippedText("README.md"));
   });
 
   it("is listed in help", () => {
@@ -186,7 +186,7 @@ describe("guide", () => {
     for (const name of ["troubleshooting", "troubleshooting.md"]) {
       const result = cli(["guide", name], bare());
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(result.stdout, shipped("guide/troubleshooting.md"));
+      assert.equal(result.stdout, shippedText("guide/troubleshooting.md"));
     }
   });
 
@@ -206,7 +206,8 @@ describe("guide", () => {
         result.stderr.includes(`No guide file "${name}"`),
         result.stderr,
       );
-      for (const known of [
+      const listed = /one of: ([^\n]*)\.\s*$/.exec(result.stderr)?.[1];
+      assert.deepEqual(listed?.split(", "), [
         "agents",
         "deploy",
         "probes",
@@ -214,9 +215,7 @@ describe("guide", () => {
         "suitelet-probes",
         "troubleshooting",
         "verification-method",
-      ]) {
-        assert.match(result.stderr, new RegExp(`\\b${known}\\b`), known);
-      }
+      ]);
     }
   });
 });

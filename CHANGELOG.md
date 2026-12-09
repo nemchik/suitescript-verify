@@ -1,5 +1,27 @@
 # Changelog
 
+## [3.0.0](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v2.0.0...suitescript-verify-v3.0.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* probes can now write under deploy-written execution roles. The runner's role holds only login and REST web services permissions, Suitelet probes run in slots under their execution role, the old customdeploy_<id>_sl deployment is no longer written and must be switched off by hand, a RESTlet probe with a permission or @writes runs through its slot in a RESTlet host with a 45 second cap, and `deploy --approved` asks for the highest level word (VIEW when nothing writes) instead of DEPLOY.
+
+### Features
+
+* add a guide command that prints the installed guide ([#128](https://github.com/nemchik/suitescript-verify/issues/128)) ([7771fa7](https://github.com/nemchik/suitescript-verify/commit/7771fa7f1c88c4326da917b87a4dd356adcbe6ad))
+* probes that return a Promise, and probe timeouts ([#68](https://github.com/nemchik/suitescript-verify/issues/68)) ([b1080b1](https://github.com/nemchik/suitescript-verify/commit/b1080b14853bf7b6fdfc9348ed272f4c2a89d417))
+* report each probe's governance usage ([#82](https://github.com/nemchik/suitescript-verify/issues/82)) ([89ef903](https://github.com/nemchik/suitescript-verify/commit/89ef9037ffcffbb205b22d71e19ca5a0f20d2655))
+* writing probes and execution roles (3.0) ([#97](https://github.com/nemchik/suitescript-verify/issues/97)) ([ef45ad7](https://github.com/nemchik/suitescript-verify/commit/ef45ad786fb7ff2a2cc2bdf784d39ec6bd13ea18))
+
+
+### Bug Fixes
+
+* doctor suggests --dir . in a verification folder ([#70](https://github.com/nemchik/suitescript-verify/issues/70)) ([#75](https://github.com/nemchik/suitescript-verify/issues/75)) ([14f7301](https://github.com/nemchik/suitescript-verify/commit/14f7301f521ac12387c7abc8480166c79c39d23a))
+* have the SuiteCloud CLI's install script approved (npm allowScripts) ([#121](https://github.com/nemchik/suitescript-verify/issues/121)) ([9d9c3b7](https://github.com/nemchik/suitescript-verify/commit/9d9c3b7b805d4a2358df03595e8e8270608b8608))
+* let post-checkout and post-merge hooks report git-pull-run failures ([#124](https://github.com/nemchik/suitescript-verify/issues/124)) ([bd85ee0](https://github.com/nemchik/suitescript-verify/commit/bd85ee0d1b42c01b4ae8f7733c8697fea2a9118f))
+* setup-ci reuses the SDF login another project registered ([#119](https://github.com/nemchik/suitescript-verify/issues/119)) ([d7f8a39](https://github.com/nemchik/suitescript-verify/commit/d7f8a39e9d57e91694c8585771cd880d8432828d))
+
 ## [2.0.0](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v1.1.0...suitescript-verify-v2.0.0) (2026-11-18)
 
 

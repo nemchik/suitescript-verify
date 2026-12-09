@@ -4,16 +4,17 @@ import { UsageError } from "./shared.ts";
 /** A file or folder shipped with the running package, wherever the package manager put it. */
 const shipped = (path: string) => new URL(`../${path}`, import.meta.url);
 
+/** The command that prints the README; a guide file's name follows it. */
+const command = "suitescript-verify guide";
+
 /** The command's form, for the help and its own usage error. */
 export const guideUsage = "guide [<name>]";
 
 /**
- * How a message sends its reader to a guide file, or with no name to the
- * README: a command, which works wherever the package is installed, rather
- * than a path into it.
+ * How a message sends its reader to a guide file: a command, which works
+ * wherever the package is installed, rather than a path into it.
  */
-export const guideCommand = (name?: string) =>
-  `suitescript-verify guide${name === undefined ? "" : ` ${name}`}`;
+export const guideCommand = (name: string) => `${command} ${name}`;
 
 /**
  * How a message sends its reader to one section of a guide file: the command in
@@ -21,7 +22,7 @@ export const guideCommand = (name?: string) =>
  * heading as written, which holds backticks and quotes, to find in the output.
  */
 export const guideSection = (name: string, heading: string) =>
-  `Run ${guideCommand(name)}. Find the section headed: ${heading}.`;
+  `Run ${command} ${name}. Find the section headed: ${heading}.`;
 
 /** The names `guide` takes: the guide files' names without `.md`. */
 const guideNames = () =>
@@ -48,7 +49,7 @@ export function guide(args: string[]): number {
   const guideName = name.replace(/\.md$/, "");
   if (!names.includes(guideName)) {
     throw new UsageError(
-      `No guide file "${name}". Run ${guideCommand()} for the README, or ${guideCommand("<name>")} for one of: ${names.join(", ")}.`,
+      `No guide file "${name}". Run ${command} for the README, or ${command} <name> for one of: ${names.join(", ")}.`,
     );
   }
   process.stdout.write(readFileSync(shipped(`guide/${guideName}.md`)));

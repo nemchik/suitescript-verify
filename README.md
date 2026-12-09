@@ -32,13 +32,13 @@ Run these at your own terminal:
 
 This README and the `guide/` folder ship with each version. The copy installed with your version is the authority, not the newer text that links on npmjs.com lead to. `suitescript-verify guide` prints it, with no path to find: the README with no name, or a guide file by its name, such as `suitescript-verify guide troubleshooting`.
 
-- [For agents](guide/agents.md): the rules an agent follows, read first
-- [Verification method](guide/verification-method.md): when to verify, how, and how to record it
-- [Setup](guide/setup.md): `init`, the guided `setup` or each step by hand, every `SUITESCRIPT_VERIFY_` setting, and upgrading from 2.x and 1.x
-- [Deploy](guide/deploy.md): put the runner in the sandbox, and clean up
-- [Probes](guide/probes.md): write and run them, and what the guardrails do not stop
-- [Suitelet probes](guide/suitelet-probes.md): probes that run in the Suitelet host
-- [Troubleshooting](guide/troubleshooting.md): by symptom, and adding a lesson
+- [For agents](guide/agents.md) (`suitescript-verify guide agents`): the rules an agent follows, read first
+- [Verification method](guide/verification-method.md) (`suitescript-verify guide verification-method`): when to verify, how, and how to record it
+- [Setup](guide/setup.md) (`suitescript-verify guide setup`): `init`, the guided `setup` or each step by hand, every `SUITESCRIPT_VERIFY_` setting, and upgrading from 2.x and 1.x
+- [Deploy](guide/deploy.md) (`suitescript-verify guide deploy`): put the runner in the sandbox, and clean up
+- [Probes](guide/probes.md) (`suitescript-verify guide probes`): write and run them, and what the guardrails do not stop
+- [Suitelet probes](guide/suitelet-probes.md) (`suitescript-verify guide suitelet-probes`): probes that run in the Suitelet host
+- [Troubleshooting](guide/troubleshooting.md) (`suitescript-verify guide troubleshooting`): by symptom, and adding a lesson
 
 ## License
 

@@ -32,6 +32,12 @@ function repositoryFiles(): string[] {
   return result.stdout.split("\n").filter(Boolean);
 }
 
+/** The CLI's TypeScript sources, whose messages the guide checks read. */
+const cliSources = () =>
+  repositoryFiles().filter(
+    (file) => file.startsWith("src/") && file.endsWith(".ts"),
+  );
+
 /** The guide files that ship beside the README. */
 const guideFiles = [
   "guide/agents.md",
@@ -185,24 +191,25 @@ describe("the published package", () => {
 
   it("sends agents from the README to their rules and links every guide file", () => {
     const readme = read("README.md");
+    // Each entry links its file and shows the command that prints it.
     const unlinked = guideFiles.filter(
-      (page) => !readme.includes(`](${page})`),
+      (page) =>
+        !readme.includes(
+          `](${page}) (\`suitescript-verify guide ${posix.basename(page, ".md")}\`)`,
+        ),
     );
     assert.deepEqual(unlinked, []);
     assert.match(readme, /\*\*Agents:\*\* read \[guide\/agents\.md\]/);
   });
 
   it("sends the CLI's messages to the guide through the guide command, never a path", () => {
-    const sources = repositoryFiles().filter(
-      (file) => file.startsWith("src/") && file.endsWith(".ts"),
-    );
     // Comments may name this repository's files; the code's strings may not
     // name a guide file, the package's install folder or a path into it.
     const code = (source: string) =>
       read(source)
         .replace(/\/\*[\s\S]*?\*\//g, "")
         .replace(/^\s*\/\/.*$/gm, "");
-    const paths = sources.flatMap((source) =>
+    const paths = cliSources().flatMap((source) =>
       [
         ...code(source).matchAll(
           /installed package's[^`"\n]*|guide\/[a-z-]+\.md\b|node_modules\/suitescript-verify/g,
@@ -213,10 +220,7 @@ describe("the published package", () => {
   });
 
   it("names in the CLI's messages only guide files and sections that ship", () => {
-    const sources = repositoryFiles().filter(
-      (file) => file.startsWith("src/") && file.endsWith(".ts"),
-    );
-    const wrong = sources.flatMap((source) => {
+    const wrong = cliSources().flatMap((source) => {
       const code = read(source);
       const readme = [...code.matchAll(/in the README|the README's/g)].map(
         (m) => `${source}: ${m[0]}`,
@@ -228,11 +232,7 @@ describe("the published package", () => {
         .map((m) => `${source}: ${m[0]}`);
       // guideCommand names a file in double quotes; guideSection also names a
       // heading, verbatim as it reads, in backticks.
-      // src/guide.ts defines them, so its calls pass parameters, not names.
-      const calls =
-        source === "src/guide.ts"
-          ? []
-          : [...code.matchAll(/guide(?:Command|Section)\(([^)]*)\)/g)];
+      const calls = [...code.matchAll(/guide(?:Command|Section)\(([^)]*)\)/g)];
       const commands = calls
         .filter(([, call]) => {
           const m =

@@ -4,6 +4,7 @@ Read this before running anything. The rest of the guide is for people and agent
 
 ## Rules
 
+- Read the guide installed with the package through `suitescript-verify guide <name>` (`agents`, `setup`, `troubleshooting` and so on; no name prints the README). It prints that version's file, so you need no path into the installed package. When a message names a section, find its heading in that output.
 - If you can run the test yourself, do: a **probe** runs in a sandbox through the runner, RESTlet and Suitelet probes alike. Run `suitescript-verify doctor` first, and again after every deploy: its last step asks the deployed runner for its self-check. It only reads, so it is always safe to run.
 - Setup is mostly the person's (browser login, role, certificate). Ask the person to run `suitescript-verify setup` in their own terminal: it refuses to run without one, so you never handle a credential or a typed confirmation. When a `doctor` check fails, relay its next step and wait.
 - Never add a permission to the runner's role by hand: it holds only what logging in needs, and a probe declares what it needs with `@permission` and runs under an execution role (see [Permissions](probes.md#permissions)). No deploy removes a hand-added one.

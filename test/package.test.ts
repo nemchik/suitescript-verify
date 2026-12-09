@@ -32,6 +32,12 @@ function repositoryFiles(): string[] {
   return result.stdout.split("\n").filter(Boolean);
 }
 
+/** The CLI's TypeScript sources, whose messages the guide checks read. */
+const cliSources = () =>
+  repositoryFiles().filter(
+    (file) => file.startsWith("src/") && file.endsWith(".ts"),
+  );
+
 /** The guide files that ship beside the README. */
 const guideFiles = [
   "guide/agents.md",
@@ -55,21 +61,37 @@ function slug(heading: string): string {
     .replace(/\s/g, "-");
 }
 
-/** The anchors a Markdown file's headings give, outside code blocks, numbered as GitHub numbers repeats. */
-function anchors(markdown: string): Set<string> {
-  const found = new Set<string>();
+/** A Markdown file's headings outside code blocks, in order: each one's level and its text as written. */
+function headingLines(markdown: string): { level: number; text: string }[] {
+  const found: { level: number; text: string }[] = [];
   let fenced = false;
   for (const line of markdown.split("\n")) {
     if (line.startsWith("```")) fenced = !fenced;
-    const heading = !fenced && /^#{1,6} (.+)$/.exec(line)?.[1];
-    if (!heading) continue;
-    const base = slug(heading);
+    const [, hashes, text] = (!fenced && /^(#{1,6}) (.+)$/.exec(line)) || [];
+    if (hashes && text) found.push({ level: hashes.length, text: text.trim() });
+  }
+  return found;
+}
+
+/** The anchors a Markdown file's headings give, numbered as GitHub numbers repeats. */
+function anchors(markdown: string): Set<string> {
+  const found = new Set<string>();
+  for (const { text } of headingLines(markdown)) {
+    const base = slug(text);
     let anchor = base;
     for (let n = 1; found.has(anchor); n++) anchor = `${base}-${n}`;
     found.add(anchor);
   }
   return found;
 }
+
+/** A Markdown file's headings below the title, as written. */
+const headings = (markdown: string) =>
+  new Set(
+    headingLines(markdown)
+      .filter(({ level }) => level >= 2)
+      .map(({ text }) => text),
+  );
 
 /** What a published version must hold; a build that is missing fails here instead of passing the stray check on an empty list. */
 const required = [
@@ -169,18 +191,36 @@ describe("the published package", () => {
 
   it("sends agents from the README to their rules and links every guide file", () => {
     const readme = read("README.md");
+    // Each entry links its file and shows the command that prints it.
     const unlinked = guideFiles.filter(
-      (page) => !readme.includes(`](${page})`),
+      (page) =>
+        !readme.includes(
+          `](${page}) (\`suitescript-verify guide ${posix.basename(page, ".md")}\`)`,
+        ),
     );
     assert.deepEqual(unlinked, []);
     assert.match(readme, /\*\*Agents:\*\* read \[guide\/agents\.md\]/);
   });
 
-  it("names in the CLI's messages only guide files and sections that ship", () => {
-    const sources = repositoryFiles().filter(
-      (file) => file.startsWith("src/") && file.endsWith(".ts"),
+  it("sends the CLI's messages to the guide through the guide command, never a path", () => {
+    // Comments may name this repository's files; the code's strings may not
+    // name a guide file, the package's install folder or a path into it.
+    const code = (source: string) =>
+      read(source)
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "");
+    const paths = cliSources().flatMap((source) =>
+      [
+        ...code(source).matchAll(
+          /installed package's[^`"\n]*|guide\/[a-z-]+\.md\b|node_modules\/suitescript-verify/g,
+        ),
+      ].map((m) => `${source}: ${m[0]}`),
     );
-    const wrong = sources.flatMap((source) => {
+    assert.deepEqual(paths, []);
+  });
+
+  it("names in the CLI's messages only guide files and sections that ship", () => {
+    const wrong = cliSources().flatMap((source) => {
       const code = read(source);
       const readme = [...code.matchAll(/in the README|the README's/g)].map(
         (m) => `${source}: ${m[0]}`,
@@ -190,17 +230,23 @@ describe("the published package", () => {
       ]
         .filter(([, page, anchor]) => !resolves(page as string, anchor))
         .map((m) => `${source}: ${m[0]}`);
-      const paths = [...code.matchAll(/guidePath\("([a-z-]+\.md)"\)/g)]
-        .filter(([, page]) => !resolves(`guide/${page}`))
+      // guideCommand names a file in double quotes; guideSection also names a
+      // heading, verbatim as it reads, in backticks.
+      const calls = [...code.matchAll(/guide(?:Command|Section)\(([^)]*)\)/g)];
+      const commands = calls
+        .filter(([, call]) => {
+          const m =
+            /^\s*"([a-z-]+)"\s*(?:,\s*`((?:[^`\\]|\\.)*)`\s*)?,?\s*$/.exec(
+              call as string,
+            );
+          if (!m) return true;
+          const page = `guide/${m[1]}.md`;
+          if (!files.includes(page)) return true;
+          if (m[2] === undefined) return false;
+          return !headings(read(page)).has(m[2].replace(/\\(.)/g, "$1"));
+        })
         .map((m) => `${source}: ${m[0]}`);
-      const sections = [
-        ...code.matchAll(
-          /\\?"([^"\\]+)\\?" in the installed package's (guide\/[a-z-]+\.md)/g,
-        ),
-      ]
-        .filter((m) => !resolves(m[2] as string, slug(m[1] as string)))
-        .map((m) => `${source}: "${m[1]}" in ${m[2]}`);
-      return [...readme, ...pages, ...paths, ...sections];
+      return [...readme, ...pages, ...commands];
     });
     assert.deepEqual(wrong, []);
   });

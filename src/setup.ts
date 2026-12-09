@@ -10,6 +10,7 @@ import {
   names,
   runChecks,
 } from "./doctor.ts";
+import { guideCommand } from "./guide.ts";
 import { selfCheckStep } from "./selfcheck.ts";
 import { ask, askHidden, flagValue, saveEnv, UsageError } from "./shared.ts";
 
@@ -227,7 +228,7 @@ export async function setup(
     const status = await commands.setupCi();
     if (status !== 0) {
       console.log(
-        "\nsetup-ci failed; see the installed package's guide/troubleshooting.md, then run suitescript-verify setup again.",
+        `\nsetup-ci failed; run ${guideCommand("troubleshooting")}, then run suitescript-verify setup again.`,
       );
       return status;
     }

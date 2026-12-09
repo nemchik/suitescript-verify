@@ -25,7 +25,7 @@ import {
   formatFootprint,
   readFootprint,
 } from "./footprint.ts";
-import { guide, guideCommand } from "./guide.ts";
+import { guide, guideSection } from "./guide.ts";
 import { init } from "./init.ts";
 import { scrub } from "./netsuite.ts";
 import { callRunner, knownIds, runProbe } from "./run.ts";
@@ -169,7 +169,7 @@ function buildRunner(config: Config, deployed: boolean, rolesOnly = false) {
   for (const { id, legacy } of built.replacedRunners) {
     console.warn(
       legacy
-        ? `This folder held a suitescript-verify 1.x runner for the id "${id}" (customscript_${id}_runner), which may still be deployed in the sandbox. To turn it off, run cleanup --approved with suitescript-verify 1.x and ${runnerIdKey}=${id}, but first delete customrole_*.xml, customscript_*_rl.xml, customscript_*_sl.xml and customscript_*_rh.xml from ${objectsDir(config)}, or 1.x cannot build the folder. Run ${guideCommand("setup", `Upgrading from 1.x`)}.`
+        ? `This folder held a suitescript-verify 1.x runner for the id "${id}" (customscript_${id}_runner), which may still be deployed in the sandbox. To turn it off, run cleanup --approved with suitescript-verify 1.x and ${runnerIdKey}=${id}, but first delete customrole_*.xml, customscript_*_rl.xml, customscript_*_sl.xml and customscript_*_rh.xml from ${objectsDir(config)}, or 1.x cannot build the folder. ${guideSection("setup", `Upgrading from 1.x`)}`
         : `This folder held a runner for the id "${id}", which may still be deployed in the sandbox. To turn it off, run cleanup with ${runnerIdKey}=${id}, then switch back.`,
     );
   }
@@ -348,7 +348,7 @@ const WITH_PASSKEY =
   "with SUITECLOUD_CI_PASSKEY set to this project's passkey (SUITESCRIPT_VERIFY_PASSKEY)";
 
 /** How to replace the stored SDF login, and what that costs the other projects. */
-const REPLACE_SDF_LOGIN = `Every project on this machine deploys with that login, so removing it affects them all: they deploy with whatever this project registers next. To replace it, run npx suitecloud account:manageauth --remove ${AUTH_ID} ${WITH_PASSKEY}, then run suitescript-verify setup-ci (or setup) again. Run ${guideCommand("troubleshooting", `\`setup-ci\` fails with "This authentication ID is already in use"`)}.`;
+const REPLACE_SDF_LOGIN = `Every project on this machine deploys with that login, so removing it affects them all: they deploy with whatever this project registers next. To replace it, run npx suitecloud account:manageauth --remove ${AUTH_ID} ${WITH_PASSKEY}, then run suitescript-verify setup-ci (or setup) again. ${guideSection("troubleshooting", `\`setup-ci\` fails with "This authentication ID is already in use"`)}`;
 
 /** What the SuiteCloud CLI says when this project's passkey cannot decrypt the machine's SDF login. */
 const CANNOT_DECRYPT = /passkey cannot decrypt the credentials file/i;
@@ -357,11 +357,11 @@ const CANNOT_DECRYPT = /passkey cannot decrypt the credentials file/i;
 const SUITECLOUD_HINTS: [RegExp, string][] = [
   [
     CANNOT_DECRYPT,
-    `The SuiteCloud CLI keeps this machine's SDF login in one file under one passkey (seen with setup-ci; for deploy this is unverified), and this project's passkey cannot decrypt it: it was most likely registered with another passkey, usually another project's on this machine, and every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. Run ${guideCommand("troubleshooting", `\`setup-ci\` or \`deploy\` fails with "The current passkey cannot decrypt the credentials file"`)}.`,
+    `The SuiteCloud CLI keeps this machine's SDF login in one file under one passkey (seen with setup-ci; for deploy this is unverified), and this project's passkey cannot decrypt it: it was most likely registered with another passkey, usually another project's on this machine, and every project here must use the same one. Copy SUITESCRIPT_VERIFY_PASSKEY from that project's .env.local into this project's .env.local (edit the file by hand: env set does not set the passkey), then run the command again. Do not delete the credentials file, as the CLI suggests: that removes the SDF login every other project on this machine deploys with. ${guideSection("troubleshooting", `\`setup-ci\` or \`deploy\` fails with "The current passkey cannot decrypt the credentials file"`)}`,
   ],
   [
     /'Bulk Manage Roles' permission/i,
-    `The SDF login's role needs Bulk Manage Roles (or Administrator) to deploy the runner's role, and setup-ci must have registered that role: the deploy runs as the role of the SDF login setup-ci registered. Run ${guideCommand("troubleshooting", `\`deploy\` fails with "You need the 'Bulk Manage Roles' permission"`)}.`,
+    `The SDF login's role needs Bulk Manage Roles (or Administrator) to deploy the runner's role, and setup-ci must have registered that role: the deploy runs as the role of the SDF login setup-ci registered. ${guideSection("troubleshooting", `\`deploy\` fails with "You need the 'Bulk Manage Roles' permission"`)}`,
   ],
 ];
 
@@ -458,7 +458,8 @@ function useStoredSdfLogin(file: string): boolean {
  * `account:setup:ci` refused {@link AUTH_ID} because it already holds an auth
  * id by that name. At NetSuite 2026.2 with SuiteCloud CLI 4.1.1 it refused on
  * the name alone, before logging in, for the same account, another role and
- * another account (guide/troubleshooting.md#setup-ci-fails-with-this-authentication-id-is-already-in-use).
+ * another account (the troubleshooting guide's section on "This authentication
+ * ID is already in use").
  * Another project on this machine may have registered the SDF login: reuse it
  * when it is for this project's account, and otherwise refuse with what was found.
  */
@@ -512,7 +513,7 @@ async function reuseOrRefuseStoredSdfLogin(
     return 1;
   }
   console.log(
-    `\nReusing the SDF login (auth id ${AUTH_ID}) the SuiteCloud CLI already holds: same account, role ${stored.role}. If this project's SDF certificate maps to another role, replace the login. Run ${guideCommand("troubleshooting", `\`setup-ci\` fails with "This authentication ID is already in use"`)}.\n`,
+    `\nReusing the SDF login (auth id ${AUTH_ID}) the SuiteCloud CLI already holds: same account, role ${stored.role}. If this project's SDF certificate maps to another role, replace the login. ${guideSection("troubleshooting", `\`setup-ci\` fails with "This authentication ID is already in use"`)}\n`,
   );
   console.log(CI_NOTES);
   return 0;

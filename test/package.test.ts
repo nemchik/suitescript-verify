@@ -55,15 +55,23 @@ function slug(heading: string): string {
     .replace(/\s/g, "-");
 }
 
-/** The anchors a Markdown file's headings give, outside code blocks, numbered as GitHub numbers repeats. */
-function anchors(markdown: string): Set<string> {
-  const found = new Set<string>();
+/** A Markdown file's headings outside code blocks, in order: each one's level and its text as written. */
+function headingLines(markdown: string): { level: number; text: string }[] {
+  const found: { level: number; text: string }[] = [];
   let fenced = false;
   for (const line of markdown.split("\n")) {
     if (line.startsWith("```")) fenced = !fenced;
-    const heading = !fenced && /^#{1,6} (.+)$/.exec(line)?.[1];
-    if (!heading) continue;
-    const base = slug(heading);
+    const [, hashes, text] = (!fenced && /^(#{1,6}) (.+)$/.exec(line)) || [];
+    if (hashes && text) found.push({ level: hashes.length, text: text.trim() });
+  }
+  return found;
+}
+
+/** The anchors a Markdown file's headings give, numbered as GitHub numbers repeats. */
+function anchors(markdown: string): Set<string> {
+  const found = new Set<string>();
+  for (const { text } of headingLines(markdown)) {
+    const base = slug(text);
     let anchor = base;
     for (let n = 1; found.has(anchor); n++) anchor = `${base}-${n}`;
     found.add(anchor);
@@ -71,17 +79,13 @@ function anchors(markdown: string): Set<string> {
   return found;
 }
 
-/** A Markdown file's headings below the title, as written, outside code blocks. */
-function headings(markdown: string): Set<string> {
-  const found = new Set<string>();
-  let fenced = false;
-  for (const line of markdown.split("\n")) {
-    if (line.startsWith("```")) fenced = !fenced;
-    const heading = !fenced && /^#{2,6} (.+)$/.exec(line)?.[1];
-    if (heading) found.add(heading.trim());
-  }
-  return found;
-}
+/** A Markdown file's headings below the title, as written. */
+const headings = (markdown: string) =>
+  new Set(
+    headingLines(markdown)
+      .filter(({ level }) => level >= 2)
+      .map(({ text }) => text),
+  );
 
 /** What a published version must hold; a build that is missing fails here instead of passing the stray check on an empty list. */
 const required = [
@@ -214,9 +218,13 @@ describe("the published package", () => {
       ]
         .filter(([, page, anchor]) => !resolves(page as string, anchor))
         .map((m) => `${source}: ${m[0]}`);
-      // Every call names its file in double quotes and its section, if any,
-      // verbatim as the heading reads, in backticks.
-      const calls = [...code.matchAll(/guideCommand\(([^)]*)\)/g)];
+      // guideCommand names a file in double quotes; guideSection also names a
+      // heading, verbatim as it reads, in backticks.
+      // src/guide.ts defines them, so its calls pass parameters, not names.
+      const calls =
+        source === "src/guide.ts"
+          ? []
+          : [...code.matchAll(/guide(?:Command|Section)\(([^)]*)\)/g)];
       const commands = calls
         .filter(([, call]) => {
           const m =

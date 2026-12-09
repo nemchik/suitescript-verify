@@ -5,13 +5,19 @@ import { UsageError } from "./shared.ts";
 const shipped = (path: string) => new URL(`../${path}`, import.meta.url);
 
 /**
- * How a message sends its reader to a guide file, and to one of its sections by
- * the heading as written, so that it can be found in the output: a command,
- * which works under every package manager, rather than a path into the
- * installed package.
+ * How a message sends its reader to a guide file: a command, which works
+ * wherever the package is installed, rather than a path into it.
  */
-export const guideCommand = (name: string, section?: string) =>
-  `suitescript-verify guide ${name}${section === undefined ? "" : `, section: ${section}`}`;
+export const guideCommand = (name: string) =>
+  `suitescript-verify guide ${name}`;
+
+/**
+ * How a message sends its reader to one section of a guide file: the command in
+ * a sentence of its own, so it can be copied and run as it stands, then the
+ * heading as written, which holds backticks and quotes, to find in the output.
+ */
+export const guideSection = (name: string, heading: string) =>
+  `Run ${guideCommand(name)}. Find the section headed: ${heading}.`;
 
 /** The names `guide` takes: the guide files' names without `.md`. */
 const guideNames = () =>
@@ -31,7 +37,7 @@ export function guide(args: string[]): number {
     throw new UsageError("Usage: suitescript-verify guide [<name>]");
   }
   if (name === undefined) {
-    process.stdout.write(readFileSync(shipped("README.md"), "utf8"));
+    process.stdout.write(readFileSync(shipped("README.md")));
     return 0;
   }
   const names = guideNames();
@@ -41,6 +47,6 @@ export function guide(args: string[]): number {
       `No guide file "${name}". Run suitescript-verify guide for the README, or guide <name> for one of: ${names.join(", ")}.`,
     );
   }
-  process.stdout.write(readFileSync(shipped(`guide/${guideName}.md`), "utf8"));
+  process.stdout.write(readFileSync(shipped(`guide/${guideName}.md`)));
   return 0;
 }

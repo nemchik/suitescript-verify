@@ -86,8 +86,7 @@ export const moduleClasses: Readonly<Record<string, ModuleClass>> = {
 const amdBuiltins = new Set(["require", "exports", "module"]);
 
 type Token =
-  | { kind: "string"; value: string }
-  | { kind: "other"; text: string };
+  { kind: "string"; value: string } | { kind: "other"; text: string };
 
 const keywordsBeforeRegex = new Set([
   "return",

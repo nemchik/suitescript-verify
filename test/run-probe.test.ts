@@ -1340,7 +1340,7 @@ describe("run", () => {
           permissions: {
             ADMI_SOMETHING_ELSE: "FULL",
             LIST_CUSTJOB: "VIEW",
-            LIST_EMPLOYEE: "UNREADABLE: " + "x".repeat(300),
+            LIST_EMPLOYEE: `UNREADABLE: ${"x".repeat(300)}`,
             LIST_OTHER: "SUPERUSER",
             "not a key": "VIEW",
           },
@@ -3009,7 +3009,7 @@ describe("Suitelet probes", () => {
         const permissions = {
           ADMI_SOMETHING_ELSE: "FULL",
           LIST_CUSTJOB: "VIEW",
-          LIST_EMPLOYEE: "UNREADABLE: " + "x".repeat(300),
+          LIST_EMPLOYEE: `UNREADABLE: ${"x".repeat(300)}`,
           LIST_OTHER: "SUPERUSER",
           "not a key": "VIEW",
         };

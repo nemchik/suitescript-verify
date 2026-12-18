@@ -7,9 +7,11 @@ The agent skills this repo relies on are committed in `.agents/skills/`, so ever
 
 ## Tooling
 
-Skills are managed with [`skills`](https://github.com/vercel-labs/skills), pinned in `devDependencies`. It installs to the universal `.agents/skills/` location that most agents read, and records each skill's source and content hash in `skills-lock.json`. Neither Oracle's skills nor Matt Pocock's are published to npm, so the lock file, not `package-lock.json`, pins them.
+Skills are managed with [`skills`](https://github.com/vercel-labs/skills), pinned in `devDependencies`. It stores them in `.agents/skills/` and records each skill's source, commit and content hash in `skills-lock.json`. Neither Oracle's skills nor Matt Pocock's are published to npm, so the lock file, not `package-lock.json`, pins them.
 
-Claude Code reads `.claude/skills/` instead. `.claude/skills/` is gitignored and holds links to `.agents/skills/`, created by `npm run skills:install`. Committed symlinks would not survive a Windows checkout.
+The CLI turns CRLF into LF before it hashes a skill, so a clone with any `core.autocrlf` setting writes the same lock.
+
+Claude Code reads `.claude/skills/` instead. `skills.config.yaml` names `.agents/skills/` (`universal`) and Claude Code as the only targets, so `skills install` and `skills add` link each skill into `.claude/skills/` (junctions on Windows, symlinks elsewhere). `.claude/skills/` is gitignored: the links are local, and committed symlinks would not survive a Windows checkout.
 
 ## Commands
 
@@ -18,26 +20,21 @@ Claude Code reads `.claude/skills/` instead. `.claude/skills/` is gitignored and
 | `npm run skills:install`             | Restores `.agents/skills/` from `skills-lock.json` and links it into `.claude/skills/`. Run it after cloning. |
 | `npm run skills:list`                | Lists installed skills and their sources.                                                                     |
 | `npm run skills:check`               | Exits 1 when any installed skill has an update.                                                               |
-| `npm run skills:update`              | Updates every skill to its source's latest, rewrites the lock and relinks.                                    |
-| `npm run skills:add -- <owner/repo>` | Installs every skill from a new source (universal, plus the Claude Code links).                               |
+| `npm run skills:update`              | Updates every skill to its source's latest and rewrites the lock. The links keep working.                     |
+| `npm run skills:add -- <owner/repo>` | Installs every skill from a new source and links it.                                                          |
 | `npm run skills -- <args>`           | Runs any other `skills` command (`remove`, `find`, `--help`) without `npx`.                                   |
 
-`skills:install` leaves skills that are already present as they are and fails in CI when a skill's content does not match the lock.
+`skills:install` leaves skills that already match the lock as they are, adds any missing links, and fails in CI when a skill's content does not match the lock.
 
 ## Plugins that duplicate the skills
 
-If you also have the `mattpocock-skills`, `netsuite-suitecloud`, `netsuite-ai-companion` or `netsuite-finance-analyst` Claude plugins installed, their skills load next to the committed ones as `/<plugin>:<skill>`. The repo's copy takes priority, so `.claude/settings.json` denies the plugin copy of every skill that this repo also carries. Plugin skills the repo does not carry (for example `mattpocock-skills:resolving-merge-conflicts` and the whole `netsuite-suiteskills` plugin) stay available. Disabling a whole plugin per machine (`enabledPlugins` in `.claude/settings.local.json`) is no longer needed.
+The `mattpocock-skills`, `netsuite-suitecloud`, `netsuite-ai-companion` and `netsuite-finance-analyst` Claude plugins carry the same skills. `.claude/settings.json` turns those plugins off in this repo (`enabledPlugins`, under each marketplace they come from), so Claude lists only the repo's copy. Other plugins, such as `netsuite-suiteskills`, stay on. A plugin ID that is not installed on your machine is ignored.
 
-When a source adds a skill and a plugin carries it too, add a matching `Skill(<plugin>:<skill>)` deny entry.
+Turn a plugin off only when the repo carries all of its skills: turning it off hides every skill it has. One exception is accepted: the older org-synced copy of `mattpocock-skills` still has `resolving-merge-conflicts`, which the repo does not carry, and `mattpocock-skills@synced` is off anyway, so that skill is not available here to anyone on the org copy.
 
 ## Updates
 
-`.github/workflows/sync-skills.yml` runs `npm run skills:update` every Monday and opens a pull request when anything changed. Do not edit files in `.agents/skills/` by hand: the next update overwrites them, and the lock hash stops matching.
-
-Two things make the update and the lock file reproducible across machines, and `scripts/skills.ts` (behind every `npm run skills*` command) handles both:
-
-- **Line endings.** `skills-lock.json` holds a hash of each skill's files, taken from a git clone of the source. A clone with `core.autocrlf=true` (the Windows default) has CRLF endings and a different hash from CI's, so every skill reads as outdated. The script forces `core.autocrlf=false` for the CLI's git calls only, leaving your git config alone. Run the CLI through `npm run skills -- <args>`, never as a bare `skills` or `npx skills`, or a Windows run writes CRLF hashes into the lock.
-- **Agent detection.** A CI runner has no agent, and without one `skills update` targets every supported agent, including Eve, and writes a second copy of every skill to `agent/skills/` (pull request #107). The script sets `AI_AGENT=claude` unless the environment names an agent, and the workflow sets it too. A step after the update fails the job when anything outside `.agents/skills/` and `skills-lock.json` changed.
+`.github/workflows/sync-skills.yml` runs `npm run skills:update` every Monday and opens a pull request when anything changed. A step after the update fails the job when anything outside `.agents/skills/` and `skills-lock.json` changed, which catches the CLI writing to another agent's folder. `skills update` does not read `skills.config.yaml`: it updates a skill already in `.agents/skills/` in place, but a skill missing from that folder would go to every agent the runner detects, which is all of them. The workflow sets `AI_AGENT=claude` to limit that to Claude Code. Do not edit files in `.agents/skills/` by hand: the next update overwrites them, and the lock hash stops matching.
 
 Biome ignores `skills-lock.json` (`biome.jsonc`): the CLI generates it, and its key order (`version` first) fails `useSortedKeys`.
 

@@ -1,0 +1,9 @@
+# skills CLI settings; see docs/agents/skills.md. `default` picks the targets when no `--agent` is given,
+# and `include` stops the CLI from targeting any other agent it detects.
+agents:
+  include:
+    - universal
+    - claude-code
+  default:
+    - universal
+    - claude-code

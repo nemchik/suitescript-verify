@@ -1,3 +1,6 @@
 # Normalize line endings to LF in the repository and in working copies, as
 # .editorconfig and Biome require, even where core.autocrlf is set.
 * text=auto eol=lf
+# cmd.exe needs CRLF to run labels and goto in batch files.
+*.bat text eol=crlf
+*.cmd text eol=crlf

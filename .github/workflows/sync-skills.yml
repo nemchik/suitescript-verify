@@ -14,8 +14,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: "false"
-      # The runner has no agent, so the CLI targets every supported agent and writes
-      # `agent/skills` (Eve). AI_AGENT=claude limits it to `.agents/skills`.
+      # `skills update` ignores skills.config.yaml. A skill missing from `.agents/skills/` would go to
+      # every agent the runner detects (all of them); AI_AGENT=claude limits it to Claude Code.
       - run: npm run skills:update
         env:
           AI_AGENT: claude

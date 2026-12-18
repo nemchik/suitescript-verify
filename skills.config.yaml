@@ -1,7 +1,5 @@
-# Settings for the skills CLI (`npm run skills*`). `universal` is the committed store in `.agents/skills/`,
-# and Claude Code is the only agent, so `install` and `add` link each skill there into `.claude/skills/`
-# and write no other agent folder. Without `universal`, `add` copies a new skill into `.claude/skills/`
-# only, which is gitignored.
+# skills CLI settings; see docs/agents/skills.md. `default` picks the targets when no `--agent` is given,
+# and `include` stops the CLI from targeting any other agent it detects.
 agents:
   include:
     - universal

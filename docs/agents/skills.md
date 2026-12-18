@@ -30,11 +30,11 @@ Claude Code reads `.claude/skills/` instead. `skills.config.yaml` names `.agents
 
 The `mattpocock-skills`, `netsuite-suitecloud`, `netsuite-ai-companion` and `netsuite-finance-analyst` Claude plugins carry the same skills. `.claude/settings.json` turns those plugins off in this repo (`enabledPlugins`, under each marketplace they come from), so Claude lists only the repo's copy. Other plugins, such as `netsuite-suiteskills`, stay on. A plugin ID that is not installed on your machine is ignored.
 
-Turn a plugin off only when the repo carries all of its skills: turning it off hides every skill it has.
+Turn a plugin off only when the repo carries all of its skills: turning it off hides every skill it has. One exception is accepted: the older org-synced copy of `mattpocock-skills` still has `resolving-merge-conflicts`, which the repo does not carry, and `mattpocock-skills@synced` is off anyway, so that skill is not available here to anyone on the org copy.
 
 ## Updates
 
-`.github/workflows/sync-skills.yml` runs `npm run skills:update` every Monday and opens a pull request when anything changed. A step after the update fails the job when anything outside `.agents/skills/` and `skills-lock.json` changed, which catches the CLI writing to another agent's folder. Do not edit files in `.agents/skills/` by hand: the next update overwrites them, and the lock hash stops matching.
+`.github/workflows/sync-skills.yml` runs `npm run skills:update` every Monday and opens a pull request when anything changed. A step after the update fails the job when anything outside `.agents/skills/` and `skills-lock.json` changed, which catches the CLI writing to another agent's folder. `skills update` does not read `skills.config.yaml`: it updates a skill already in `.agents/skills/` in place, but a skill missing from that folder would go to every agent the runner detects, which is all of them. That fails the job rather than opening a pull request. Do not edit files in `.agents/skills/` by hand: the next update overwrites them, and the lock hash stops matching.
 
 Biome ignores `skills-lock.json` (`biome.jsonc`): the CLI generates it, and its key order (`version` first) fails `useSortedKeys`.
 

@@ -9,7 +9,9 @@ The agent skills this repo relies on are committed in `.agents/skills/`, so ever
 
 Skills are managed with [`skills`](https://github.com/vercel-labs/skills), pinned in `devDependencies`. It stores them in `.agents/skills/` and records each skill's source, commit and content hash in `skills-lock.json`. Neither Oracle's skills nor Matt Pocock's are published to npm, so the lock file, not `package-lock.json`, pins them.
 
-Claude Code reads `.claude/skills/` instead. `skills.config.yaml` names Claude Code as the only agent, so `skills install` links each skill into `.claude/skills/` (junctions on Windows, symlinks elsewhere). `.claude/skills/` is gitignored: the links are local, and committed symlinks would not survive a Windows checkout.
+The CLI turns CRLF into LF before it hashes a skill, so a clone with any `core.autocrlf` setting writes the same lock.
+
+Claude Code reads `.claude/skills/` instead. `skills.config.yaml` names `.agents/skills/` (`universal`) and Claude Code as the only targets, so `skills install` and `skills add` link each skill into `.claude/skills/` (junctions on Windows, symlinks elsewhere). `.claude/skills/` is gitignored: the links are local, and committed symlinks would not survive a Windows checkout.
 
 ## Commands
 

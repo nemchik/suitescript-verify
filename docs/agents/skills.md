@@ -30,7 +30,7 @@ Claude Code reads `.claude/skills/` instead. `skills.config.yaml` names `.agents
 
 The `mattpocock-skills`, `netsuite-suitecloud`, `netsuite-ai-companion` and `netsuite-finance-analyst` Claude plugins carry the same skills. `.claude/settings.json` turns those plugins off in this repo (`enabledPlugins`, under each marketplace they come from), so Claude lists only the repo's copy. Other plugins, such as `netsuite-suiteskills`, stay on. A plugin ID that is not installed on your machine is ignored.
 
-Turn a plugin off only when the repo carries all of its skills: turning it off hides every skill it has. One exception is accepted: the older org-synced copy of `mattpocock-skills` still has `resolving-merge-conflicts`, which the repo does not carry, and `mattpocock-skills@synced` is off anyway, so that skill is not available here to anyone on the org copy.
+Each plugin ships a whole skill pack, and the repo's copy of the pack always wins. A plugin stays off here even when its version has a skill the repo's copy does not: the older org-synced `mattpocock-skills`, for example, still has `resolving-merge-conflicts`, which newer versions dropped. Only plugins whose pack the repo does not carry stay on.
 
 ## Updates
 

@@ -14,7 +14,11 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: "false"
+      # `skills update` ignores skills.config.yaml. A skill missing from `.agents/skills/` would go to
+      # every agent the runner detects (all of them); AI_AGENT=claude limits it to Claude Code.
       - run: npm run skills:update
+        env:
+          AI_AGENT: claude
       - name: Fail on files outside the skills
         run: |
           stray=$(git status --porcelain | grep -vE " (\.agents/skills/|skills-lock\.json)" || true)

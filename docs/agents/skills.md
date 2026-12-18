@@ -34,7 +34,7 @@ Turn a plugin off only when the repo carries all of its skills: turning it off h
 
 ## Updates
 
-`.github/workflows/sync-skills.yml` runs `npm run skills:update` every Monday and opens a pull request when anything changed. A step after the update fails the job when anything outside `.agents/skills/` and `skills-lock.json` changed, which catches the CLI writing to another agent's folder. `skills update` does not read `skills.config.yaml`: it updates a skill already in `.agents/skills/` in place, but a skill missing from that folder would go to every agent the runner detects, which is all of them. That fails the job rather than opening a pull request. Do not edit files in `.agents/skills/` by hand: the next update overwrites them, and the lock hash stops matching.
+`.github/workflows/sync-skills.yml` runs `npm run skills:update` every Monday and opens a pull request when anything changed. A step after the update fails the job when anything outside `.agents/skills/` and `skills-lock.json` changed, which catches the CLI writing to another agent's folder. `skills update` does not read `skills.config.yaml`: it updates a skill already in `.agents/skills/` in place, but a skill missing from that folder would go to every agent the runner detects, which is all of them. The workflow sets `AI_AGENT=claude` to limit that to Claude Code. Do not edit files in `.agents/skills/` by hand: the next update overwrites them, and the lock hash stops matching.
 
 Biome ignores `skills-lock.json` (`biome.jsonc`): the CLI generates it, and its key order (`version` first) fails `useSortedKeys`.
 

@@ -15,6 +15,7 @@ import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { fakeAccount } from "./fixtures/fake-account.ts";
 import { fakeNetSuite, load } from "./fixtures/load.ts";
+import { fakeTerminal } from "./fixtures/terminal.ts";
 
 /**
  * The scratch area: what a deploy writes for it, the permissions writing
@@ -303,7 +304,10 @@ describe("deploy writes the scratch area", () => {
       "verification/probes/mail.js",
       probeSource([suitelet, "@writes"]),
     );
-    assert.equal(cli(p, ["deploy"]).status, 0);
+    assert.equal(
+      cli(p, ["deploy", "--approved"], fakeTerminal(["EDIT"], p.env)).status,
+      0,
+    );
     const old = calls(p).objects.find(
       (o) => o.includes("LIST_CUSTJOB") && o.includes("<name>ssv exec "),
     );
@@ -313,7 +317,10 @@ describe("deploy writes the scratch area", () => {
       "verification/probes/edit.js",
       probeSource([suitelet, "@permission LIST_EMPLOYEE VIEW"]),
     );
-    assert.equal(cli(p, ["deploy"]).status, 0);
+    assert.equal(
+      cli(p, ["deploy", "--approved"], fakeTerminal(["WRITES"], p.env)).status,
+      0,
+    );
     const retired = calls(p).objects.find((o) => o.includes(roleIdOf(old)));
     assert.ok(retired);
     assert.match(retired, /<isinactive>T<\/isinactive>/);

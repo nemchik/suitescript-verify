@@ -406,6 +406,27 @@ describe("deploy builds the runner from the probes", () => {
       assert.match(retired ?? "", /<isinactive>T<\/isinactive>/);
     });
 
+    it("warns about a record that is not JSON, leaves it unchanged and takes the roles in the folder as applied", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      assert.equal(approved(p).status, 0);
+      const [, deployed] = lastTwo(p);
+      const old = rolesHolding(deployed.objects, "LIST_CUSTJOB");
+      assert.equal(old.length, 1);
+      const record = join(p.dir, "verification", "sdf", "applied-roles.json");
+      writeFileSync(record, "{not json");
+      write(p.dir, "verification/probes/one.js", probeSource(restlet));
+      const result = approved(p, {}, "VIEW");
+      assert.equal(result.status, 0, result.all);
+      assert.match(result.all, /applied-roles\.json is not a record/);
+      assert.equal(readFileSync(record, "utf8"), "{not json");
+      const [, second] = lastTwo(p);
+      const retired = second.objects.find((o) =>
+        o.includes(`<role scriptid="${old[0]}">`),
+      );
+      assert.match(retired ?? "", /<isinactive>T<\/isinactive>/);
+    });
+
     it("stops before the second deploy when the first fails, exits non-zero and names the step", () => {
       const p = project();
       write(p.dir, "verification/probes/one.js", probeSource(writing));

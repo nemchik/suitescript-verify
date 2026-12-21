@@ -12,7 +12,7 @@ Three generated-object rules, all enforced by SDF at 2026.2 and handled by the g
 
 ## `deploy` fails with "Invalid permlevel reference key"
 
-SDF refuses some levels for some permission keys: in a sandbox deploy, `@permission REPO_ANALYTICS VIEW` gave `Invalid permlevel reference key VIEW for permkey REPO_ANALYTICS` in step 1, so the role never reached the account. Change the probe's `@permission` to a level the key takes, then run `deploy --approved` again. With 3.0.0 the next deploy found that role in `verification/sdf/src/Objects`, took it as retired, wrote it inactive and failed on the same error every time; if 3.0.0 left you there, delete that role's file from `Objects` and deploy again.
+SDF refuses some levels for some permission keys: at 2026.2 `@permission REPO_ANALYTICS VIEW` gave `Invalid permlevel reference key VIEW for permkey REPO_ANALYTICS` in step 1, so the role never reached the account. Change the probe's `@permission` to a level the key takes, then run `deploy --approved` again. With 3.0.0 the next deploy found that role in `verification/sdf/src/Objects`, took it as retired, wrote it inactive and failed on the same error every time; if 3.0.0 left you there, delete that role's file from `Objects` and deploy again.
 
 ## `cleanup` failed halfway
 

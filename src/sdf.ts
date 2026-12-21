@@ -527,21 +527,29 @@ const retiredRoleObject = (id: string, xml: string, runnerId: string) =>
  */
 const appliedRolesFile = (sdfDir: string) => join(sdfDir, "applied-roles.json");
 
-/** The execution role ids the record holds, or undefined with no record (or one that is not JSON). */
-function readAppliedRoles(sdfDir: string): Set<string> | undefined {
+/**
+ * The execution role ids the record holds: `missing` with no record, and
+ * `unreadable` (with a warning) when the file is not a record this package
+ * wrote, which is then left as it is for the person to fix or delete.
+ */
+function readAppliedRoles(
+  sdfDir: string,
+): Set<string> | "missing" | "unreadable" {
   const file = appliedRolesFile(sdfDir);
-  if (!existsSync(file)) return undefined;
+  if (!existsSync(file)) return "missing";
   let ids: unknown;
   try {
-    ids = JSON.parse(read(file)).roles;
+    ids = JSON.parse(read(file))?.roles;
   } catch {
-    return undefined;
+    ids = undefined;
   }
-  return new Set(
-    Array.isArray(ids)
-      ? ids.filter((id): id is string => typeof id === "string")
-      : [],
-  );
+  if (!Array.isArray(ids)) {
+    console.warn(
+      `WARNING: ${file} is not a record of applied roles ({"roles": [...]}), so it is left unchanged and every execution role in Objects is taken as applied for now. Fix it, or delete it to start the record again from the roles in Objects.`,
+    );
+    return "unreadable";
+  }
+  return new Set(ids.filter((id): id is string => typeof id === "string"));
 }
 
 /** Writes the record of applied execution roles, sorted. */
@@ -556,8 +564,24 @@ const writeAppliedRoles = (sdfDir: string, ids: Iterable<string>) =>
  * Call it only after the SuiteCloud CLI reported success for a real deploy.
  */
 export function recordAppliedRoles(sdfDir: string, ids: Iterable<string>) {
-  writeAppliedRoles(sdfDir, [...(readAppliedRoles(sdfDir) ?? []), ...ids]);
+  const known = readAppliedRoles(sdfDir);
+  if (known === "unreadable") return;
+  writeAppliedRoles(sdfDir, [...(known === "missing" ? [] : known), ...ids]);
 }
+
+/** The role objects in `Objects` other than the runner's: each one's id, path, XML and whether it is an execution role. */
+const roleObjects = (objects: string, roleId: string) =>
+  objectFiles(objects, /^customrole_.*\.xml$/)
+    .filter(({ file }) => file !== `${roleId}.xml`)
+    .map(({ file, path }) => {
+      const xml = read(path);
+      return {
+        execution: xml.includes(`<name>${executionRoleNamePrefix}`),
+        id: file.replace(/\.xml$/, ""),
+        path,
+        xml,
+      };
+    });
 
 /**
  * The execution roles known to be in the account. A folder with no record yet
@@ -567,15 +591,11 @@ export function recordAppliedRoles(sdfDir: string, ids: Iterable<string>) {
  */
 function appliedRoles(sdfDir: string, objects: string, roleId: string) {
   const known = readAppliedRoles(sdfDir);
-  if (known) return known;
-  const ids = objectFiles(objects, /^customrole_.*\.xml$/)
-    .filter(
-      ({ file, path }) =>
-        file !== `${roleId}.xml` &&
-        read(path).includes(`<name>${executionRoleNamePrefix}`),
-    )
-    .map(({ file }) => file.replace(/\.xml$/, ""));
-  writeAppliedRoles(sdfDir, ids);
+  if (known instanceof Set) return known;
+  const ids = roleObjects(objects, roleId)
+    .filter(({ execution }) => execution)
+    .map(({ id }) => id);
+  if (known === "missing") writeAppliedRoles(sdfDir, ids);
   return new Set(ids);
 }
 
@@ -593,20 +613,11 @@ function retireExecutionRoles(
   current: Map<string, ExecutionRole>,
   applied: Set<string>,
 ) {
-  for (const { file, path } of objectFiles(objects, /^customrole_.*\.xml$/)) {
-    if (file === `${roleId}.xml`) continue;
-    const id = file.replace(/\.xml$/, "");
-    const retired = read(path);
-    if (
-      !retired.includes(`<name>${executionRoleNamePrefix}`) ||
-      (!current.has(id) && !applied.has(id))
-    ) {
+  for (const { execution, id, path, xml } of roleObjects(objects, roleId)) {
+    if (!execution || (!current.has(id) && !applied.has(id))) {
       rmSync(path);
     } else if (!current.has(id)) {
-      writeFileSync(
-        path,
-        retiredRoleObject(file.replace(/\.xml$/, ""), retired, runnerId),
-      );
+      writeFileSync(path, retiredRoleObject(id, xml, runnerId));
     }
   }
 }

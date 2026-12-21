@@ -52,7 +52,7 @@
     "git-pull-run": "2.1.0",
     "lefthook": "2.3.3",
     "skills": "1.11.0",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "peerDependencies": {
     "@oracle/suitecloud-cli": "^4.1.1"

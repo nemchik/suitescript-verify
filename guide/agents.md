@@ -18,4 +18,6 @@ Read this before running anything. The rest of the guide is for people and agent
 Add a lesson that only an agent needs here, as [Adding a lesson](troubleshooting.md#adding-a-lesson) says.
 
 - **Write probes with your editor or file tools, not a shell heredoc.** Backticks, `${}` and quotes in a probe broke a shell heredoc on Windows.
+- **On a NetSuite list of unlabelled checkboxes or options, act on a control by its input name or id.** On pages such as Manage Plug-In Implementations every checkbox can carry the same label (for example "T"), and at 2026.2 a browser tool's find reference for one landed a row off. Read the row's input name or id from the page, act on that, and read the value back.
+- **Check for unsaved changes before navigating away from a NetSuite edit page.** At 2026.2 a browser tool's navigate dismissed the "Leave site?" dialog without a word, and the changes on the page were lost. Save or cancel first, or read the page for unsaved edits before you navigate.
 - **An agent's tool can refuse the deploy command.** An auto-mode classifier blocked a deploy dry run chained in one shell line with other commands. Run the dry run alone and say so if it is still refused; the real deploy is the person's anyway.

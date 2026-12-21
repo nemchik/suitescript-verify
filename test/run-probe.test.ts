@@ -343,6 +343,90 @@ describe("deploy builds the runner from the probes", () => {
       );
     });
 
+    /** The execution role ids in a call's objects that hold `permkey`. */
+    const rolesHolding = (objects: string[], permkey: string) =>
+      objects
+        .filter((o) => o.includes("<name>ssv exec ") && o.includes(permkey))
+        .map((o) => /<role scriptid="([^"]+)">/.exec(o)?.[1] ?? "");
+
+    it("drops a role whose first deploy failed instead of writing it inactive on the next deploy (#140)", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      assert.notEqual(approved(p, { FAKE_FAIL_CALL: "1" }).status, 0);
+      const [failed] = allCalls(p);
+      const never = rolesHolding(failed?.objects ?? [], "LIST_CUSTJOB");
+      assert.equal(never.length, 1);
+      write(p.dir, "verification/probes/one.js", probeSource(restlet));
+      const result = approved(p, {}, "VIEW");
+      assert.equal(result.status, 0, result.all);
+      for (const call of lastTwo(p)) {
+        assert.equal(
+          call.objectFiles.some((f) => f === `${never[0]}.xml`),
+          false,
+        );
+        assert.doesNotMatch(
+          call.objects.join(""),
+          /<isinactive>T<\/isinactive>/,
+        );
+      }
+    });
+
+    it("does not count a dry run as applied: a role only a dry run wrote is dropped, not retired", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      assert.equal(cli(p, ["deploy"]).status, 0);
+      const dry = rolesHolding(
+        allCalls(p).at(-1)?.objects ?? [],
+        "LIST_CUSTJOB",
+      );
+      assert.equal(dry.length, 1);
+      write(p.dir, "verification/probes/one.js", probeSource(restlet));
+      assert.equal(approved(p, {}, "VIEW").status, 0);
+      const [, second] = lastTwo(p);
+      assert.equal(
+        second.objectFiles.some((f) => f === `${dry[0]}.xml`),
+        false,
+      );
+    });
+
+    it("still retires the roles an earlier version left in the folder, which kept no record of what it applied", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      assert.equal(approved(p).status, 0);
+      const [, deployed] = lastTwo(p);
+      const old = rolesHolding(deployed.objects, "LIST_CUSTJOB");
+      assert.equal(old.length, 1);
+      rmSync(join(p.dir, "verification", "sdf", "applied-roles.json"));
+      write(p.dir, "verification/probes/one.js", probeSource(restlet));
+      assert.equal(approved(p, {}, "VIEW").status, 0);
+      const [, second] = lastTwo(p);
+      const retired = second.objects.find((o) =>
+        o.includes(`<role scriptid="${old[0]}">`),
+      );
+      assert.match(retired ?? "", /<isinactive>T<\/isinactive>/);
+    });
+
+    it("warns about a record that is not JSON, leaves it unchanged and takes the roles in the folder as applied", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      assert.equal(approved(p).status, 0);
+      const [, deployed] = lastTwo(p);
+      const old = rolesHolding(deployed.objects, "LIST_CUSTJOB");
+      assert.equal(old.length, 1);
+      const record = join(p.dir, "verification", "sdf", "applied-roles.json");
+      writeFileSync(record, "{not json");
+      write(p.dir, "verification/probes/one.js", probeSource(restlet));
+      const result = approved(p, {}, "VIEW");
+      assert.equal(result.status, 0, result.all);
+      assert.match(result.all, /applied-roles\.json is not a record/);
+      assert.equal(readFileSync(record, "utf8"), "{not json");
+      const [, second] = lastTwo(p);
+      const retired = second.objects.find((o) =>
+        o.includes(`<role scriptid="${old[0]}">`),
+      );
+      assert.match(retired ?? "", /<isinactive>T<\/isinactive>/);
+    });
+
     it("stops before the second deploy when the first fails, exits non-zero and names the step", () => {
       const p = project();
       write(p.dir, "verification/probes/one.js", probeSource(writing));
@@ -1896,11 +1980,17 @@ describe("execution roles", () => {
   it("writes an earlier deploy's execution role that no slot uses as inactive, and a returning set active again", () => {
     const p = project();
     probe(p, "a", view("LIST_CUSTJOB"));
-    assert.equal(cli(p, ["deploy"]).status, 0);
+    assert.equal(
+      cli(p, ["deploy", "--approved"], fakeTerminal(["VIEW"], p.env)).status,
+      0,
+    );
     const old = execution(p).find((r) => r.permissions.length === 1);
     assert.ok(old);
     probe(p, "a", view("LIST_EMPLOYEE"));
-    assert.equal(cli(p, ["deploy"]).status, 0);
+    assert.equal(
+      cli(p, ["deploy", "--approved"], fakeTerminal(["VIEW"], p.env)).status,
+      0,
+    );
     const now = execution(p);
     assert.equal(now.find((r) => r.id === old.id)?.inactive, true);
     assert.deepEqual(
@@ -1920,7 +2010,10 @@ describe("execution roles", () => {
       "nothing refers to the retired role",
     );
     probe(p, "a", view("LIST_CUSTJOB"));
-    assert.equal(cli(p, ["deploy"]).status, 0);
+    assert.equal(
+      cli(p, ["deploy", "--approved"], fakeTerminal(["VIEW"], p.env)).status,
+      0,
+    );
     assert.equal(execution(p).find((r) => r.id === old.id)?.inactive, false);
   });
 

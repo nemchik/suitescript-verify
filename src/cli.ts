@@ -30,7 +30,7 @@ import { init } from "./init.ts";
 import { scrub } from "./netsuite.ts";
 import { callRunner, knownIds, runProbe } from "./run.ts";
 import { readReport } from "./scratch.ts";
-import { buildSdfProject } from "./sdf.ts";
+import { buildSdfProject, recordAppliedRoles } from "./sdf.ts";
 import { selfCheckStep } from "./selfcheck.ts";
 import { setup } from "./setup.ts";
 import {
@@ -235,11 +235,16 @@ async function deployStep(
 ) {
   console.log(`
 Deploy ${label}`);
-  buildRunner(config, true, rolesOnly);
-  return runSuitecloud(config, [
+  const { executionRoleIds } = buildRunner(config, true, rolesOnly);
+  const status = await runSuitecloud(config, [
     "project:deploy",
     ...(approved ? [] : ["--dryrun"]),
   ]);
+  // Only a real deploy that succeeded put the roles in the account: a later deploy may retire only those (#140).
+  if (approved && status === 0) {
+    recordAppliedRoles(config.sdfDir, executionRoleIds);
+  }
+  return status;
 }
 
 /** The two SDF deploys behind `deploy`; a failure in step 1 stops before step 2. */
@@ -330,11 +335,15 @@ async function cleanup(args: string[]): Promise<number> {
       );
     }
   }
-  buildRunner(config, false);
-  return runSuitecloud(config, [
+  const { executionRoleIds } = buildRunner(config, false);
+  const status = await runSuitecloud(config, [
     "project:deploy",
     ...(approved ? [] : ["--dryrun"]),
   ]);
+  if (approved && status === 0) {
+    recordAppliedRoles(config.sdfDir, executionRoleIds);
+  }
+  return status;
 }
 
 /** The auth id `setup-ci` registers the SDF login under. */

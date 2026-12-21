@@ -9,4 +9,5 @@ dist/
 # not a project that uses it, so it never keeps results or generated SDF output.
 verification/.env.local
 verification/sdf/src/
+verification/sdf/applied-roles.json
 docs/verification/results/

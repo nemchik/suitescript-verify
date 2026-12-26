@@ -47,7 +47,7 @@
     "typecheck": "tsc"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@types/node": "24.19.5",
     "git-pull-run": "2.1.0",
     "lefthook": "2.3.3",

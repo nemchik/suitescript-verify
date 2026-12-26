@@ -22,6 +22,10 @@ At 2026.2 an SDF deploy is not atomic: the steps before a failure stay applied. 
 
 `Invalid permittedrole reference key`: the record type named an execution role that was still inactive. Since 3.0 `deploy --approved` runs [two SDF deploys](deploy.md) so every execution role is active before the record type names it, and one run after `cleanup` needed no step by hand in the account at 2026.2. If you see this from a hand-run `suitecloud project:deploy` of a generated project, run `deploy --approved` instead. A failed deploy leaves what it wrote applied, so after any failure in either step, run `deploy --approved` again.
 
+## `deploy --approved` says "The standing approval does not cover this deploy"
+
+A person gave a [standing approval](deploy.md#standing-approval), and one of its bounds does not hold. The lines below the message name each one. To go on, the person runs `deploy --approved` at their own terminal, or gives a new approval with `approve`. In a git worktree the approval of the main checkout does not count: deploy from the folder it was made in.
+
 ## `doctor` says "Deploy first"
 
 The self-check got no answer and this project's generated SDF folder holds no deployed runner: nothing is deployed yet, or the runner is deployed from another checkout (a fresh git worktree has no generated `src/`). Before the first deploy the call fails, and `doctor` reports Deploy first. Dry-run `deploy`, then the person runs `deploy --approved`, and run `doctor` again. If the runner was deployed elsewhere, the reason in parentheses says why it did not answer.

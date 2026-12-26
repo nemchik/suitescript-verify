@@ -24,8 +24,12 @@ The script host for RESTlet probes that declare a permission or `@writes`. The r
 _Avoid_: Second runner
 
 **Writing probe**:
-A probe that declares it may change the sandbox. The person accepts writing probes when they deploy.
+A probe that declares it may change the sandbox. The person accepts writing probes when they deploy, or in advance with a **standing approval**.
 _Avoid_: Write test, unsafe probe
+
+**Standing approval**:
+A person's approval, given in advance at a terminal, for deploys with no terminal up to a level and an end date, in one folder and for one sandbox account and runner. It never covers a cleanup.
+_Avoid_: Auto-approve, unattended mode
 
 **Runner's role**:
 The role the runner's token logs in with. It holds what logging in and calling the runner need, plus Other Addresses, which NetSuite adds. From 3.0 it never holds a probe's permissions.

@@ -2,7 +2,11 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { deployApproval } from "./approval.ts";
+import {
+  type ApprovalLevel,
+  approvalLevels,
+  deployApproval,
+} from "./approval.ts";
 import { certificate } from "./certificate.ts";
 import { installCliSteps } from "./cli-install.ts";
 import {
@@ -30,19 +34,35 @@ import { init } from "./init.ts";
 import { scrub } from "./netsuite.ts";
 import { callRunner, knownIds, runProbe } from "./run.ts";
 import { readReport } from "./scratch.ts";
-import { buildSdfProject, recordAppliedRoles } from "./sdf.ts";
+import {
+  buildFingerprint,
+  buildSdfProject,
+  recordAppliedRoles,
+} from "./sdf.ts";
 import { selfCheckStep } from "./selfcheck.ts";
 import { setup } from "./setup.ts";
 import {
   ask,
   confirmWrite,
   flagValue,
+  needsTerminal,
   positionals,
   requireSandbox,
   saveEnv,
   suitecloud,
   UsageError,
 } from "./shared.ts";
+import {
+  approvalEnd,
+  deleteGrant,
+  explainApproval,
+  gitProblems,
+  logDeploy,
+  maxApprovalDays,
+  readStanding,
+  type Standing,
+  saveGrant,
+} from "./standing.ts";
 import { packageVersion } from "./version.ts";
 
 export const USAGE = `Usage: suitescript-verify <command> [options]
@@ -57,7 +77,10 @@ Commands:
   env set NAME=value [--overwrite | --keep]
                                        Save a setting in .env.local
   setup-ci                             Register the SDF login (account:setup:ci)
-  deploy [--approved]                  Dry-run the runner deployment; --approved deploys, from your own terminal
+  deploy [--approved]                  Dry-run the runner deployment; --approved deploys, from your own terminal or under a standing approval
+  approve --level <${approvalLevels.join("|")}> --days <1-${maxApprovalDays}>
+                                       Let deploys up to that level run with no one at a terminal, until the end date (you type the level at your own terminal); with no options, show the current approval
+  revoke                               End the standing approval now; needs no terminal
   run <probe> [--param name=value ...] [--draft]              Run one RESTlet or Suitelet probe through the runner; --draft writes a results page
   cleanup [--approved]                 List what the runner id left in the sandbox; --approved empties the scratch area, switches the deployments off and the execution roles inactive (dry run without it)
   ${guideUsage.padEnd(37)}Print the installed guide: the README, or the guide file of that name (for example guide troubleshooting); needs no setup
@@ -105,6 +128,12 @@ async function doctor(args: string[]): Promise<number> {
     checks.push(...(await footprintChecks(config)));
   }
   console.log(formatChecks(checks));
+  const standing = readStanding(
+    project,
+    config,
+    config.values[names.account] ?? "",
+  );
+  if (standing) console.log(`\n${standingLines(standing)}`);
   return config.problems.length === 0 && checks.every((c) => c.ok) ? 0 : 1;
 }
 
@@ -193,49 +222,203 @@ function prepareDeploy(config: Config) {
   console.log(`Files to upload: ${files.join(", ")}`);
 }
 
+/** A standing approval as `approve` and `doctor` show it, with each bound that fails. */
+const standingLines = ({ problems, text }: Standing) =>
+  [
+    `Standing approval for deploys: ${text}.${problems.length > 0 ? " It covers no deploy now:" : " End it with suitescript-verify revoke."}`,
+    ...problems.map((problem) => `- ${problem}`),
+  ].join("\n");
+
+/**
+ * Why the SDF login a deploy uses is not for this project's account; undefined
+ * when it is. Nothing else checks it: the SuiteCloud CLI deploys wherever the
+ * login in `project.json` points, so with no person watching it must be checked.
+ */
+async function sdfLoginProblem(
+  config: Config,
+  account: string,
+): Promise<string | undefined> {
+  const authId = readSdfProject(
+    join(config.sdfDir, "project.json"),
+  )?.defaultAuthId;
+  if (typeof authId !== "string" || authId === "") {
+    return "The SDF project names no SDF login. Run suitescript-verify setup-ci.";
+  }
+  const stored = await storedSdfLogin(config, authId);
+  if (!stored.login) {
+    // Its output can name the account, so only a hint it matches is printed.
+    printHints(stored.output);
+    return "The SuiteCloud CLI could not read which account the SDF login is for. Run suitescript-verify doctor.";
+  }
+  return stored.login.account.toUpperCase() === account.toUpperCase()
+    ? undefined
+    : `The SDF login this project deploys with is for a different account than ${names.account}.`;
+}
+
+/** The standing approval's command: shows it, or grants one once a person types the level. */
+async function approve(args: string[]): Promise<number> {
+  const config = configure(args, true);
+  const { account } = requireSandbox(config);
+  const project = process.cwd();
+  const wanted = flagValue(args, "--level");
+  const daysText = flagValue(args, "--days");
+  if (wanted === undefined && daysText === undefined) {
+    const standing = readStanding(project, config, account);
+    console.log(
+      standing
+        ? standingLines(standing)
+        : "No standing approval: every real deploy needs a person at a terminal.",
+    );
+    return 0;
+  }
+  const level = approvalLevels.find((l) => l === wanted);
+  if (!level) {
+    throw new UsageError(
+      `--level needs the highest level to approve: ${approvalLevels.join(", ")}.`,
+    );
+  }
+  const days = /^\d+$/.test(daysText ?? "") ? Number(daysText) : 0;
+  if (days < 1 || days > maxApprovalDays) {
+    throw new UsageError(
+      `--days needs a whole number of days, 1 to ${maxApprovalDays}.`,
+    );
+  }
+  if (!process.stdin.isTTY) {
+    throw new UsageError(
+      "Only a person at a terminal can give a standing approval. Ask the user to run this same command in their own terminal.",
+    );
+  }
+  const problems = gitProblems(project, config);
+  const loginProblem = await sdfLoginProblem(config, account);
+  if (loginProblem) problems.push(loginProblem);
+  if (problems.length > 0) {
+    throw new UsageError(
+      `Fix this first. Nothing was approved:\n${problems.map((p) => `- ${p}`).join("\n")}`,
+    );
+  }
+  const times = approvalEnd(days);
+  console.log(explainApproval(config, level, times.expires));
+  await confirmWrite(level, `This approves deploys up to ${level} in advance`);
+  saveGrant(config, account, level, times);
+  console.log(
+    `Approved. End it at any time with suitescript-verify revoke. An agent's own permission rules should refuse the approve command. ${guideSection("deploy", `Standing approval`)}`,
+  );
+  return 0;
+}
+
+/** Ends the standing approval. Never refused: not for a broken configuration, nor for want of a terminal. */
+function revoke(args: string[]): number {
+  console.log(
+    deleteGrant(configure(args, false))
+      ? "Revoked the standing approval. Every real deploy needs a person at a terminal again."
+      : "No standing approval to revoke in this folder.",
+  );
+  return 0;
+}
+
+/** Lets a deploy with no terminal go on when a standing approval covers it, and leaves a trace; refuses otherwise. */
+async function useStandingApproval(
+  config: Config,
+  what: string,
+  build: string,
+  { probes, word, writing }: ReturnType<typeof deployApproval>,
+) {
+  const { account } = requireSandbox(config);
+  const standing = readStanding(process.cwd(), config, account, word);
+  if (!standing) throw new UsageError(needsTerminal(what));
+  const { level, problems, text } = standing;
+  if (problems.length === 0) {
+    const problem = await sdfLoginProblem(config, account);
+    if (problem) problems.push(problem);
+  }
+  if (problems.length > 0) {
+    throw new UsageError(`${needsTerminal(what)}\n${uncovered(problems)}`);
+  }
+  logDeploy(config, {
+    approvedUpTo: level,
+    build,
+    level: word,
+    probes,
+    writing,
+  });
+  console.log(
+    `\nUsing the standing approval: ${text}. This deploy is ${word}.`,
+  );
+}
+
+const uncovered = (problems: string[]) =>
+  `The standing approval does not cover this deploy:\n${problems.map((p) => `- ${p}`).join("\n")}`;
+
+/** What the dry run adds when there is a standing approval. */
+function standingHint(config: Config, word: ApprovalLevel): string {
+  const standing = readStanding(
+    process.cwd(),
+    config,
+    requireSandbox(config).account,
+    word,
+  );
+  if (!standing) return "";
+  return standing.problems.length > 0
+    ? `\n${uncovered(standing.problems)}`
+    : `\nA standing approval covers this deploy (${standing.text}), so an agent may rerun with --approved without asking. That run also checks which account the SDF login is for.`;
+}
+
 async function deploy(args: string[]): Promise<number> {
   const config = configure(args, true);
   prepareDeploy(config);
   const approved = args.includes("--approved");
-  const { included, table, word } = deployApproval(
+  const unattended = approved && !process.stdin.isTTY;
+  // Read before the probes are judged, so a probe changed at any later moment differs from it.
+  const build = unattended ? buildFingerprint(config) : undefined;
+  const approval = deployApproval(
     config.probesDir,
     config.extraTags,
     config.runnerId,
   );
+  const { included, table, word } = approval;
   console.log(`\n${table}`);
   if (approved) {
-    await confirmWrite(
-      word,
-      included
-        ? "This deploys to the sandbox, including the writing probes above"
-        : "This deploys to the sandbox, with no writing probes",
-    );
+    const what = included
+      ? "This deploys to the sandbox, including the writing probes above"
+      : "This deploys to the sandbox, with no writing probes";
+    if (build === undefined) await confirmWrite(word, what);
+    else await useStandingApproval(config, what, build, approval);
   } else {
     console.log(
       `\nDry run only. Deploying writes to the sandbox, so ask the user for approval, then rerun with --approved. The user types ${word} to approve it (${
         included
           ? "the highest level among the writing probes included"
           : "no writing probes are included"
-      }).`,
+      }).${standingHint(config, word)}`,
     );
   }
-  return deploySteps(config, approved);
+  return deploySteps(config, approved, build);
 }
 
 /**
  * One of the two SDF deploys behind `deploy`. Step 1 (`rolesOnly`) writes only
  * the runner's role and the current execution roles, active and without the
  * scratch permission, so the whole project's record type (step 2) finds every
- * role it names active. Returns the SuiteCloud CLI's status.
+ * role it names active. With `build` (a standing approval), refuses when the
+ * probes are no longer the ones approved. Returns the SuiteCloud CLI's status.
  */
 async function deployStep(
   config: Config,
   approved: boolean,
-  { label, rolesOnly }: { label: string; rolesOnly: boolean },
+  {
+    build,
+    label,
+    rolesOnly,
+  }: { build: string | undefined; label: string; rolesOnly: boolean },
 ) {
   console.log(`
 Deploy ${label}`);
   const { executionRoleIds } = buildRunner(config, true, rolesOnly);
+  if (build !== undefined && buildFingerprint(config) !== build) {
+    throw new UsageError(
+      `A probe changed after the standing approval was checked, so ${rolesOnly ? "nothing was deployed" : "step 2 did not run (step 1, the roles, is applied)"}. Run deploy again.`,
+    );
+  }
   const status = await runSuitecloud(config, [
     "project:deploy",
     ...(approved ? [] : ["--dryrun"]),
@@ -248,8 +431,9 @@ Deploy ${label}`);
 }
 
 /** The two SDF deploys behind `deploy`; a failure in step 1 stops before step 2. */
-async function deploySteps(config: Config, approved: boolean) {
+async function deploySteps(config: Config, approved: boolean, build?: string) {
   const first = await deployStep(config, approved, {
+    build,
     label: "step 1 of 2: the execution roles, active.",
     rolesOnly: true,
   });
@@ -260,6 +444,7 @@ async function deploySteps(config: Config, approved: boolean) {
     return first;
   }
   const second = await deployStep(config, approved, {
+    build,
     label: "step 2 of 2: the whole project.",
     rolesOnly: false,
   });
@@ -443,6 +628,19 @@ function readSdfProject(file: string): Record<string, unknown> | undefined {
   }
 }
 
+/** The SDF login the SuiteCloud CLI holds under an auth id, when it can be read, with the call's status and scrubbed output. */
+async function storedSdfLogin(config: Config, authId: string) {
+  // Its output names the account: keep it off the screen, but intact to compare.
+  const { output, status, unscrubbed } = await suitecloud(
+    process.cwd(),
+    config,
+    ["account:manageauth", "--info", authId],
+    { keepUnscrubbed: true },
+  );
+  const login = status === 0 ? parseSdfLogin(unscrubbed ?? "") : undefined;
+  return { login, output, status };
+}
+
 /** How each refusal names the login the SuiteCloud CLI already holds. */
 const HOLDS_SDF_LOGIN = `The SuiteCloud CLI already holds an SDF login (auth id ${AUTH_ID})`;
 
@@ -476,15 +674,8 @@ async function reuseOrRefuseStoredSdfLogin(
   config: Config,
   account: string,
 ): Promise<number> {
-  // Its output names the account: keep it off the screen, but intact to compare.
-  const info = await suitecloud(
-    process.cwd(),
-    config,
-    ["account:manageauth", "--info", AUTH_ID],
-    { keepUnscrubbed: true },
-  );
-  const stored =
-    info.status === 0 ? parseSdfLogin(info.unscrubbed ?? "") : undefined;
+  const info = await storedSdfLogin(config, AUTH_ID);
+  const stored = info.login;
   if (stored && stored.account.toUpperCase() !== account.toUpperCase()) {
     // Never the other account's id: only that it differs.
     console.log(
@@ -595,6 +786,8 @@ export async function main(args: string[]): Promise<number> {
     }
     if (command === "guide") return guide(rest);
     if (command === "deploy") return await deploy(rest);
+    if (command === "approve") return await approve(rest);
+    if (command === "revoke") return revoke(rest);
     if (command === "cleanup") return await cleanup(rest);
     if (command === "run") {
       const config = configure(rest, true);

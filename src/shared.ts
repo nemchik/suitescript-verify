@@ -11,8 +11,10 @@ import { applyEnvUpdate, planEnvUpdate } from "./envfile.ts";
 export class UsageError extends Error {}
 
 const valueFlags = [
+  "--days",
   "--dir",
   "--keys-dir",
+  "--level",
   "--only",
   "--param",
   "--results-dir",
@@ -181,16 +183,19 @@ export function suitecloud(
   });
 }
 
+/** The refusal of a write that has no person at a terminal to confirm it. */
+export const needsTerminal = (what: string) =>
+  `${what} needs the user at a terminal. Ask the user to run this same command, with --approved, in their own terminal.`;
+
 /**
  * A write to the sandbox needs a person at a terminal, on top of --approved:
  * an agent's shell has none, so an agent cannot run it. The person types the
- * action name to confirm.
+ * action name to confirm. Only a deploy can go without, under a standing
+ * approval (ADR 0007).
  */
 export async function confirmWrite(action: string, what: string) {
   if (!process.stdin.isTTY) {
-    throw new UsageError(
-      `${what} needs the user at a terminal. Ask the user to run this same command, with --approved, in their own terminal.`,
-    );
+    throw new UsageError(needsTerminal(what));
   }
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const answer = await rl.question(`${what}. Type ${action} to continue: `);

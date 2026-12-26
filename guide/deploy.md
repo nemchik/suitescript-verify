@@ -1,6 +1,6 @@
 # Deploy
 
-`deploy` puts the runner, its script hosts and the probes in the sandbox, and `cleanup` switches them off again. Each runs as a dry run first, and only a person at a terminal approves the real one.
+`deploy` puts the runner, its script hosts and the probes in the sandbox, and `cleanup` switches them off again. Each runs as a dry run first, and a person at a terminal approves the real one. For deploys only, a person can also [approve in advance](#standing-approval).
 
 ## Deploying
 
@@ -13,14 +13,68 @@ suitescript-verify cleanup --approved  # empties the scratch area, then switches
 
 `deploy` generates the runner and an SDF project into `verification/sdf` (the generated `src/` there is yours to gitignore, with `applied-roles.json`, the record of the execution roles a real deploy applied: see [Retired roles](probes.md#permissions)) from the RESTlet and Suitelet probes in `verification/probes`, then dry-runs it through your project's SuiteCloud CLI. It also writes the [execution roles and slots](probes.md#permissions) Suitelet probes run under. `cleanup` does the same with the deployments switched off and the execution roles inactive (see [Cleanup](#cleanup)), and without `--approved` it is a dry run. Both write the runner's role (see [Setup](setup.md)); `cleanup` leaves it unchanged, since switching it off would break its token mapping. Every script is named by its type, with Oracle's suggested abbreviation as the suffix: the runner (a RESTlet) has the script id `customscript_suitescript_verify_rl`, the deployment id `customdeploy_suitescript_verify_rl`, the file `restlet.js` and the name `ssv runner suitescript_verify`, all from the runner id (`SUITESCRIPT_VERIFY_RUNNER_ID`, default `suitescript_verify`). The [Suitelet host](suitelet-probes.md) beside it has the script id `customscript_suitescript_verify_sl`, the file `suitelet.js` in the same folder and the name `ssv suitelet suitescript_verify`, and 36 deployments, its slots, `customdeploy_suitescript_verify_s0` to `_sz` (see [Permissions](probes.md#permissions)). Every deploy generates the host, even with no Suitelet probes, and `cleanup` switches the runner's deployment and every slot off.
 
-**Approving a deploy with writing probes.** A probe that declares `@writes` or a level above `VIEW` is a writing probe (see [Permissions](probes.md#permissions)). Both the dry run and `deploy --approved` print a plain table of them: probe, permission key, level, and flags. It lists every permission each writing probe's execution role holds, the `VIEW` ones too, and a row flagged `scratch area` is added for the [scratch area](probes.md#the-scratch-area) (FULL on the scratch record type and on Documents and Files, which covers the whole File Cabinet), so every writing probe's role holds Documents and Files at FULL. A row is flagged `standard-record write` when its permission is above `VIEW` on a key that is not a custom record's or the scratch area's (every key a probe can declare today), and `write with no permission` for a `@writes` probe, whose write no permission shows. The person then types the highest level being deployed, not `DEPLOY`, counted from the levels the probes declare only (the scratch area's FULL never raises it, or `WRITES` could not occur; the table still shows the scratch area's permissions): `FULL` > `EDIT` > `CREATE` > `WRITES` (only `@writes` probes, nothing above `VIEW`) > `VIEW` (no writing probes). Anything else deploys nothing, and `deploy --approved` still needs a terminal. The dry run names the word to type and says whether writing probes are included, so the agent can tell the person. `setup`'s first deploy asks for the same word, and only that word, after printing the table.
+**Approving a deploy with writing probes.** A probe that declares `@writes` or a level above `VIEW` is a writing probe (see [Permissions](probes.md#permissions)). Both the dry run and `deploy --approved` print a plain table of them: probe, permission key, level, and flags. It lists every permission each writing probe's execution role holds, the `VIEW` ones too, and a row flagged `scratch area` is added for the [scratch area](probes.md#the-scratch-area) (FULL on the scratch record type and on Documents and Files, which covers the whole File Cabinet), so every writing probe's role holds Documents and Files at FULL. A row is flagged `standard-record write` when its permission is above `VIEW` on a key that is not a custom record's or the scratch area's (every key a probe can declare today), and `write with no permission` for a `@writes` probe, whose write no permission shows. The person then types the highest level being deployed, not `DEPLOY`, counted from the levels the probes declare only (the scratch area's FULL never raises it, or `WRITES` could not occur; the table still shows the scratch area's permissions): `FULL` > `EDIT` > `CREATE` > `WRITES` (only `@writes` probes, nothing above `VIEW`) > `VIEW` (no writing probes). Anything else deploys nothing, and `deploy --approved` needs a terminal unless a [standing approval](#standing-approval) covers it. The dry run names the word to type and says whether writing probes are included, so the agent can tell the person. `setup`'s first deploy asks for the same word, and only that word, after printing the table.
 
 - **Projects that share a sandbox need their own runner id.** A deploy replaces the runner's probe list, so two projects with the same runner id overwrite each other: whichever deployed last decides which probes exist, and the other's answer `unknown probe` until it deploys again. Set a different `SUITESCRIPT_VERIFY_RUNNER_ID` in each project's committed `.env` (for example `my_project`). The runner, its deployment, its name and its File Cabinet folder are named from it (`customscript_my_project_rl`, `ssv runner my_project`, `my-project`), and so is the runner's role (`customrole_my_project`), which needs its own token mapping. The id is at most 24 characters because the platform rejects a script or deployment id over 40 characters, prefix included (`The script ID must not exceed 40 characters.`): `customscript_` and `customdeploy_` take 13 and the type or slot suffix (`_rl`, `_sl`, `_s0`) takes 3. The platform also caps a script's name at 40 characters (`The name field contains more than the maximum number (40) of characters allowed.`), and `ssv suitelet ` takes 13, so a 24-character id fits there too. Changing a project's id leaves its old runner deployed in the sandbox, because the SuiteCloud CLI cannot delete a script. The next `deploy` or `cleanup` removes the old runner and its Suitelet host from the generated SDF folder (so it is not deployed again) and warns with the old id; to turn the old runner off, run `cleanup --approved` once with `SUITESCRIPT_VERIFY_RUNNER_ID` set to the old id, then switch back. A runner generated by 1.x (`customscript_<id>_runner`) is removed and warned about the same way, whatever its id, because 2.0 names it differently and cannot turn it off; turn it off with 1.x before upgrading (see [Upgrading from 1.x](setup.md#upgrading-from-1x)). The warning only sees runners generated in this folder.
-- **Every probe change needs a deploy.** The runner's probe list is generated into its dependency list, so a new, renamed or edited probe only exists in the sandbox after a deploy. Write and review **all** the probes of a batch first, dry-run once, and ask for one deploy. A deploy is the person's, in their own terminal, so a wasted one costs a person's time.
+- **Every probe change needs a deploy.** The runner's probe list is generated into its dependency list, so a new, renamed or edited probe only exists in the sandbox after a deploy. Write and review **all** the probes of a batch first, dry-run once, and ask for one deploy. A deploy is the person's, in their own terminal, unless a [standing approval](#standing-approval) covers it, so a wasted one costs a person's time.
 - **After every deploy, run `suitescript-verify doctor`.** Its last step gets a token the way `run` does and sends the runner a reserved self-check request (a `selfCheck` field, never a probe name, so it cannot clash with a probe). The runner answers without running a probe: whether the account is a sandbox, the role it runs as, the level it holds of each permission the deploy wrote to the role (read with `runtime.getCurrentUser().getPermission`), the package version, build fingerprint and probe list baked in at deploy (the fingerprint is a hash of the generated scripts and the probes, so it tells two builds of one version apart), and the Suitelet host's answer to its own self-check through `requestSuitelet` (the RESTlet host has no self-check of its own, since only execution roles may call it, but its script is part of the build fingerprint). `doctor` compares that with the project and passes, or says "Deploy first", "Redeploy" or "Drift" (see [Troubleshooting](troubleshooting.md)). It prints no identifier and refuses to print an answer that looks like one. A project no longer needs a probe of its own that only proves the runner loads: if the self-check fails, no probe result means anything.
 - **A sandbox refresh clears the token mappings and, presumably, the deployed runner.** After one, redo the role, mapping and deploy steps.
 
 **One deploy is two SDF deploys.** `deploy` (dry run or approved) runs the SuiteCloud CLI's `project:deploy` twice behind one command and one approval. Step 1 writes only the runner's role and the current execution roles, active and without the scratch permission. Step 2 writes the whole project, where the scratch record type names the current writing roles. The scratch permission is a loop (the role names the record type and the record type names the role back), and at 2026.2 NetSuite refuses a record type that names an inactive role at deploy time, after validation passed. After a `cleanup` the execution roles are inactive, so one deploy cannot make a role active and name it on the record type: step 1 makes every role active first, so a deploy after `cleanup` needs no hand step (seen at 2026.2: the two SDF deploys behind one approval left every current role active, and a deploy right after `cleanup` needed no step by hand). The dry run previews both steps. If step 1 fails, step 2 does not run, and the output says which step failed. At 2026.2, an SDF deploy is not atomic, so a failed step leaves part of what it wrote applied: steps before the failing one stay applied. Nothing is meant to be left that a rerun does not put right, so run `deploy --approved` again (after fixing the cause); that it converges is **unverified**: the second sandbox pass had no failing step to rerun. A retired role is left out of step 1 and written inactive in step 2.
+
+## Standing approval
+
+By default every real deploy needs a person at a terminal. To let an agent deploy probes while you are away, you can approve deploys in advance, up to a level and an end date you choose:
+
+```sh
+suitescript-verify approve --level CREATE --days 7   # at your own terminal: it says what you are allowing, then you type the level
+suitescript-verify approve                           # show the current approval (doctor shows it too)
+suitescript-verify revoke                            # end it now; needs no terminal
+```
+
+First add `verification/standing-approval.*` to `.gitignore` (`approve` refuses until you do): the approval and its log are files in the verification folder, not for a commit.
+
+While it holds, `deploy --approved` runs with no terminal. The dry run says whether it covers the deploy. At a terminal, `deploy --approved` still asks for the typed word.
+
+**What it is bound to.** If any of these does not hold, the deploy is refused as if there were no approval, and the message says which:
+
+| Bound              | Holds when                                                                                                              |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| Level              | The word the deploy would ask for is no higher than the approved level (`VIEW` < `WRITES` < `CREATE` < `EDIT` < `FULL`) |
+| End date           | It has not passed; 30 days is the longest                                                                               |
+| Sandbox account    | It is the account the approval was made for, and the SDF login the deploy uses is for that same account                 |
+| Runner id and role | Both are the ones it was made for                                                                                       |
+| Folder             | It is the folder it was made in; a copy in another checkout or worktree does not count                                  |
+| The file itself    | It was not edited since, and git ignores it                                                                             |
+| The probes         | None changed between the check and the upload                                                                           |
+
+**What a level really allows.** The level is the highest one a probe declares. It does not limit which records: `CREATE` covers creating any record type a probe can declare.
+
+- **`VIEW`** covers probes that declare no write. A deploy still rewrites the runner and its roles, and a probe can still do what [the guardrails do not stop](probes.md#what-the-guardrails-do-not-stop), such as saving a search.
+- **`WRITES` is not a small step.** It covers writes no permission shows, such as sending email or calling other systems. From `WRITES` up, every writing probe's role also holds Documents and Files at `FULL`, so a probe can change or delete any file in the File Cabinet.
+- **Nobody has to read a probe first.** An agent writes it, deploys it and runs it: `run` never asks.
+
+**What it never covers:** `cleanup`, `setup`, production, Oracle's license and credentials.
+
+**What it leaves behind.** Each deploy under it prints the approval and the table of writing probes, and adds a line to `verification/standing-approval.log` before anything is sent: the time, the level, the probes, which of them write, and the build fingerprint. The line shows a deploy was started, not that it succeeded.
+
+**What it protects against, and what it does not.** It stops mistakes: a probe above the level, an approval nobody remembered to end, the wrong account. It does not stop an agent that sets out to get around it. An agent with a shell can write the approval file (its check is a plain hash, which catches a hand edit and not a forgery), fake a terminal, edit the log, or run the SuiteCloud CLI directly. Give a level you would accept an agent using freely in that sandbox, and pair it with your agent's own permission rules. For Claude Code, in the project's own settings file:
+
+```json
+{
+    "permissions": {
+        "deny": [
+            "Bash(*suitescript-verify approve*)",
+            "Bash(*-- approve*)",
+            "Bash(*suitescript-verify cleanup*--approved*)",
+            "Bash(*-- cleanup*--approved*)",
+            "Edit(/verification/standing-approval.json)"
+        ]
+    }
+}
+```
+
+The `-- ` forms match an npm script that wraps the command, such as `npm run verify -- approve`; add a form for any other wrapper. A rule that denies `deploy --approved` has to go, or the approval is no use. Per Claude Code's documentation, an `Edit` rule does not stop a script that writes the file itself, and these rules are **unverified** here.
 
 ## Cleanup
 

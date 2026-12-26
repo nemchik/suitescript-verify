@@ -25,7 +25,7 @@ const levels = ["NONE", ...permissionLevels];
 const rank = (level: unknown) => levels.indexOf(String(level));
 
 const redeployHow =
-  "Run suitescript-verify deploy, then ask the user to run it with --approved in their own terminal, and run doctor again.";
+  "Run suitescript-verify deploy, then ask the user to run it with --approved in their own terminal (run it yourself only if the dry run says a standing approval covers it), and run doctor again.";
 
 interface HostAnswer {
   build?: string;

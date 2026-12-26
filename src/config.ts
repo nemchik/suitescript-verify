@@ -203,19 +203,30 @@ function checkCommitted(
   return problems;
 }
 
+/** Whether git ignores or tracks a file, given relative to the project. Outside a repository nothing can be committed, so it counts as ignored. */
+export function gitState(project: string, file: string) {
+  const succeeds = (...args: string[]) =>
+    spawnSync("git", args, { cwd: project, encoding: "utf8" }).status === 0;
+  if (!succeeds("rev-parse", "--is-inside-work-tree")) {
+    return { ignored: true, tracked: false };
+  }
+  return {
+    ignored: succeeds("check-ignore", "-q", "--", file),
+    tracked: succeeds("ls-files", "--error-unmatch", "--", file),
+  };
+}
+
 /** `.env.local` holds credentials: it must be gitignored and never tracked. */
 function checkLocalIgnored(project: string, localFile: string): Problem[] {
-  const git = (args: string[]) =>
-    spawnSync("git", args, { cwd: project, encoding: "utf8" });
   const rel = relative(project, localFile).replaceAll("\\", "/");
-  if (git(["rev-parse", "--is-inside-work-tree"]).status !== 0) return [];
+  const { ignored, tracked } = gitState(project, rel);
   const problems: Problem[] = [];
-  if (git(["ls-files", "--error-unmatch", "--", rel]).status === 0) {
+  if (tracked) {
     problems.push({
       message: `${rel} is tracked by git, so its credentials are in the repository. Run git rm --cached ${rel} and rotate what it held.`,
     });
   }
-  if (git(["check-ignore", "-q", "--", rel]).status !== 0) {
+  if (!ignored) {
     problems.push({
       message: `${rel} is not gitignored. Add it to .gitignore before saving any value: it holds credentials.`,
     });

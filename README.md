@@ -4,7 +4,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/nemchik/suitescript-verify/ci.yml?branch=main&label=CI)](https://github.com/nemchik/suitescript-verify/actions/workflows/ci.yml)
 [![license](https://img.shields.io/npm/l/suitescript-verify)](LICENSE)
 
-Run probes in a NetSuite **sandbox** to verify what SuiteScript modules do, from a CLI that is safe to hand to an agent: sandbox only, a person approves every write at a terminal, and output is scrubbed of identifiers.
+Run probes in a NetSuite **sandbox** to verify what SuiteScript modules do, from a CLI that is safe to hand to an agent: sandbox only, a person at a terminal approves every deploy that can write (or approves them in advance, up to a level and an end date), and output is scrubbed of identifiers.
 
 **Agents:** read [guide/agents.md](guide/agents.md) (`suitescript-verify guide agents`) before running anything.
 

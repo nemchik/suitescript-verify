@@ -4,7 +4,6 @@ import {
   isWriting,
   listProbes,
   type Probe,
-  permissionLevels,
 } from "./probes.ts";
 import { permissionSet } from "./roles.ts";
 import { scratchFolderPermissionKey, scratchPermissions } from "./scratch.ts";
@@ -82,6 +81,20 @@ export function writingRows(probes: Probe[], runnerId: string): WritingRow[] {
   ]);
 }
 
+/** The words that approve a deploy, lowest first. */
+export const approvalLevels = [
+  "VIEW",
+  "WRITES",
+  "CREATE",
+  "EDIT",
+  "FULL",
+] as const;
+export type ApprovalLevel = (typeof approvalLevels)[number];
+
+/** Whether `level` is no higher than `limit`. */
+export const isWithin = (level: ApprovalLevel, limit: ApprovalLevel) =>
+  approvalLevels.indexOf(level) <= approvalLevels.indexOf(limit);
+
 /**
  * The word the person types to approve a deploy: the highest level among the
  * writing probes, `FULL` > `EDIT` > `CREATE` > `WRITES` (only `@writes` probes
@@ -89,20 +102,16 @@ export function writingRows(probes: Probe[], runnerId: string): WritingRow[] {
  * probe declares only: the scratch permissions every writing probe holds at
  * FULL do not raise it, or `WRITES` could never be asked for.
  */
-export function approvalWord(probes: Probe[]): string {
-  const ranks: string[] = [
-    "VIEW",
-    "WRITES",
-    ...permissionLevels.filter(aboveView),
-  ];
+export function approvalWord(probes: Probe[]): ApprovalLevel {
   const rank = (probe: Probe) =>
     Math.max(
       1,
       ...probe.permissions.map((p) =>
-        aboveView(p.level) ? ranks.indexOf(p.level) : 0,
+        aboveView(p.level) ? approvalLevels.indexOf(p.level) : 0,
       ),
     );
-  return ranks[Math.max(0, ...writingProbes(probes).map(rank))] ?? "VIEW";
+  const highest = Math.max(0, ...writingProbes(probes).map(rank));
+  return approvalLevels[highest] ?? "VIEW";
 }
 
 /** The writing-probe table as plain text, or a line saying there are none. */
@@ -143,7 +152,9 @@ export function deployApproval(
   const word = approvalWord(probes);
   return {
     included: writingProbes(probes).length > 0,
+    probes: probes.filter(isRunnable).map(({ slug }) => slug),
     table: formatWritingTable(probes, runnerId),
     word,
+    writing: writingProbes(probes).map(({ slug }) => slug),
   };
 }

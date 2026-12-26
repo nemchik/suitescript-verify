@@ -29,7 +29,7 @@ A probe that does not write (no `@writes`, and no `@permission` above `VIEW`) ma
 
 ## What the guardrails do not stop
 
-The guardrails stop mistakes, not a probe written to get around them. A person reads a probe and approves a deploy with writing probes: that approval, not the package, is what stands between a probe and the sandbox. What they do not stop:
+The guardrails stop mistakes, not a probe written to get around them. A person reads a probe and approves a deploy with writing probes: that approval, not the package, is what stands between a probe and the sandbox. Under a [standing approval](deploy.md#standing-approval) nobody has to read the probe first. What they do not stop:
 
 - **A probe that calls a host directly**, or reaches the sandbox some other way than through its declared permissions, is outside what the allowlist and the execution role check.
 - **Saving a search.** `N/search` is allowed by decision, though a sandbox run at 2026.2 showed `search.save()` working under `VIEW`.

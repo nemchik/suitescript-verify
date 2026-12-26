@@ -101,7 +101,7 @@ const identifierPatterns: Array<[string, RegExp]> = [
   ["an email address", /(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+/],
 ];
 
-/** Fields NetSuite puts in every serialised record: the user, the role, and a key that holds both and the account. */
+/** Fields seen in a serialised record at 2026.2: the user, the role, and a key that holds both and the account. */
 const recordMarker = "(?:nluser|nlrole|_eml_nkey_)";
 /** A quote as it is, or escaped by any number of JSON strings, HTML or a URL. */
 const quote = String.raw`(?:(?:\\|%5C)*(?:["']|u0022|&quot;|&#34;|%22))`;

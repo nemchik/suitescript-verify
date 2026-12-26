@@ -42,9 +42,9 @@
  * settles by the same rules: a rejection is `REJECTS: <name>: <message>` with
  * the recorded calls discarded. The recorder is sealed at settle, so a stray
  * call a continuation makes later is ignored. The host catches the rejection
- * itself, because an unhandled one from `onRequest` is said (unverified in a
- * sandbox) to give an HTTP 500 page that the execution log shows only as
- * `UNEXPECTED_ERROR`.
+ * itself, because at 2026.2 an uncaught one from a Suitelet's own `onRequest`
+ * gave HTTP 500 and only `UNEXPECTED_ERROR` in the execution log, without the
+ * error's name.
  *
  * @NApiVersion 2.1
  * @NScriptType Suitelet
@@ -247,7 +247,8 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
   /**
    * Forwards a RESTlet probe to the RESTlet host with `requestRestlet`, naming
    * this slot, and answers with what the host reported: this slot's units
-   * around the call as `usage`, and the RESTlet host's own as `restletUsage`.
+   * around the call as `usage`, the RESTlet host's own as `restletUsage`, and
+   * its scratch report as `scratch`.
    * A failed or unexpected answer is reported, never thrown.
    */
   const forward = (response, name, params, slot) => {
@@ -295,6 +296,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
         error: `the RESTlet host refused: ${cut(sent.error)}`,
         ...(sent.permissions ? { permissions: sent.permissions } : {}),
         ...(restletUsage ? { restletUsage } : {}),
+        ...(sent.scratch ? { scratch: sent.scratch } : {}),
         usage,
       });
     }
@@ -303,6 +305,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
       probe: name,
       result: sent.result,
       ...(restletUsage ? { restletUsage } : {}),
+      ...(sent.scratch ? { scratch: sent.scratch } : {}),
       scriptType: "RESTlet",
       usage,
       version: String(runtime.version),

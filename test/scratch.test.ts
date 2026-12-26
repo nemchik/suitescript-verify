@@ -663,6 +663,93 @@ describe("the RESTlet host's scratch area", () => {
     );
     assert.equal(account.items.length, 0);
   });
+
+  it("has run warn about a failed cleanup and sweep, beside a result and beside an error", () => {
+    const p = project();
+    write(
+      p.dir,
+      "verification/probes/mail.js",
+      probeSource([restlet, "@writes"]),
+    );
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const { restletHost, runner, scratch, suitelet: slotHost } = calls(p);
+    /** What `run` prints when the probe returns `result` and the platform refuses every delete: each generated script answers the next. */
+    const runWith = (result: unknown) => {
+      const account = fakeAccount();
+      account.add(recordType, runName(3_600_000, "old"));
+      const real = account.modules[1] as { delete: (o: never) => void };
+      real.delete = () => {
+        throw Object.assign(new Error("in use"), { name: "RCRD_IN_USE" });
+      };
+      const inner = load<{ post: (b: object) => unknown }>(
+        restletHost.join(""),
+        runtimeAt("customdeploy_suitescript_verify_rh"),
+        {
+          run: (_params: unknown, context: { scratch: { prefix: string } }) => {
+            account.add(recordType, `${context.scratch.prefix}new`);
+            return result;
+          },
+        },
+        load<unknown>(scratch.join(""), ...account.modules),
+      );
+      const requestRestlet = ({ body }: { body: string }) => ({
+        body: JSON.stringify(inner.post(JSON.parse(body))),
+        code: 200,
+      });
+      const requestSuitelet = (o: {
+        deploymentId: string;
+        urlParams: Record<string, string>;
+      }) => {
+        const headers: Record<string, string> = {};
+        let body = "";
+        load<{ onRequest: (c: object) => void }>(
+          slotHost.join(""),
+          runtimeAt(o.deploymentId),
+          { requestRestlet },
+        ).onRequest({
+          request: { method: "GET", parameters: o.urlParams },
+          response: {
+            setHeader: ({ name, value }: { name: string; value: string }) => {
+              headers[name] = value;
+            },
+            write: ({ output }: { output: string }) => {
+              body += output;
+            },
+          },
+        });
+        return { body, code: 200, headers };
+      };
+      const answer = load<{ post: (b: object) => object }>(
+        runner.join(""),
+        runtimeAt("customdeploy_suitescript_verify_rl"),
+        { requestSuitelet },
+      ).post({ probe: "mail" });
+      p.script(
+        { body: { access_token: "t" }, status: 200 },
+        { body: answer, status: 200 },
+      );
+      return cli(p, ["run", "mail"]);
+    };
+    const warned = (text: string) => {
+      assert.match(
+        text,
+        /WARNING: the scratch cleanup after this run failed, so 1 scratch item\(s\).*RCRD_IN_USE: in use/,
+      );
+      assert.match(
+        text,
+        /WARNING: the scratch sweep before this run failed, so 1 scratch item\(s\).*RCRD_IN_USE: in use/,
+      );
+    };
+    const fine = runWith("ok");
+    assert.equal(fine.status, 0, fine.all);
+    assert.match(fine.stdout, /"result": "ok"/);
+    warned(fine.stdout);
+    // The RESTlet host answers a lost Promise with an error.
+    const refused = runWith({ later: Promise.resolve(1) });
+    assert.equal(refused.status, 1, refused.all);
+    assert.match(refused.stderr, /not awaited at later/);
+    warned(refused.stderr);
+  });
 });
 
 describe("the level check of a writing probe", () => {

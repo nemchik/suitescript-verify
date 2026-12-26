@@ -439,6 +439,7 @@ export async function runProbe(
           permissions: body.permissions,
           probe,
           probeFile,
+          project,
           resultsDir,
           scriptSource: read(probeFile),
           usage: usage,

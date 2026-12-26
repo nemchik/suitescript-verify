@@ -1393,7 +1393,12 @@ describe("run", () => {
       }
       assert.match(text, /define\(\[\]/);
       assert.match(text, /"ok": true/);
-      assert.match(text, /\(\.\.\/\.\.\/\.\.\/verification\/probes\/one\.js\)/);
+      assert.ok(
+        text.includes(
+          "- **Probe:** [verification/probes/one.js](../../../verification/probes/one.js)\n",
+        ),
+        text,
+      );
       assert.equal(text.includes(account), false);
       assert.doesNotMatch(text, /contradiction|rule/i);
     });

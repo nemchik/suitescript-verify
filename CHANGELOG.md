@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v3.0.0...suitescript-verify-v3.0.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* retire only the execution roles a real deploy applied ([#146](https://github.com/nemchik/suitescript-verify/issues/146)) ([690dff9](https://github.com/nemchik/suitescript-verify/commit/690dff99be35b7fdf7feb78735897c02a079a429))
+
 ## [3.0.0](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v2.0.0...suitescript-verify-v3.0.0) (2026-12-09)
 
 

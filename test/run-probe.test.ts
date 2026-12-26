@@ -965,7 +965,7 @@ describe("run", () => {
       type: "journalentry",
     };
     const json = JSON.stringify(record);
-    const leaks = /9990\d|custbody_made_up|nluser|nlrole|_eml_nkey_/;
+    const leaks = /9990\d|custbody_made_up/;
     const refused = (p: Project, args = ["run", "one", "--draft"]) => {
       const result = cli(p, args);
       assert.equal(result.status, 1, result.all);
@@ -983,8 +983,14 @@ describe("run", () => {
       "a Java-style map in an error": {
         error: "THROWS: Error: bad record {nluser=99901, nlrole=99902}",
       },
+      "a list of name and value objects": {
+        result: [{ name: "nluser", value: "99901" }],
+      },
       "a list of name and value pairs": {
         result: Object.entries(record.fields),
+      },
+      "a list that only names the fields": {
+        result: ["custbody_made_up", "nluser"],
       },
       "a string holding escaped JSON": {
         result: JSON.stringify({ inner: json }),
@@ -995,6 +1001,12 @@ describe("run", () => {
         result: { stack: `Error: ${json}\n    at run (one.js:1)` },
       },
       "HTML-escaped JSON": { result: json.replaceAll('"', "&quot;") },
+      "HTML-escaped XML": {
+        result: "&lt;nluser type=&quot;text&quot;&gt;99901&lt;/nluser&gt;",
+      },
+      "JSON URL-encoded twice": {
+        result: encodeURIComponent(encodeURIComponent(json)),
+      },
       "the record itself": { result: { line: record } },
       "URL-encoded JSON": { result: encodeURIComponent(json) },
       XML: { result: "<record><nluser>99901</nluser></record>" },
@@ -1045,26 +1057,106 @@ describe("run", () => {
       refused(p, ["run", "one"]);
     });
 
-    it("prints and drafts output that only names a marker or a custom field", () => {
+    it("prints a custom field id and an NLUserError, and drafts a probe whose source names the marker fields", () => {
       const p = project();
       write(
         p.dir,
         "verification/probes/one.js",
         probeSource(restlet).replace(
           "return { ok: true };",
-          'const nluser = this ? "nluser" : "nlrole"; return { nluser };',
+          '/* nluser: 0 */ return ["nlrole", "_eml_nkey_"].length;',
         ),
       );
-      const result = {
-        custom: { custbody_made_up: "T" },
-        fields: ["nluser", "nlrole", "_eml_nkey_", "custbody_made_up"],
-        note: "the record has nluser, nlrole and _eml_nkey_: none returned",
-      };
+      const result = { custom: "custbody_made_up", name: "NLUserError" };
       p.script(...ok({ result, version: "2026.2" }));
       const run = cli(p, ["run", "one", "--draft"]);
       assert.equal(run.status, 0, run.all);
-      assert.match(run.stdout, /"custbody_made_up": "T"/);
+      assert.match(run.stdout, /"custom": "custbody_made_up"/);
+      assert.match(run.stdout, /"name": "NLUserError"/);
       assert.match(run.stdout, /Wrote the draft/);
+    });
+
+    it("still refuses a draft whose probe source holds an identifier", () => {
+      const p = project();
+      write(
+        p.dir,
+        "verification/probes/one.js",
+        probeSource(restlet).replace("A probe.", "Ask someone@example.com."),
+      );
+      p.script(...ok({ result: { ok: true }, version: "2026.2" }));
+      const run = cli(p, ["run", "one", "--draft"]);
+      assert.equal(run.status, 1, run.all);
+      assert.match(run.stderr, /Refusing to write .*an email address/);
+      assert.deepEqual(
+        readdirSync(join(p.dir, "docs/verification/results")),
+        [],
+      );
+    });
+
+    it("checks a very long run of backslashes quickly", () => {
+      const p = project();
+      withProbe(p);
+      const result = "\\".repeat(30_000);
+      p.script(...ok({ result, version: "2026.2" }));
+      const started = Date.now();
+      const run = cli(p, ["run", "one"]);
+      assert.equal(run.status, 0, run.stderr);
+      // A second or less when linear; a quadratic check took over 10.
+      assert.ok(Date.now() - started < 8_000);
+    });
+  });
+
+  describe("an identifier in a failed call's message", () => {
+    /** Identifiers the configuration does not name, with invented values. */
+    const others = {
+      "a JWT": `eyJ${"a".repeat(12)}.${"b".repeat(12)}.${"c".repeat(12)}`,
+      "a long hex token": "0123456789abcdef".repeat(3),
+      "a NetSuite host": "7654321-sb2.app.netsuite.com",
+      "a PEM block":
+        "-----BEGIN PRIVATE KEY----- c2VjcmV0 -----END PRIVATE KEY-----",
+      "an account number": "7654321_SB2",
+      "an email address": "someone@7654321.netsuite.com",
+    };
+    const text = `Start ${Object.values(others).join(" then ")} end`;
+    const shown = `Start ${Object.keys(others)
+      .map((label) => `<${label}>`)
+      .join(" then ")} end`;
+
+    it("is replaced in the runner's answer, and the rest stays readable", () => {
+      const p = project();
+      withProbe(p);
+      p.script(ok({})[0], { body: { error: text }, status: 400 });
+      const result = cli(p, ["run", "one"]);
+      assert.equal(result.status, 1, result.all);
+      assert.ok(result.stderr.includes(shown), result.stderr);
+      assert.doesNotMatch(result.all, /someone|765432|c2Vj|cccc|0123/);
+    });
+
+    it("is replaced before the message is cut to length", () => {
+      const p = project();
+      withProbe(p);
+      const [token] = ok({});
+      const error = `${" ".repeat(470)}${others["a long hex token"]}`;
+      p.script(token, { body: { error }, status: 400 });
+      const result = cli(p, ["run", "one"]);
+      assert.equal(result.status, 1, result.all);
+      assert.doesNotMatch(result.all, /0123/);
+    });
+
+    it("is replaced in a refused token request", () => {
+      const p = project();
+      withProbe(p);
+      p.script(
+        {
+          body: { error: "invalid_client", error_description: text },
+          status: 401,
+        },
+        { body: {}, status: 200 },
+      );
+      const result = cli(p, ["run", "one"]);
+      assert.equal(result.status, 1, result.all);
+      assert.ok(result.stderr.includes(`invalid_client ${shown}`));
+      assert.doesNotMatch(result.all, /someone|765432|c2Vj|cccc|0123/);
     });
   });
 
@@ -1629,73 +1721,6 @@ describe("run", () => {
       const result = cli(p, ["run", "one", "--draft"]);
       assert.match(result.stdout, /already exists; not overwriting/);
       assert.equal(readFileSync(page(p), "utf8"), "mine\n");
-    });
-
-    describe("--force", () => {
-      const drafted = (n: number, ...flags: string[]) => {
-        const p = project();
-        withProbe(p);
-        p.script(...ok({ result: { n }, version: "2026.2" }));
-        assert.equal(cli(p, ["run", "one", "--draft", ...flags]).status, 0);
-        return p;
-      };
-
-      it("replaces a draft nobody has filled in, and says so", () => {
-        const p = drafted(1);
-        // A checkout may turn line endings into CRLF.
-        write(
-          p.dir,
-          "docs/verification/results/one.md",
-          readFileSync(page(p), "utf8").replaceAll("\n", "\r\n"),
-        );
-        p.script(...ok({ result: { n: 2 }, version: "2026.2" }));
-        const result = cli(p, ["run", "one", "--draft", "--force"]);
-        assert.equal(result.status, 0, result.all);
-        assert.match(
-          result.stdout,
-          /Replaced the draft docs\/verification\/results\/one\.md/,
-        );
-        assert.match(readFileSync(page(p), "utf8"), /"n": 2/);
-      });
-
-      it("writes a page that does not exist yet", () => {
-        assert.match(
-          readFileSync(page(drafted(1, "--force")), "utf8"),
-          /"n": 1/,
-        );
-      });
-
-      it("refuses a page with any part filled in, before calling the sandbox", () => {
-        for (const [todo, filled] of [
-          ["# TODO(verify): what was verified", "# Setters return the record"],
-          [/TODO\(verify\): what the results mean.*/, "It returns the record."],
-          [/TODO\(verify\): what was decided.*/, "Keep the rule."],
-          [/(TODO\(verify\): what the results mean.*)/, "$1\n\nA first note."],
-        ] as const) {
-          const p = drafted(1);
-          const text = readFileSync(page(p), "utf8").replace(todo, filled);
-          write(p.dir, "docs/verification/results/one.md", text);
-          const before = p.requests().length;
-          const result = cli(p, ["run", "one", "--draft", "--force"]);
-          assert.equal(result.status, 1, result.all);
-          assert.match(
-            result.stderr,
-            /Refusing to replace docs\/verification\/results\/one\.md/,
-          );
-          assert.match(result.stderr, /move or delete/);
-          assert.equal(p.requests().length, before);
-          assert.equal(readFileSync(page(p), "utf8"), text);
-        }
-      });
-
-      it("refuses without --draft", () => {
-        const p = project();
-        withProbe(p);
-        const result = cli(p, ["run", "one", "--force"]);
-        assert.equal(result.status, 1, result.all);
-        assert.match(result.stderr, /--force only goes with --draft/);
-        assert.deepEqual(p.requests(), []);
-      });
     });
   });
 });

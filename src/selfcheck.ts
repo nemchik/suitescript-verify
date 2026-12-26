@@ -141,13 +141,10 @@ export async function selfCheckStep(config: Config): Promise<Check> {
   try {
     text = await callRunner(creds, config.runnerId, { selfCheck: true });
   } catch (error) {
-    const detail = scrub((error as Error).message, knownIds(creds));
-    const seen =
-      detail.problems.length > 0
-        ? "an answer that cannot be printed"
-        : detail.text.replace(/\s+/g, " ").trim();
+    // callRunner has scrubbed it.
+    const seen = (error as Error).message.replace(/\s+/g, " ").trim();
     const state = deployState(config);
-    if (state === "off" && /SSS_INVALID_SCRIPTLET_ID/.test(detail.text)) {
+    if (state === "off" && /SSS_INVALID_SCRIPTLET_ID/.test(seen)) {
       return fail(
         `The runner was switched off by cleanup (it answered SSS_INVALID_SCRIPTLET_ID, and this checkout's generated runner is switched off). Deploy to switch it on: ${redeployHow}`,
       );

@@ -6,6 +6,7 @@ import {
   type KnownIds,
   restletUrl,
   scrub,
+  scrubIds,
   suiteqlUrl,
   tokenUrl,
 } from "./netsuite.ts";
@@ -28,7 +29,7 @@ import {
   responseDifferences,
   withOwnResponse,
 } from "./response.ts";
-import { isUntouchedDraft, resultsDraft } from "./results.ts";
+import { resultsDraft } from "./results.ts";
 import { permissionSet, readLevels } from "./roles.ts";
 import { readScratch, scratchWarnings } from "./scratch.ts";
 import {
@@ -167,7 +168,7 @@ export function patientDispatcher(): object | undefined {
   return patient;
 }
 
-/** Scrubs a message of the ids the configuration names, for an error shown to the person. */
+/** Scrubs an error message shown to the person: identifiers are replaced, a serialised record is withheld. */
 const scrubbedOf = (creds: Creds) => (text: string) =>
   scrub(text, knownIds(creds)).text;
 
@@ -307,12 +308,6 @@ export async function runProbe(
   config: Config,
   args: string[],
 ): Promise<number> {
-  const force = args.includes("--force");
-  if (force && !args.includes("--draft")) {
-    throw new UsageError(
-      "--force only goes with --draft: it replaces a draft nobody has filled in.",
-    );
-  }
   // A missing results key is the project's own layout choice: report it before the credentials.
   const resultsDir = args.includes("--draft")
     ? requireResultsDir(config)
@@ -338,14 +333,6 @@ export async function runProbe(
     throw new UsageError("The runner private key file does not exist.");
   }
   const known = knownIds(creds);
-  const page = join(resultsDir ?? "", `${probe.slug}.md`);
-  const shown = relative(project, page).replaceAll("\\", "/");
-  // Checked before the call, so a refusal costs no run.
-  if (force && existsSync(page) && !isUntouchedDraft(read(page))) {
-    throw new UsageError(
-      `Refusing to replace ${shown}: its title, Explanation or Decision is filled in, and --force only replaces an untouched draft. To start the page over, ask the user to move or delete it.`,
-    );
-  }
 
   let text: string;
   try {
@@ -441,14 +428,13 @@ export async function runProbe(
 
   if (resultsDir !== undefined) {
     const probeFile = join(config.probesDir, `${probe.slug}.js`);
-    const exists = existsSync(page);
-    // Checked again: a person may have filled the page in while the probe ran.
-    if (exists && !(force && isUntouchedDraft(read(page)))) {
-      console.log(
-        `\n${shown} already exists; not overwriting. --force replaces a draft nobody has filled in.`,
-      );
+    const page = join(resultsDir, `${probe.slug}.md`);
+    const shown = relative(project, page).replaceAll("\\", "/");
+    if (existsSync(page)) {
+      console.log(`\n${shown} already exists; not overwriting.`);
     } else {
-      const draft = scrub(
+      // The output passed scrub above; the page adds the probe's source, which may name a record's fields.
+      const draft = scrubIds(
         resultsDraft({
           date: new Date().toISOString().slice(0, 10),
           output: sortKeys(own ?? body.result),
@@ -470,7 +456,7 @@ export async function runProbe(
       }
       writeFileSync(page, draft.text);
       console.log(
-        `\n${exists ? "Replaced" : "Wrote"} the draft ${shown}. Fill in each TODO(verify), then ask the user to review it.`,
+        `\nWrote the draft ${shown}. Fill in each TODO(verify), then ask the user to review it.`,
       );
     }
   }

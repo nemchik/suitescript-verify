@@ -2,26 +2,6 @@ import { relative } from "node:path";
 import { isSuitelet, type Probe } from "./probes.ts";
 import type { Usage } from "./usage.ts";
 
-/** A draft's title and its Explanation and Decision: the parts a person fills in. */
-const draftTitle = "# TODO(verify): what was verified";
-const draftEnd = `## Explanation
-
-TODO(verify): what the results mean, and how they relate to what each source claims.
-
-## Decision
-
-TODO(verify): what was decided because of the results.
-`;
-
-/** Whether a results page is still a draft nobody has filled in: its title, Explanation and Decision are as the draft wrote them. The rest a new run writes again. */
-export function isUntouchedDraft(page: string): boolean {
-  const text = page.replaceAll("\r\n", "\n");
-  return (
-    text.startsWith(`${draftTitle}\n`) &&
-    text.trimEnd().endsWith(`\n${draftEnd.trimEnd()}`)
-  );
-}
-
 /** A draft results page: the test, the NetSuite version, the results, and empty explanation and decision sections for a person to fill in. */
 export function resultsDraft(options: {
   date: string;
@@ -40,7 +20,7 @@ export function resultsDraft(options: {
 }): string {
   const probeFrom = (dir: string) =>
     relative(dir, options.probeFile).replaceAll("\\", "/");
-  return `${draftTitle}
+  return `# TODO(verify): what was verified
 
 - **NetSuite version:** ${options.version}
 - **Account type:** sandbox
@@ -85,5 +65,12 @@ ${JSON.stringify(options.usage, null, 2)}
 \`\`\`
 `
 }
-${draftEnd}`;
+## Explanation
+
+TODO(verify): what the results mean, and how they relate to what each source claims.
+
+## Decision
+
+TODO(verify): what was decided because of the results.
+`;
 }

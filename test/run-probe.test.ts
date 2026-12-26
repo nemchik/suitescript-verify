@@ -951,6 +951,123 @@ describe("run", () => {
     );
   });
 
+  describe("a serialised record in the output", () => {
+    /** A record as its setters return it, with invented values. */
+    const record = {
+      fields: {
+        _eml_nkey_: `${account}~99901~99902~N`,
+        custbody_made_up: "T",
+        nlrole: "99902",
+        nluser: "99901",
+      },
+      id: "99903",
+      isDynamic: false,
+      type: "journalentry",
+    };
+    const json = JSON.stringify(record);
+    const leaks = /9990\d|custbody_made_up|nluser|nlrole|_eml_nkey_/;
+    const refused = (p: Project, args = ["run", "one", "--draft"]) => {
+      const result = cli(p, args);
+      assert.equal(result.status, 1, result.all);
+      assert.match(result.stderr, /serialised NetSuite record/);
+      assert.match(result.stderr, /Return plain values/);
+      assert.doesNotMatch(result.all, leaks);
+      assert.deepEqual(
+        readdirSync(join(p.dir, "docs/verification/results")),
+        [],
+      );
+    };
+
+    for (const [form, answer] of Object.entries<object>({
+      "a field given alone": { result: { user: { nluser: 99901 } } },
+      "a Java-style map in an error": {
+        error: "THROWS: Error: bad record {nluser=99901, nlrole=99902}",
+      },
+      "a list of name and value pairs": {
+        result: Object.entries(record.fields),
+      },
+      "a string holding escaped JSON": {
+        result: JSON.stringify({ inner: json }),
+      },
+      "a string holding JSON": { result: json },
+      "an error's message": { error: `THROWS: Error: cannot save ${json}` },
+      "an error's stack": {
+        result: { stack: `Error: ${json}\n    at run (one.js:1)` },
+      },
+      "HTML-escaped JSON": { result: json.replaceAll('"', "&quot;") },
+      "the record itself": { result: { line: record } },
+      "URL-encoded JSON": { result: encodeURIComponent(json) },
+      XML: { result: "<record><nluser>99901</nluser></record>" },
+    })) {
+      it(`refuses ${form}, saying what to return and not what it held`, () => {
+        const p = project();
+        withProbe(p);
+        p.script(...ok({ ...answer, version: "2026.2" }));
+        refused(p);
+      });
+    }
+
+    it("refuses one in a Suitelet probe's own response", () => {
+      const p = project();
+      withProbe(p, "@scriptType Suitelet", "page");
+      p.script(
+        ...ok({
+          response: { body: json, headers: {}, status: 200 },
+          scriptType: "Suitelet",
+          version: "2026.2",
+        }),
+      );
+      refused(p, ["run", "page", "--draft"]);
+    });
+
+    it("withholds one in the body of a failed call, wherever the shown part is cut", () => {
+      for (const padding of [0, 470]) {
+        const p = project();
+        withProbe(p);
+        const [token] = ok({});
+        p.script(token, {
+          body: { error: `${" ".repeat(padding)}${json}` },
+          status: 400,
+        });
+        const result = cli(p, ["run", "one"]);
+        assert.equal(result.status, 1, result.all);
+        assert.match(result.stderr, /The runner call failed: HTTP 400/);
+        assert.match(result.stderr, /Return plain values/);
+        assert.doesNotMatch(result.all, leaks);
+      }
+    });
+
+    it("refuses before comparing, even when a saved expectation holds the same record", () => {
+      const p = project();
+      withProbe(p);
+      write(p.dir, "verification/probes/one.expect.json", json);
+      p.script(...ok({ result: record, version: "2026.2" }));
+      refused(p, ["run", "one"]);
+    });
+
+    it("prints and drafts output that only names a marker or a custom field", () => {
+      const p = project();
+      write(
+        p.dir,
+        "verification/probes/one.js",
+        probeSource(restlet).replace(
+          "return { ok: true };",
+          'const nluser = this ? "nluser" : "nlrole"; return { nluser };',
+        ),
+      );
+      const result = {
+        custom: { custbody_made_up: "T" },
+        fields: ["nluser", "nlrole", "_eml_nkey_", "custbody_made_up"],
+        note: "the record has nluser, nlrole and _eml_nkey_: none returned",
+      };
+      p.script(...ok({ result, version: "2026.2" }));
+      const run = cli(p, ["run", "one", "--draft"]);
+      assert.equal(run.status, 0, run.all);
+      assert.match(run.stdout, /"custbody_made_up": "T"/);
+      assert.match(run.stdout, /Wrote the draft/);
+    });
+  });
+
   it("scrubs a failed call too", () => {
     const p = project();
     withProbe(p);

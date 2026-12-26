@@ -101,6 +101,21 @@ const identifierPatterns: Array<[string, RegExp]> = [
   ["an email address", /(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+/],
 ];
 
+/** Fields NetSuite puts in every serialised record: the user, the role, and a key that holds both and the account. */
+const recordMarker = "(?:nluser|nlrole|_eml_nkey_)";
+/** A quote as it is, or escaped by any number of JSON strings, HTML or a URL. */
+const quote = String.raw`(?:(?:\\|%5C)*(?:["']|u0022|&quot;|&#34;|%22))`;
+/**
+ * A serialised record, found by a marker that carries a value: a quoted key, a
+ * quoted name then its id in a list, or a bare name set to an id. A marker that
+ * is only named (a list of field ids, a sentence, the probe's source) is not one.
+ */
+const serialisedRecord = [
+  `${quote}${recordMarker}${quote}(?::|%3A)`,
+  String.raw`${recordMarker}${quote}\s*(?:,|%2C)\s*${quote}?-?\d`,
+  String.raw`${recordMarker}${quote}?\s*(?:[:=>]|%3[AD])\s*${quote}?-?\d`,
+].map((source) => new RegExp(source, "i"));
+
 export interface KnownIds {
   account?: string;
   certificateId?: string;
@@ -112,11 +127,19 @@ export interface KnownIds {
  * Replaces the configured account, client and certificate ids with
  * placeholders, then reports anything that still looks like an identifier.
  * Callers fail closed: they print or write nothing when `problems` is not empty.
+ * A serialised record is withheld from `text` too, so that a caller showing an
+ * error message without reading `problems` cannot print one: replacing ids would
+ * leave its record ids and the account's own field ids.
  */
 export function scrub(
   text: string,
   known: KnownIds,
 ): { problems: string[]; text: string } {
+  if (serialisedRecord.some((pattern) => pattern.test(text))) {
+    const problem =
+      "the output holds a serialised NetSuite record, which names the user, the role and the account's own fields. Return plain values from the probe (a field's value, a count, an error's name and message), never a record or what a setter returned";
+    return { problems: [problem], text: `(withheld: ${problem})` };
+  }
   let out = text;
   const replacements: Array<[string | undefined, string]> = [
     [known.account, "<ACCOUNT>"],

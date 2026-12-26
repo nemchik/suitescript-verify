@@ -247,7 +247,7 @@ export async function callRunner(
     if (!response.ok) {
       throw new UsageError(
         `The runner call failed: HTTP ${response.status}
-${safe(text.slice(0, 500))}`,
+${safe(text).slice(0, 500)}`,
       );
     }
     return text;

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import type { Check } from "./doctor.ts";
-import { scriptNames, scrub } from "./netsuite.ts";
+import { scriptNames, scrubIds } from "./netsuite.ts";
 import {
   isRunnable,
   isSuitelet,
@@ -156,7 +156,8 @@ export async function selfCheckStep(config: Config): Promise<Check> {
     );
   }
 
-  const scrubbed = scrub(text, knownIds(creds));
+  // Not scrub: the answer is the package's own, and a probe's name in it may hold a record's field name.
+  const scrubbed = scrubIds(text, knownIds(creds));
   if (scrubbed.problems.length > 0) {
     return fail(
       `Refusing to print the runner's self-check: ${scrubbed.problems.join("; ")}. Review it by hand.`,

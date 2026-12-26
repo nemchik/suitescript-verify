@@ -91,14 +91,23 @@ export function clientAssertion(options: {
   return `${input}.${base64url(signature)}`;
 }
 
+/** The start of a word, also right after a JSON escape (`\n`, `\u0001`), whose last character would hide it: the text is often raw JSON. */
+const start = String.raw`(?:\b|(?<=\\(?:[bfnrt]|u[\da-fA-F]{4})))`;
+
 /** Each match is replaced whole. The order matters: an email can hold a host, and a host an account number. */
 const identifierPatterns: Array<[string, RegExp]> = [
   ["an email address", /(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+/g],
   ["a NetSuite host", /(?<![a-z0-9.-])[a-z0-9-]+\.[a-z0-9.-]*netsuite\.com/gi],
-  ["an account number", /\b\d{5,8}[_-](?:SB|RP|TSTDRV)\w*\b/gi],
-  ["an account number", /\bTSTDRV\d+\b/gi],
-  ["a JWT", /\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*/g],
-  ["a long hex token", /\b[a-f0-9]{40,}\b/gi],
+  [
+    "an account number",
+    new RegExp(String.raw`${start}\d{5,8}[_-](?:SB|RP|TSTDRV)\w*\b`, "gi"),
+  ],
+  ["an account number", new RegExp(String.raw`${start}TSTDRV\d+\b`, "gi")],
+  [
+    "a JWT",
+    new RegExp(String.raw`${start}eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*`, "g"),
+  ],
+  ["a long hex token", new RegExp(String.raw`${start}[a-f0-9]{40,}\b`, "gi")],
   [
     "a PEM block",
     /-----BEGIN [A-Z ]+-----[\s\S]*?(?:-----END [A-Z ]+-----|$)/g,
@@ -143,13 +152,15 @@ export function scrubIds(
       out = out.split(value.replace(/_/g, "-").toLowerCase()).join(placeholder);
     }
   }
-  const problems = identifierPatterns
-    .filter(([, pattern]) => out.search(pattern) !== -1)
-    .map(([label]) => `the output looks like it contains ${label}`);
+  const problems = new Set<string>();
   for (const [label, pattern] of identifierPatterns) {
+    const before = out;
     out = out.replace(pattern, `<${label}>`);
+    if (out !== before) {
+      problems.add(`the output looks like it contains ${label}`);
+    }
   }
-  return { problems: [...new Set(problems)], text: out };
+  return { problems: [...problems], text: out };
 }
 
 /** `scrubIds`, and withholds the whole text when it names a serialised record's fields: with its ids replaced, a record still holds the account's own. */

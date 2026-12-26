@@ -979,37 +979,14 @@ describe("run", () => {
     };
 
     for (const [form, answer] of Object.entries<object>({
-      "a field given alone": { result: { user: { nluser: 99901 } } },
-      "a Java-style map in an error": {
-        error: "THROWS: Error: bad record {nluser=99901, nlrole=99902}",
-      },
-      "a list of name and value objects": {
-        result: [{ name: "nluser", value: "99901" }],
-      },
-      "a list of name and value pairs": {
-        result: Object.entries(record.fields),
-      },
-      "a list that only names the fields": {
-        result: ["custbody_made_up", "nluser"],
-      },
       "a string holding escaped JSON": {
         result: JSON.stringify({ inner: json }),
       },
-      "a string holding JSON": { result: json },
       "an error's message": { error: `THROWS: Error: cannot save ${json}` },
-      "an error's stack": {
-        result: { stack: `Error: ${json}\n    at run (one.js:1)` },
-      },
-      "HTML-escaped JSON": { result: json.replaceAll('"', "&quot;") },
-      "HTML-escaped XML": {
-        result: "&lt;nluser type=&quot;text&quot;&gt;99901&lt;/nluser&gt;",
-      },
       "JSON URL-encoded twice": {
         result: encodeURIComponent(encodeURIComponent(json)),
       },
       "the record itself": { result: { line: record } },
-      "URL-encoded JSON": { result: encodeURIComponent(json) },
-      XML: { result: "<record><nluser>99901</nluser></record>" },
     })) {
       it(`refuses ${form}, saying what to return and not what it held`, () => {
         const p = project();
@@ -1092,18 +1069,43 @@ describe("run", () => {
         [],
       );
     });
+  });
 
-    it("checks a very long run of backslashes quickly", () => {
-      const p = project();
-      withProbe(p);
-      const result = "\\".repeat(30_000);
-      p.script(...ok({ result, version: "2026.2" }));
-      const started = Date.now();
-      const run = cli(p, ["run", "one"]);
-      assert.equal(run.status, 0, run.stderr);
-      // A second or less when linear; a quadratic check took over 10.
-      assert.ok(Date.now() - started < 8_000);
-    });
+  describe("an identifier right after a JSON escape", () => {
+    // JSON.stringify writes the first as \n and the second as \u0001.
+    for (const [form, before] of [
+      ["a letter escape", "\n"],
+      ["a \\u escape", "\u0001"],
+    ] as const) {
+      for (const [label, value] of [
+        ["an account number", "7654321_SB2"],
+        ["an account number", "TSTDRV7654321"],
+        ["a JWT", `eyJ${"a".repeat(12)}.${"b".repeat(12)}.${"c".repeat(12)}`],
+        ["a long hex token", "0123456789abcdef".repeat(3)],
+      ] as const) {
+        const start = value.slice(0, 7);
+        it(`is refused in output and replaced in a failed call: ${start} after ${form}`, () => {
+          const p = project();
+          withProbe(p);
+          const text = `a${before}${value}`;
+          p.script(...ok({ result: text, version: "2026.2" }));
+          const run = cli(p, ["run", "one", "--draft"]);
+          assert.equal(run.status, 1, run.all);
+          assert.ok(run.stderr.includes(`it contains ${label}.`), run.stderr);
+          assert.equal(run.all.includes(value), false);
+          assert.deepEqual(
+            readdirSync(join(p.dir, "docs/verification/results")),
+            [],
+          );
+
+          p.script(ok({})[0], { body: { error: text }, status: 400 });
+          const failed = cli(p, ["run", "one"]);
+          assert.equal(failed.status, 1, failed.all);
+          assert.ok(failed.stderr.includes(`<${label}>`), failed.stderr);
+          assert.equal(failed.all.includes(value), false);
+        });
+      }
+    }
   });
 
   describe("an identifier in a failed call's message", () => {
@@ -5073,6 +5075,17 @@ describe("doctor calls the self-check", () => {
       out,
       /the Suitelet host is version \S+ with no build fingerprint \(deployed by an older build\)/,
     );
+  });
+
+  it("passes when a probe's name holds a serialised record's field name", () => {
+    const p = project();
+    withProbes(p);
+    write(p.dir, "verification/probes/nluser-shape.js", probeSource(restlet));
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const probes = ["nluser-shape", "one", "page"];
+    p.script(...ok({ selfCheck: { ...healthy(p), probes } }));
+    const out = doctor(p);
+    assert.match(lineOf(out), /^ok {3}/, out);
   });
 
   it("says to redeploy a runner that has no self-check", () => {

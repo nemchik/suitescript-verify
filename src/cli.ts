@@ -59,6 +59,7 @@ Commands:
   setup-ci                             Register the SDF login (account:setup:ci)
   deploy [--approved]                  Dry-run the runner deployment; --approved deploys, from your own terminal
   run <probe> [--param name=value ...] [--draft]              Run one RESTlet or Suitelet probe through the runner; --draft writes a results page
+                                       (--draft --force replaces a draft nobody has filled in, never a finished page)
   cleanup [--approved]                 List what the runner id left in the sandbox; --approved empties the scratch area, switches the deployments off and the execution roles inactive (dry run without it)
   ${guideUsage.padEnd(37)}Print the installed guide: the README, or the guide file of that name (for example guide troubleshooting); needs no setup
   version, --version                   Print the package version

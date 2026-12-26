@@ -28,7 +28,7 @@ import {
   responseDifferences,
   withOwnResponse,
 } from "./response.ts";
-import { resultsDraft } from "./results.ts";
+import { isUntouchedDraft, resultsDraft } from "./results.ts";
 import { permissionSet, readLevels } from "./roles.ts";
 import { readScratch, scratchWarnings } from "./scratch.ts";
 import {
@@ -307,6 +307,12 @@ export async function runProbe(
   config: Config,
   args: string[],
 ): Promise<number> {
+  const force = args.includes("--force");
+  if (force && !args.includes("--draft")) {
+    throw new UsageError(
+      "--force only goes with --draft: it replaces a draft nobody has filled in.",
+    );
+  }
   // A missing results key is the project's own layout choice: report it before the credentials.
   const resultsDir = args.includes("--draft")
     ? requireResultsDir(config)
@@ -332,6 +338,14 @@ export async function runProbe(
     throw new UsageError("The runner private key file does not exist.");
   }
   const known = knownIds(creds);
+  const page = join(resultsDir ?? "", `${probe.slug}.md`);
+  const shown = relative(project, page).replaceAll("\\", "/");
+  // Checked before the call, so a refusal costs no run.
+  if (force && existsSync(page) && !isUntouchedDraft(read(page))) {
+    throw new UsageError(
+      `Refusing to replace ${shown}: its title, Explanation or Decision is filled in, and --force only replaces an untouched draft. To start the page over, ask the user to move or delete it.`,
+    );
+  }
 
   let text: string;
   try {
@@ -427,10 +441,12 @@ export async function runProbe(
 
   if (resultsDir !== undefined) {
     const probeFile = join(config.probesDir, `${probe.slug}.js`);
-    const page = join(resultsDir, `${probe.slug}.md`);
-    const shown = relative(project, page).replaceAll("\\", "/");
-    if (existsSync(page)) {
-      console.log(`\n${shown} already exists; not overwriting.`);
+    const exists = existsSync(page);
+    // Checked again: a person may have filled the page in while the probe ran.
+    if (exists && !(force && isUntouchedDraft(read(page)))) {
+      console.log(
+        `\n${shown} already exists; not overwriting. --force replaces a draft nobody has filled in.`,
+      );
     } else {
       const draft = scrub(
         resultsDraft({
@@ -454,7 +470,7 @@ export async function runProbe(
       }
       writeFileSync(page, draft.text);
       console.log(
-        `\nWrote the draft ${shown}. Fill in each TODO(verify), then ask the user to review it.`,
+        `\n${exists ? "Replaced" : "Wrote"} the draft ${shown}. Fill in each TODO(verify), then ask the user to review it.`,
       );
     }
   }

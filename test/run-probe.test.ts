@@ -1630,6 +1630,73 @@ describe("run", () => {
       assert.match(result.stdout, /already exists; not overwriting/);
       assert.equal(readFileSync(page(p), "utf8"), "mine\n");
     });
+
+    describe("--force", () => {
+      const drafted = (n: number, ...flags: string[]) => {
+        const p = project();
+        withProbe(p);
+        p.script(...ok({ result: { n }, version: "2026.2" }));
+        assert.equal(cli(p, ["run", "one", "--draft", ...flags]).status, 0);
+        return p;
+      };
+
+      it("replaces a draft nobody has filled in, and says so", () => {
+        const p = drafted(1);
+        // A checkout may turn line endings into CRLF.
+        write(
+          p.dir,
+          "docs/verification/results/one.md",
+          readFileSync(page(p), "utf8").replaceAll("\n", "\r\n"),
+        );
+        p.script(...ok({ result: { n: 2 }, version: "2026.2" }));
+        const result = cli(p, ["run", "one", "--draft", "--force"]);
+        assert.equal(result.status, 0, result.all);
+        assert.match(
+          result.stdout,
+          /Replaced the draft docs\/verification\/results\/one\.md/,
+        );
+        assert.match(readFileSync(page(p), "utf8"), /"n": 2/);
+      });
+
+      it("writes a page that does not exist yet", () => {
+        assert.match(
+          readFileSync(page(drafted(1, "--force")), "utf8"),
+          /"n": 1/,
+        );
+      });
+
+      it("refuses a page with any part filled in, before calling the sandbox", () => {
+        for (const [todo, filled] of [
+          ["# TODO(verify): what was verified", "# Setters return the record"],
+          [/TODO\(verify\): what the results mean.*/, "It returns the record."],
+          [/TODO\(verify\): what was decided.*/, "Keep the rule."],
+          [/(TODO\(verify\): what the results mean.*)/, "$1\n\nA first note."],
+        ] as const) {
+          const p = drafted(1);
+          const text = readFileSync(page(p), "utf8").replace(todo, filled);
+          write(p.dir, "docs/verification/results/one.md", text);
+          const before = p.requests().length;
+          const result = cli(p, ["run", "one", "--draft", "--force"]);
+          assert.equal(result.status, 1, result.all);
+          assert.match(
+            result.stderr,
+            /Refusing to replace docs\/verification\/results\/one\.md/,
+          );
+          assert.match(result.stderr, /move or delete/);
+          assert.equal(p.requests().length, before);
+          assert.equal(readFileSync(page(p), "utf8"), text);
+        }
+      });
+
+      it("refuses without --draft", () => {
+        const p = project();
+        withProbe(p);
+        const result = cli(p, ["run", "one", "--force"]);
+        assert.equal(result.status, 1, result.all);
+        assert.match(result.stderr, /--force only goes with --draft/);
+        assert.deepEqual(p.requests(), []);
+      });
+    });
   });
 });
 

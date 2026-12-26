@@ -80,6 +80,10 @@ The message looks like `com.netsuite.suitescript.scriptobject.ScriptNullObjectAd
 
 The query reads too much for the 45 seconds or so a Suitelet probe or a permissioned RESTlet probe gets. In a populated sandbox at 2026.2, unbounded `COUNT(*)` queries over `transactionline` failed after about 48 seconds, on the run and on the retry, and so did the same queries above a `MAX(t.id)` floor. Pick a few ids first with a small `ROWNUM`-limited query, then filter every other query to them with `IN (?, ...)`: that finished in about 5 seconds. Leave `MAX`, `MIN`, `COUNT` and `ORDER BY` over a big table out of the pick, since they can scan the whole table too.
 
+## A probe using an API secret fails with `AN_ERROR_OCCURRED_WHILE_DECRYPT_SECRET`
+
+A secret that does not exist gives the same error, so check its id first. In a sandbox at 2026.2, a secret restricted to the host scripts (`customscript_<runner id>_sl` and `customscript_<runner id>_rh`) gave it on every use. Turning on **Allow For All Scripts**, with the domain still restricted, made the secret readable, and turning it off broke it again. Do that only for a throwaway secret made for the probe. Which script id the restriction needs is **unverified**.
+
 ## `run` says a probe timed out
 
 `run` exits 1 with `<probe> timed out after N seconds`. The runner did not answer within the probe's limit (its `@timeout`, else 60 seconds for a RESTlet probe and 45 for a Suitelet probe or a RESTlet probe that declares a permission or `@writes`; 15 seconds more when that is the most its type allows), so the CLI stopped waiting and printed no result. If the probe is only slow, raise or drop its `@timeout` (a RESTlet probe with no permission may declare up to 300; a Suitelet probe's or a permissioned RESTlet probe's most, 45, is its default) and run again; `@timeout` needs no redeploy for `run`, but `deploy` must see a valid tag. A probe already at its type's most: split it, or narrow what it reads.

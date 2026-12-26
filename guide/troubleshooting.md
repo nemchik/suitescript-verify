@@ -78,7 +78,7 @@ The message looks like `com.netsuite.suitescript.scriptobject.ScriptNullObjectAd
 
 ## A SuiteQL probe fails with `SSS_REQUEST_TIME_EXCEEDED` every time
 
-The query reads too much for the 45 seconds or so a Suitelet probe or a permissioned RESTlet probe gets. In a populated sandbox at 2026.2, unbounded `COUNT(*)` queries over `transactionline` failed after about 48 seconds, on the run and on the retry, and so did the same queries above a `MAX(t.id)` floor. Pick a few ids first with a small `ROWNUM`-limited query, then filter every other query to them with `IN (?, ...)`: that finished in about 5 seconds. Leave `MAX`, `MIN`, `COUNT` and `ORDER BY` over a big table out of the pick, since they can scan the whole table too.
+The query reads too much for the 45 seconds or so a Suitelet probe or a permissioned RESTlet probe gets. In a populated sandbox at 2026.2, unbounded `COUNT(*)` queries over `transactionline` failed after about 48 seconds, on the run and on the retry, and so did the same queries above a `MAX(t.id)` floor. Pick a few ids first with a small `ROWNUM`-limited query, then filter every other query to them with `IN (?, ...)`: that finished in about 5 seconds. Leave `MAX`, `MIN`, `COUNT` and `ORDER BY` over a big table out of the pick, since they can scan the whole table too (**unverified** beyond the queries above).
 
 ## A probe using an API secret fails with `AN_ERROR_OCCURRED_WHILE_DECRYPT_SECRET`
 

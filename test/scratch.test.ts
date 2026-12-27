@@ -533,6 +533,11 @@ describe("the RESTlet host's scratch area", () => {
       "verification/probes/lost.js",
       saves("{ later: Promise.resolve(1) }"),
     );
+    write(
+      p.dir,
+      "verification/probes/unsafe.js",
+      saves('"ask person@example.com"'),
+    );
     assert.equal(approved(p, "deploy", "WRITES").status, 0);
     /** What `run` prints when NetSuite refuses every delete, with one old item to sweep and none newer. */
     const runWith = (slug: string) => {
@@ -565,7 +570,7 @@ describe("the RESTlet host's scratch area", () => {
     assert.match(refused.stderr, /not awaited at later/);
     warned(refused.stderr);
     // Output that the CLI refuses still leaves the items behind, but shows no text from the account.
-    const unsafe = runWith("ask person@example.com");
+    const unsafe = runWith("unsafe");
     assert.equal(unsafe.status, 1, unsafe.all);
     assert.match(unsafe.stderr, /Refusing to print or record the output/);
     assert.doesNotMatch(unsafe.all, /person@|RCRD_IN_USE/);

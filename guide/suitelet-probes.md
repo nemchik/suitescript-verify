@@ -23,6 +23,8 @@ When the probe returns, the host answers in one of two modes. `run` does not pri
 | Throws, before or after writing             | `wrapped` | `result` is `THROWS: <name>: <message>`; nothing it wrote is replayed                                         |
 | Makes a call the real response refuses      | `wrapped` | `THROWS: <name>: <message>` for the refused call, or an error when replayed output came first (see below)     |
 
+A thrown value that is not an error is reported by its kind and value instead of a name and message (see [Probes that return a Promise](probes.md#probes-that-return-a-promise)).
+
 ```js
 /**
  * @scriptType Suitelet

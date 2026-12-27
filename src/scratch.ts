@@ -86,6 +86,23 @@ export function readScratch(value: unknown): ScratchReports | undefined {
   return reports.cleanup || reports.sweep ? reports : undefined;
 }
 
+/** The reports with each reason withheld, for one that does not pass the output checks: the counts alone are safe to show. */
+export const withholdReasons = (
+  reports: ScratchReports | undefined,
+): ScratchReports | undefined =>
+  reports &&
+  Object.fromEntries(
+    Object.entries(reports).map(([step, report]) => [
+      step,
+      report.error === undefined
+        ? report
+        : {
+            ...report,
+            error: "the reason is withheld: it did not pass the output checks",
+          },
+    ]),
+  );
+
 /** What a failed step left behind, in words: the count when the host gave one. */
 const left = (report: ScratchReport) =>
   report.failed === undefined

@@ -1508,6 +1508,24 @@ describe("run", () => {
       assert.doesNotMatch(text, /contradiction|rule/i);
     });
 
+    it("carries the local date, whichever side of UTC the person is on", () => {
+      // At any moment, at least one of these two zones is on another day than UTC.
+      for (const timeZone of ["Etc/GMT+12", "Etc/GMT-14"]) {
+        const today = () =>
+          new Intl.DateTimeFormat("en-CA", { timeZone }).format();
+        const p = project();
+        withProbe(p);
+        p.script(...ok({ result: { ok: true }, version: "2026.2" }));
+        const before = today();
+        const result = cli(p, ["run", "one", "--draft"], { TZ: timeZone });
+        assert.equal(result.status, 0, result.all);
+        const date = /\*\*Date:\*\* (.*)/.exec(
+          readFileSync(page(p), "utf8"),
+        )?.[1];
+        assert.ok(date === before || date === today(), `${timeZone}: ${date}`);
+      }
+    });
+
     it("carries usage in the Results section", () => {
       const p = project();
       withProbe(p);
@@ -1924,6 +1942,69 @@ describe("extra probe tags", () => {
     const committed = cli(p, ["deploy"]);
     assert.equal(committed.status, 0, committed.all);
     assert.doesNotMatch(committed.all, /not a layout key/);
+  });
+
+  it("refuses a package tag in the wrong case on run and deploy, showing the right spelling", () => {
+    for (const [tags, wrong, right] of [
+      ["@ScriptType Restlet", "@ScriptType", "@scriptType"],
+      ["@scriptType Restlet\n * @Writes", "@Writes", "@writes"],
+      ["@scriptType Restlet\n * Sends mail. @Writes", "@Writes", "@writes"],
+      ["@scriptType Restlet\n * @Param id ^1$", "@Param", "@param"],
+      [
+        "@scriptType Restlet\n * @PERMISSION LIST_CUSTJOB VIEW",
+        "@PERMISSION",
+        "@permission",
+      ],
+      ["@scriptType Restlet\n * @timeOut 9", "@timeOut", "@timeout"],
+    ] as const) {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(tags));
+      p.script(...ok({ result: {}, version: "1" }));
+      // Registering the name as the project's own tag does not let it through.
+      const env = { SUITESCRIPT_VERIFY_EXTRA_TAGS: wrong.slice(1) };
+      for (const args of [["run", "one"], ["deploy"]]) {
+        const result = cli(p, args, env);
+        assert.equal(result.status, 1, `${wrong}: ${result.all}`);
+        assert.ok(
+          result.stderr.includes(`${wrong} must be written ${right}`),
+          result.stderr,
+        );
+      }
+      assert.deepEqual(p.requests(), []);
+      assert.equal(existsSync(join(p.dir, "calls.json")), false);
+    }
+  });
+
+  it("does not let a tag in the wrong case stop cleanup, which has to be able to switch everything off", () => {
+    const p = project();
+    write(
+      p.dir,
+      "verification/probes/one.js",
+      probeSource("@scriptType Restlet\n * @Writes"),
+    );
+    write(
+      p.dir,
+      "verification/probes/two.js",
+      probeSource("@ScriptType Client"),
+    );
+    const result = cli(p, ["cleanup"]);
+    assert.equal(result.status, 0, result.all);
+  });
+
+  it("leaves NetSuite's and ordinary JSDoc tags alone, in any case", () => {
+    const p = project();
+    write(
+      p.dir,
+      "verification/probes/one.js",
+      probeSource(
+        "@scriptType Restlet\n * @nApiVersion 2.1\n * @NScripttype Restlet\n * @Returns {object}\n * @See the guide",
+      ),
+    );
+    p.script(...ok({ result: {}, version: "1" }));
+    const run = cli(p, ["run", "one"]);
+    assert.equal(run.status, 0, run.all);
+    const deploy = cli(p, ["deploy"]);
+    assert.equal(deploy.status, 0, deploy.all);
   });
 
   it("still validates the built-in tags when extras are registered", () => {
@@ -2396,10 +2477,83 @@ describe("RESTlet probes that return a Promise", () => {
       [undefined, "REJECTS: undefined"],
       ["plain words", "REJECTS: plain words"],
       [42, "REJECTS: 42"],
-      [{ code: 7 }, "REJECTS: [object Object]"],
+      [{ code: 7 }, 'REJECTS: object {"code":7}'],
     ] as const) {
       const runner = runnerWith(() => Promise.reject(reason));
       assert.equal((await runner.post(asked)).result, expected);
+    }
+  });
+
+  /** Values a probe may throw that are not errors, and how each is reported. */
+  const thrownValues = [
+    ["plain words", 'THROWS: string "plain words"'],
+    ["null", 'THROWS: string "null"'],
+    [null, "THROWS: null"],
+    [undefined, "THROWS: undefined"],
+    [42, "THROWS: number 42"],
+    [{ code: 7 }, 'THROWS: object {"code":7}'],
+    [{ message: "no name" }, 'THROWS: object {"message":"no name"}'],
+    [[1, "a"], 'THROWS: array [1,"a"]'],
+    [{ message: "gone", name: "NOT_FOUND" }, "THROWS: NOT_FOUND: gone"],
+  ] as const;
+
+  it("reports a thrown value that is not an error by its kind and value", () => {
+    let thrown: unknown;
+    const runner = runnerWith(() => {
+      throw thrown;
+    });
+    for (const [value, expected] of thrownValues) {
+      thrown = value;
+      assert.equal((runner.post(asked) as Answer).result, expected);
+    }
+  });
+
+  it("reports a thrown value that cannot be shown by its kind, never throwing", () => {
+    const loop: Record<string, unknown> = {};
+    loop.self = loop;
+    const runner = runnerWith(() => {
+      throw loop;
+    });
+    assert.equal(
+      (runner.post(asked) as Answer).result,
+      "THROWS: object (a value that cannot be shown)",
+    );
+  });
+
+  it("puts a thrown value through the output checks: a configured id is replaced, an identifier or a record refused", () => {
+    const p = project();
+    write(p.dir, "verification/probes/one.js", probeSource(restlet));
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    let thrown: unknown;
+    const runner = load<Runner>(
+      calls(p).runner.join(""),
+      sandbox,
+      {},
+      {
+        run: () => {
+          throw thrown;
+        },
+      },
+    );
+    const run = (value: unknown) => {
+      thrown = value;
+      p.script(...ok(runner.post(asked)));
+      return cli(p, ["run", "one"]);
+    };
+    const known = run({ where: `line\n${account}` });
+    assert.equal(known.status, 0, known.all);
+    assert.match(known.stdout, /THROWS: object .*<ACCOUNT>/);
+    assert.equal(known.all.includes(account), false);
+    for (const [value, message, leak] of [
+      ["ask person@example.com", /an email address/, "person@"],
+      [{ note: "x\n7654321_SB2" }, /an account number/, "7654321"],
+      [{ fields: { nluser: "99901" } }, /serialised NetSuite record/, "99901"],
+    ] as const) {
+      const refused = run(value);
+      assert.equal(refused.status, 1, refused.all);
+      assert.match(refused.stderr, /Refusing to print or record the output/);
+      assert.match(refused.stderr, message);
+      assert.equal(refused.all.includes(leak), false);
     }
   });
 
@@ -2647,6 +2801,8 @@ describe("the runner's copies of the hosts' shared helpers", () => {
     "isThenable",
     "findLostAwait",
     "lostAwait",
+    "describe",
+    "thrown",
     "rejection",
     "usageEntry",
     "heldLevel",
@@ -4383,6 +4539,20 @@ describe("Suitelet probes", () => {
         );
         const { seen } = serve(host, { params, probe: "page" });
         assert.equal(/partial|X-Probe/.test(JSON.stringify(seen)), false);
+      }
+    });
+
+    it("reports a thrown value that is not an error by its kind and value, from the probe or the replay", () => {
+      for (const [value, expected] of [
+        ["plain words", 'THROWS: string "plain words"'],
+        [null, "THROWS: null"],
+        [{ code: 7 }, 'THROWS: object {"code":7}'],
+      ] as const) {
+        const p = project();
+        const host = hostFor(p, () => {
+          throw value;
+        })(sandbox);
+        assert.equal(call(host, { params, probe: "page" }).result, expected);
       }
     });
 

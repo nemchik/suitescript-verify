@@ -219,6 +219,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
     lostAwait,
     rejection,
     slotMismatch,
+    thrown,
     usageEntry,
   } = shared;
   /** The deployment this request reached, lower case, as `runtime.getCurrentScript().deploymentId` names it. */
@@ -408,7 +409,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
           ...(area ? { scratch: area.context } : {}),
         });
       } catch (e) {
-        result = `THROWS: ${e.name}: ${e.message}`;
+        result = thrown(e);
         recorded.calls.length = 0;
         caught = e;
       }
@@ -493,7 +494,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
           // the partial output plus the answer as a body that is not JSON, which
           // it reports as an error, never as `own` output. The platform still
           // takes a header set after a write (confirmed in a sandbox).
-          wrapped(`THROWS: ${e.name}: ${e.message}`);
+          wrapped(thrown(e));
         }
       };
       // A probe that returns a thenable is awaited and judged once it settles;

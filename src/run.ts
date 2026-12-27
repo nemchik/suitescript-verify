@@ -31,7 +31,7 @@ import {
 } from "./response.ts";
 import { resultsDraft } from "./results.ts";
 import { permissionSet, readLevels } from "./roles.ts";
-import { readScratch, scratchWarnings } from "./scratch.ts";
+import { readScratch, scratchWarnings, withholdReasons } from "./scratch.ts";
 import {
   type Creds,
   positionals,
@@ -56,18 +56,22 @@ function suppliedParams(args: string[]): [string, string][] {
   return out;
 }
 
+/** Refuses a probe whose tags have problems, naming each. */
+const refuseTags = (probe: Probe, problems: string[]) => {
+  if (problems.length > 0) {
+    throw new UsageError(
+      `${probe.slug} has invalid tags:\n${problems.map((m) => `- ${m}`).join("\n")}`,
+    );
+  }
+};
+
 /**
  * Checks the supplied parameters against what the probe declares, before any
  * request. A value is only ever data: it goes into the JSON body, and the
  * runner passes it to the probe as a string, never evaluating it.
  */
 function validateParams(probe: Probe, args: string[]): Record<string, string> {
-  const problems = tagProblems(probe);
-  if (problems.length > 0) {
-    throw new UsageError(
-      `${probe.slug} has invalid tags:\n${problems.map((m) => `- ${m}`).join("\n")}`,
-    );
-  }
+  refuseTags(probe, tagProblems(probe));
   const supplied = suppliedParams(args);
   if (probe.params.length === 0) {
     if (supplied.length > 0) {
@@ -104,6 +108,32 @@ function validateParams(probe: Probe, args: string[]): Record<string, string> {
     probe.params.map(({ name }) => [name, values.get(name) ?? ""]),
   );
 }
+
+/**
+ * The scratch warnings for an answer the output checks refused. The reports go
+ * through the same checks on their own, and lose their reasons if they fail.
+ */
+function refusedScratchNotes(text: string, known: KnownIds): string[] {
+  try {
+    const scratch = JSON.stringify(JSON.parse(text)?.scratch ?? null);
+    const checked = scrub(scratch, known);
+    return scratchWarnings(
+      checked.problems.length > 0
+        ? withholdReasons(readScratch(JSON.parse(scratch)))
+        : readScratch(JSON.parse(checked.text)),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** The local calendar date as YYYY-MM-DD: the day the person ran the probe, not UTC's. */
+const localDate = () => {
+  const now = new Date();
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join("-");
+};
 
 /** The configured ids the scrubber replaces with placeholders. */
 export const knownIds = (creds: Creds): KnownIds => ({
@@ -321,6 +351,8 @@ export async function runProbe(
       `Unknown probe "${name}". Known: ${probes.map((p) => p.slug).join(", ") || "(none)"}`,
     );
   }
+  // First, since a script type in a tag of the wrong case is not read at all.
+  refuseTags(probe, probe.caseProblems);
   if (!isRunnable(probe)) {
     throw new UsageError(
       `${probe.slug} needs a ${probe.scriptType || "(undeclared)"} script. The runner only runs RESTlet and Suitelet probes (declare @scriptType Restlet or @scriptType Suitelet); ask the user to run it by hand in a sandbox console.`,
@@ -350,7 +382,10 @@ export async function runProbe(
   const scrubbed = scrub(withOwnResponse(text), known);
   if (scrubbed.problems.length > 0) {
     throw new UsageError(
-      `Refusing to print or record the output: ${scrubbed.problems.join("; ")}. Review it by hand.`,
+      [
+        `Refusing to print or record the output: ${scrubbed.problems.join("; ")}. Review it by hand.`,
+        ...refusedScratchNotes(text, known),
+      ].join("\n"),
     );
   }
   let body: {
@@ -434,7 +469,7 @@ export async function runProbe(
       // The output passed scrub above; the page adds the probe's source, which may name a record's fields.
       const draft = scrubIds(
         resultsDraft({
-          date: new Date().toISOString().slice(0, 10),
+          date: localDate(),
           output: sortKeys(own ?? body.result),
           permissions: body.permissions,
           probe,

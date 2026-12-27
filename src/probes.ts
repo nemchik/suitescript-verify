@@ -20,6 +20,8 @@ export interface ProbePermission {
 }
 
 export interface Probe {
+  /** The package's own tags written in the wrong case, which would otherwise be ignored. */
+  caseProblems: string[];
   /** The modules the probe's `define` dependencies and `require` calls name. */
   imports: ProbeImports;
   /** What is wrong with the probe's `@param` tags, if anything. */
@@ -216,14 +218,34 @@ function parsePermissions(
   return { permissionProblems, permissions };
 }
 
-/** The tags the package gives meaning to, and the ordinary NetSuite and JSDoc ones it lets through. */
+/** The tags the package gives meaning to, as they must be written. */
+const packageTags = ["scriptType", "writes", "param", "permission", "timeout"];
+
+/** The package's own tags read anywhere in a line; the others only count at its start. */
+const inlineTags = new Set(["scriptType", "writes"]);
+
+/** What is wrong with the case of the package's own tags in a block: each is read only as it is spelled. */
+const parseTagCase = (block: string) => [
+  ...new Set(
+    packageTags.flatMap((tag) =>
+      [
+        ...block.matchAll(
+          new RegExp(
+            `${inlineTags.has(tag) ? "" : "^[ \\t]*\\*?[ \\t]*"}@(${tag})(?![\\w-])`,
+            "gim",
+          ),
+        ),
+      ]
+        .filter((match) => match[1] !== tag)
+        .map((match) => `@${match[1]} must be written @${tag}`),
+    ),
+  ),
+];
+
+/** The package's own tags, and the ordinary NetSuite and JSDoc ones it lets through. */
 const builtinTags = new Set(
   [
-    "scriptType",
-    "writes",
-    "param",
-    "permission",
-    "timeout",
+    ...packageTags,
     "NApiVersion",
     "NScriptType",
     "NModuleScope",
@@ -266,6 +288,7 @@ export function parseProbe(
   const permissions = parsePermissions(block);
   return {
     ...parseParams(block),
+    caseProblems: parseTagCase(block),
     ...permissions,
     ...parseTimeout(block, {
       permissions: permissions.permissions,
@@ -388,7 +411,7 @@ export const doesNotWrite = (probe: Pick<Probe, "permissions" | "writes">) =>
 export const isWriting = (probe: Pick<Probe, "permissions" | "writes">) =>
   !doesNotWrite(probe);
 
-/** What is wrong with a probe's tags and imports, for the commands that refuse to run it. */
+/** What is wrong with a probe's tags and imports, for the commands that refuse to run it; `caseProblems` are apart, since they also matter for a probe that is not runnable. */
 export const tagProblems = (probe: Probe) => [
   ...probe.paramProblems,
   ...probe.permissionProblems,

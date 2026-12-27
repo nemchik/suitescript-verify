@@ -807,12 +807,16 @@ export function buildSdfProject(
   suiteletSlugs: string[];
 } {
   const probes = snapshot.probes.filter(isRunnable);
-  const bad = probes.filter((probe) => tagProblems(probe).length > 0);
+  // A tag in the wrong case (`@ScriptType`) may be why a probe is not runnable, so every probe is checked for it. Cleanup, which uploads nothing new, is not stopped by one.
+  const bad = snapshot.probes.flatMap((probe) =>
+    [
+      ...(deployed ? probe.caseProblems : []),
+      ...(isRunnable(probe) ? tagProblems(probe) : []),
+    ].map((problem) => `- ${probe.slug}: ${problem}`),
+  );
   if (bad.length > 0) {
     throw new UsageError(
-      `Fix the probe tags before deploying:\n${bad
-        .flatMap((p) => tagProblems(p).map((m) => `- ${p.slug}: ${m}`))
-        .join("\n")}`,
+      `Fix the probe tags before deploying:\n${bad.join("\n")}`,
     );
   }
   const plan = planSlots(runnerId, slotProbes(probes));

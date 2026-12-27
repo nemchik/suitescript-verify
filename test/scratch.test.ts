@@ -467,11 +467,15 @@ describe("the Suitelet host's scratch area", () => {
     const { account, host } = setup(({ scratch }, a) => {
       a.add(recordType, `${scratch?.prefix}x`);
       if (how === "throw") throw new Error("boom");
+      if (how === "null") throw null;
       return Promise.reject(new Error("nope"));
     });
     const h = host(1);
     const thrown = await ask(h, "page");
     assert.equal(thrown.result, "THROWS: Error: boom");
+    assert.equal(account.items.length, 0);
+    how = "null";
+    assert.equal((await ask(h, "page")).result, "THROWS: null");
     assert.equal(account.items.length, 0);
     how = "reject";
     const rejected = await ask(h, "page");
@@ -746,6 +750,42 @@ describe("the RESTlet host's scratch area", () => {
     assert.equal(refused.status, 1, refused.all);
     assert.match(refused.stderr, /not awaited at later/);
     warned(refused.stderr);
+    // Output that the CLI refuses still leaves the items behind.
+    const unsafe = runWith("ask person@example.com");
+    assert.equal(unsafe.status, 1, unsafe.all);
+    assert.match(unsafe.stderr, /Refusing to print or record the output/);
+    assert.doesNotMatch(unsafe.all, /person@/);
+    warned(unsafe.stderr);
+  });
+
+  it("warns without the reason when the reason itself does not pass the output checks", () => {
+    const p = project();
+    write(p.dir, "verification/probes/one.js", probeSource([restlet]));
+    for (const [error, leak] of [
+      ["file 1: X: ask person@example.com", "person@"],
+      ['file 1: X: {"nluser":"99901"}', "99901"],
+    ] as const) {
+      p.script(
+        { body: { access_token: "t" }, status: 200 },
+        {
+          body: {
+            result: "ok",
+            scratch: { cleanup: { error, failed: 2, files: 0, records: 0 } },
+            version: "2026.2",
+          },
+          status: 200,
+        },
+      );
+      const result = cli(p, ["run", "one"]);
+      assert.equal(result.status, 1, result.all);
+      assert.match(result.stderr, /Refusing to print or record the output/);
+      assert.match(
+        result.stderr,
+        /WARNING: the scratch cleanup after this run failed, so 2 scratch item\(s\)/,
+      );
+      assert.match(result.stderr, /the reason is withheld/);
+      assert.equal(result.all.includes(leak), false);
+    }
   });
 });
 

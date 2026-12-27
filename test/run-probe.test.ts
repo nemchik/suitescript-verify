@@ -1830,15 +1830,6 @@ describe("probe parameters", () => {
     withParams(p, ["@param id ^[0-9]+$"]);
     cli(p, ["deploy"]);
     const source = calls(p).runner.join("");
-    let factory: (...modules: unknown[]) => {
-      post: (b: unknown) => { error?: string; result?: unknown };
-    } = () => {
-      throw new Error("no define");
-    };
-    const define = (_deps: string[], f: typeof factory) => {
-      factory = f;
-    };
-    new Function("define", source)(define);
     const seen: unknown[] = [];
     const runtime = {
       EnvType: { SANDBOX: "SANDBOX" },
@@ -1846,7 +1837,10 @@ describe("probe parameters", () => {
       getCurrentScript: () => ({ getRemainingUsage: () => 5000 }),
       version: "1",
     };
-    const runner = factory(
+    const runner = load<{
+      post: (b: unknown) => { error?: string; result?: unknown };
+    }>(
+      source,
       runtime,
       {},
       {
@@ -2754,53 +2748,54 @@ describe("a RESTlet probe's usage", () => {
       assert.ok(answer.error, JSON.stringify(answer));
       assert.equal("usage" in answer, false);
     }
+  });
+
+  it("reports the units beside a Promise that was not awaited, since the probe ran", () => {
     const lost = runnerWith(
       () => ({ cursor: Promise.resolve(1) }),
       counting(5000, 4990),
     ).post(asked) as Answer;
-    assert.ok(lost.error);
-    assert.equal("usage" in lost, false);
+    assert.deepEqual(lost, {
+      error: "the result holds a Promise that was not awaited at cursor",
+      usage: { RESTlet: { after: 4990, before: 5000 } },
+    });
   });
 });
 
-describe("the runner's copies of the hosts' shared helpers", () => {
-  // The runner deploys as its own script, so it keeps its own copy of the
-  // helpers the two hosts load from `hostshared.js`. The copies must not drift
-  // apart.
+describe("the run sequence", () => {
   const source = (file: string) =>
-    readFileSync(join(root, "templates", file), "utf8").replaceAll(
-      "\r\n",
-      "\n",
-    );
-  const helper = (text: string, name: string) => {
-    const start = text.indexOf(`\n  const ${name} = `);
-    assert.notEqual(start, -1, `${name} is missing`);
-    return text.slice(start, text.indexOf("\n  };\n", start));
-  };
-  for (const name of [
-    "isThenable",
-    "findLostAwait",
-    "lostAwait",
-    "describe",
-    "thrown",
-    "rejection",
-    "usageEntry",
-    "heldLevel",
-  ]) {
-    it(`keeps ${name} identical in the runner and the shared module`, () => {
-      assert.equal(
-        helper(source("runner.template.js"), name),
-        helper(source("hostshared.template.js"), name),
-      );
-    });
-  }
+    readFileSync(join(root, "templates", file), "utf8");
+  const scripts = [
+    "runner.template.js",
+    "suitelet.template.js",
+    "restlethost.template.js",
+  ];
 
-  it("leaves neither host a copy of what the shared module holds", () => {
-    for (const file of ["suitelet.template.js", "restlethost.template.js"]) {
-      for (const name of ["isThenable", "findLostAwait", "usageEntry"]) {
+  it("is written once: every script runs its probes through the shared module and none calls one itself", () => {
+    for (const file of scripts) {
+      assert.match(source(file), /runProbe\(name, entry, /, file);
+      assert.doesNotMatch(source(file), /\.run\(/, file);
+      for (const name of ["checkParams", "findLostAwait", "usageEntry"]) {
         assert.doesNotMatch(source(file), new RegExp(`const ${name} = `), file);
       }
     }
+    assert.equal(
+      source("hostshared.template.js").match(/probe\.run\(/g)?.length,
+      2,
+    );
+  });
+
+  it("gives the runner no module that reads or writes the account", () => {
+    const modules = (file: string) => {
+      const [, list = ""] = /^define\(\[([^\]]*)\]/m.exec(source(file)) ?? [];
+      return [...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    };
+    assert.deepEqual(modules("runner.template.js"), [
+      "N/runtime",
+      "N/https",
+      "./hostshared",
+    ]);
+    assert.deepEqual(modules("hostshared.template.js"), ["N/runtime", "N/url"]);
   });
 });
 

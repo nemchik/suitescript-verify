@@ -284,9 +284,9 @@ const hostNames = (runnerId: string) => ({
 const BUILD = "%%BUILD%%";
 
 /**
- * The generated runner and Suitelet host, and their build fingerprint: the
- * first 12 hex digits of a sha256 of both scripts (with the placeholder still
- * in place) and every probe's source. The package version stays the same
+ * The generated scripts and their build fingerprint: the first 12 hex digits
+ * of a sha256 of every one of them (with the placeholder still in place) and
+ * every probe's source. The package version stays the same
  * between builds, so the fingerprint is what tells the self-check that the
  * templates or the probes changed since the deploy.
  */
@@ -338,7 +338,7 @@ function generateScripts(
     .replace("%%MAX_AGE_SECONDS%%", String(scratchMaxAgeSeconds))
     .replace("%%SCRATCH_RECORD%%", scratchRecordId(runnerId))
     .replace("%%SCRATCH_MARKER%%", scratchMarkerPath(runnerId));
-  // The helpers both hosts share: no placeholders, deployed as their own file.
+  // The run sequence the runner and both hosts load: no placeholders, deployed as its own file.
   const shared = template("hostshared.template.js");
   const hostScript = generateScript(
     suitelets,

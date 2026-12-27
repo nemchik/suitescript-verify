@@ -61,8 +61,8 @@ const wrapRuntime = (runtime: unknown) => {
 
 /**
  * Loads a generated script with a stubbed `define`, handing its factory the
- * given modules in order. A script that depends on `./hostshared` (the helpers
- * the two hosts share, a file with no placeholders) gets it as its last module,
+ * given modules in order. A script that depends on `./hostshared` (the run
+ * sequence, a file with no placeholders) gets it as its last module,
  * built over the first module given (the runtime), so a test names only the
  * modules it cares about.
  */

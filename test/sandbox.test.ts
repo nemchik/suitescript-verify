@@ -73,6 +73,7 @@ const cleaned = {
 describe("a probe goes through every generated script and back", () => {
   const p = project();
   probe(p, "plain", [restlet], "return 'in the runner';");
+  probe(p, "drops", [restlet], "return { later: Promise.resolve(1) };");
   probe(p, "seen", [restlet, view, "@param id ^[0-9]+$"], "return params;");
   probe(p, "mail", [restlet, "@writes", view], `${saves} return "sent";`, [
     ...savesWith,
@@ -349,15 +350,28 @@ describe("a probe goes through every generated script and back", () => {
     });
   });
 
-  it("brings back the Suitelet host's scratch report beside a Promise that was not awaited", () => {
+  it("brings back the Suitelet host's units and scratch report beside a Promise that was not awaited", () => {
     const result = cli(p, ["run", "unawaited"]);
     assert.equal(result.status, 1, result.all);
-    const { error, scratch } = answered(p);
-    assert.equal(
-      error,
-      "the Suitelet host refused: the result holds a Promise that was not awaited at later",
-    );
-    assert.deepEqual(scratch, cleaned);
+    assert.match(result.stderr, /Usage: .*"Suitelet":\{"after":924/);
+    assert.deepEqual(answered(p), {
+      error:
+        "the Suitelet host refused: the result holds a Promise that was not awaited at later",
+      scratch: cleaned,
+      usage: {
+        RESTlet: { after: 4990, before: 5000 },
+        Suitelet: { after: 924, before: 960 },
+      },
+    });
+  });
+
+  it("brings back the runner's units beside a Promise that was not awaited", () => {
+    const result = cli(p, ["run", "drops"]);
+    assert.equal(result.status, 1, result.all);
+    assert.deepEqual(answered(p), {
+      error: "the result holds a Promise that was not awaited at later",
+      usage: { RESTlet: { after: 5000, before: 5000 } },
+    });
   });
 
   it("waits for a Suitelet probe's Promise before the runner reads the answer", () => {
@@ -395,6 +409,7 @@ describe("a probe goes through every generated script and back", () => {
         },
         probes: [
           "drained",
+          "drops",
           "forgets",
           "mail",
           "own",

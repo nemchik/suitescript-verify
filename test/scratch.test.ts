@@ -1,142 +1,21 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { after, describe, it } from "node:test";
-import { pathToFileURL } from "node:url";
+import { describe, it } from "node:test";
 import { fakeAccount } from "./fixtures/fake-account.ts";
 import { fakeNetSuite, load } from "./fixtures/load.ts";
-import { installSuitecloud } from "./fixtures/suitecloud.ts";
-import { fakeTerminal } from "./fixtures/terminal.ts";
+import {
+  approved,
+  calls,
+  cli,
+  type Project,
+  probeSource,
+  project,
+  write,
+} from "./fixtures/project.ts";
 
 /**
  * The scratch area: what a deploy writes for it, the permissions writing
- * probes get, and what the generated hosts do with it. Driven through the
- * built CLI in a temporary project with a fake SuiteCloud CLI and fake `N/`
- * modules, like run-probe.test.ts.
+ * probes get, and what the generated hosts do with it.
  */
-const root = join(import.meta.dirname, "..");
-const bin = join(root, "dist", "bin", "suitescript-verify.js");
-const fake = pathToFileURL(
-  join(import.meta.dirname, "fixtures", "fake-netsuite.mjs"),
-).href;
-const temps: string[] = [];
-after(() => {
-  for (const dir of temps) rmSync(dir, { force: true, recursive: true });
-});
-
-const write = (dir: string, file: string, text: string) => {
-  mkdirSync(dirname(join(dir, file)), { recursive: true });
-  writeFileSync(join(dir, file), text);
-};
-
-const probeSource = (tags: string[]) =>
-  `/**\n * A probe.\n *\n * @NApiVersion 2.1\n${tags.map((t) => ` * ${t}`).join("\n")}\n */\ndefine([], () => ({ run() { return { ok: true }; } }));\n`;
-
-const fakeCli = (dir: string) => `const fs = require("node:fs");
-const path = require("node:path");
-const cabinet = path.join(process.cwd(), "src", "FileCabinet");
-const objects = path.join(process.cwd(), "src", "Objects");
-const list = (d) =>
-  fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }).map(String) : [];
-const read = (suffix) => list(cabinet)
-  .filter((f) => f.endsWith(suffix))
-  .map((f) => fs.readFileSync(path.join(cabinet, f), "utf8"));
-fs.writeFileSync(${JSON.stringify(join(dir, "calls.json"))}, JSON.stringify({
-  files: list(cabinet),
-  objects: list(objects).map((f) => fs.readFileSync(path.join(objects, f), "utf8")),
-  restletHost: read("restlethost.js"),
-  scratch: read("scratch.js"),
-  runner: read("restlet.js"),
-  suitelet: read("suitelet.js"),
-}));`;
-
-type Project = {
-  dir: string;
-  env: Record<string, string>;
-  requests: () => { body: string; url: string }[];
-  script: (token: unknown, restlet: unknown) => void;
-};
-
-function project(): Project {
-  const dir = mkdtempSync(join(tmpdir(), "suitescript-verify-scratch-"));
-  temps.push(dir);
-  installSuitecloud(dir, fakeCli(dir));
-  const { privateKey } = generateKeyPairSync("ec", {
-    namedCurve: "prime256v1",
-  });
-  const keyPath = join(dir, "runner-private.pem");
-  writeFileSync(keyPath, privateKey.export({ format: "pem", type: "pkcs8" }));
-  const scriptFile = join(dir, "fake-netsuite.json");
-  const logFile = join(dir, "requests.log");
-  writeFileSync(scriptFile, "{}");
-  for (const sub of ["verification/sdf", "verification/probes"]) {
-    mkdirSync(join(dir, sub), { recursive: true });
-  }
-  return {
-    dir,
-    env: {
-      FAKE_NETSUITE_LOG: logFile,
-      FAKE_NETSUITE_SCRIPT: scriptFile,
-      NODE_OPTIONS: `--import=${fake}`,
-      SUITESCRIPT_VERIFY_ACCOUNT: "1234567_SB1",
-      SUITESCRIPT_VERIFY_CERTIFICATE_ID: "cert-runner-id",
-      SUITESCRIPT_VERIFY_CLIENT_ID: "client-id-0001",
-      SUITESCRIPT_VERIFY_PRIVATE_KEY_PATH: keyPath,
-      SUITESCRIPT_VERIFY_SDF_CERTIFICATE_ID: "cert-sdf-id",
-      SUITESCRIPT_VERIFY_SDF_PRIVATE_KEY_PATH: join(dir, "sdf-private.pem"),
-    },
-    requests: () =>
-      existsSync(logFile)
-        ? readFileSync(logFile, "utf8")
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line))
-        : [],
-    script: (token, restlet) =>
-      writeFileSync(scriptFile, JSON.stringify({ restlet, token })),
-  };
-}
-
-function cli(p: Project, args: string[], env: Record<string, string> = {}) {
-  const base: NodeJS.ProcessEnv = { ...process.env };
-  delete base.SUITECLOUD_CLI_ACCEPT_LICENSE;
-  for (const name of Object.keys(base)) {
-    if (name.startsWith("SUITESCRIPT_VERIFY_")) delete base[name];
-  }
-  const result = spawnSync(process.execPath, [bin, ...args], {
-    cwd: p.dir,
-    encoding: "utf8",
-    env: { ...base, ...p.env, ...env },
-    input: "",
-  });
-  return {
-    all: `${result.stdout}${result.stderr}`,
-    status: result.status,
-    stderr: result.stderr,
-    stdout: result.stdout,
-  };
-}
-
-const calls = (p: Project) =>
-  JSON.parse(readFileSync(join(p.dir, "calls.json"), "utf8")) as {
-    files: string[];
-    objects: string[];
-    restletHost: string[];
-    scratch: string[];
-    runner: string[];
-    suitelet: string[];
-  };
-
 const suitelet = "@scriptType Suitelet";
 const restlet = "@scriptType Restlet";
 const recordType = "customrecord_suitescript_verify_sc";
@@ -301,10 +180,7 @@ describe("deploy writes the scratch area", () => {
       "verification/probes/mail.js",
       probeSource([suitelet, "@writes"]),
     );
-    assert.equal(
-      cli(p, ["deploy", "--approved"], fakeTerminal(["EDIT"], p.env)).status,
-      0,
-    );
+    assert.equal(approved(p, "deploy", "EDIT").status, 0);
     const old = calls(p).objects.find(
       (o) => o.includes("LIST_CUSTJOB") && o.includes("<name>ssv exec "),
     );
@@ -314,10 +190,7 @@ describe("deploy writes the scratch area", () => {
       "verification/probes/edit.js",
       probeSource([suitelet, "@permission LIST_EMPLOYEE VIEW"]),
     );
-    assert.equal(
-      cli(p, ["deploy", "--approved"], fakeTerminal(["WRITES"], p.env)).status,
-      0,
-    );
+    assert.equal(approved(p, "deploy", "WRITES").status, 0);
     const retired = calls(p).objects.find((o) => o.includes(roleIdOf(old)));
     assert.ok(retired);
     assert.match(retired, /<isinactive>T<\/isinactive>/);
@@ -567,72 +440,50 @@ describe("the Suitelet host's scratch area", () => {
 });
 
 describe("the RESTlet host's scratch area", () => {
-  it("sends a @writes RESTlet probe through its slot to the RESTlet host, which gives it context.scratch and cleans up", async () => {
+  it("sends a @writes RESTlet probe through its slot to the RESTlet host, which gives it context.scratch and cleans up", () => {
+    const p = project();
+    write(
+      p.dir,
+      "verification/probes/mail.js",
+      probeSource(
+        [restlet, "@writes"],
+        `const saved = record.create({ type: context.scratch.recordType });
+        saved.setValue({ fieldId: "name", value: context.scratch.prefix + "r" });
+        saved.save();
+        return context.scratch;`,
+        ["N/record"],
+      ),
+    );
+    assert.equal(approved(p, "deploy", "WRITES").status, 0);
+    const run = cli(p, ["run", "mail"]);
+    assert.equal(run.status, 0, run.all);
+    const { result } = JSON.parse(run.stdout);
+    assert.equal(result.recordType, recordType);
+    assert.match(result.prefix, prefixPattern);
+    // The runner sent it to its slot, once, and never ran it itself.
+    const hops = p.hops();
+    assert.deepEqual(
+      hops.map(({ via }) => via),
+      ["requestRestlet", "requestSuitelet", "https"],
+    );
+    for (const { answer } of hops) {
+      assert.deepEqual(JSON.parse(answer.body).scratch.cleanup, {
+        files: 0,
+        records: 1,
+      });
+    }
+    assert.deepEqual(p.scratch(), ["readme.txt"]);
+  });
+
+  it("still deletes the run's items when reading usage throws after the probe has run", () => {
     const p = project();
     write(
       p.dir,
       "verification/probes/mail.js",
       probeSource([restlet, "@writes"]),
     );
-    write(p.dir, "verification/probes/plain.js", probeSource([restlet]));
     assert.equal(cli(p, ["deploy"]).status, 0);
-    // The runner sends the writing probe to its slot and never runs it itself.
-    let ran = 0;
-    let slots = 0;
-    const runner = load<{ post: (b: object) => { scriptType?: string } }>(
-      calls(p).runner.join(""),
-      runtimeAt(slot(0)),
-      {
-        requestSuitelet: () => {
-          slots++;
-          return {
-            body: JSON.stringify({ result: 1, scriptType: "RESTlet" }),
-            code: 200,
-            headers: { "x-ssv-mode": "wrapped" },
-          };
-        },
-      },
-      { run: () => ran++ },
-    );
-    runner.post({ probe: "mail" });
-    assert.equal(slots, 1);
-    assert.equal(ran, 0);
-    // The RESTlet host runs it with the scratch area.
     const account = fakeAccount();
-    const scratch = load<unknown>(
-      calls(p).scratch.join(""),
-      ...account.modules,
-    );
-    let seen: Ctx | undefined;
-    type Ctx = { scratch?: { prefix: string; recordType: string } };
-    const host = load<{ post: (b: object) => unknown }>(
-      calls(p).restletHost.join(""),
-      // The role holds every permission of the set (the scratch area's, FULL).
-      {
-        ...runtimeAt(slot(1)),
-        getCurrentUser: () => ({ getPermission: () => 4 }),
-      },
-      {
-        run: (_params: unknown, context: Ctx) => {
-          seen = context;
-          account.add(recordType, `${context.scratch?.prefix}r`);
-          return "ok";
-        },
-      },
-      scratch,
-    );
-    const answer = (await host.post({ probe: "mail", slot: slot(1) })) as {
-      error?: string;
-      result?: unknown;
-      scratch?: { cleanup: unknown };
-    };
-    assert.equal(answer.error, undefined);
-    assert.equal(answer.result, "ok");
-    assert.equal(seen?.scratch?.recordType, recordType);
-    assert.match(seen?.scratch?.prefix ?? "", prefixPattern);
-    assert.deepEqual(answer.scratch?.cleanup, { files: 0, records: 1 });
-    assert.equal(account.items.length, 0);
-    // Even when reading usage throws after the probe, the items go.
     let readings = 0;
     const failing = load<{ post: (b: object) => unknown }>(
       calls(p).restletHost.join(""),
@@ -644,88 +495,51 @@ describe("the RESTlet host's scratch area", () => {
             return 5000;
           },
         }),
-        getCurrentUser: () => ({ getPermission: () => 4 }),
       },
       {
-        run: (_params: unknown, context: Ctx) => {
-          account.add(recordType, `${context.scratch?.prefix}r`);
+        run: (_params: unknown, context: { scratch: { prefix: string } }) => {
+          account.add(recordType, `${context.scratch.prefix}r`);
           return "ok";
         },
       },
-      scratch,
+      load<unknown>(calls(p).scratch.join(""), ...account.modules),
     );
     assert.throws(
       () => failing.post({ probe: "mail", slot: slot(1) }),
       /no usage/,
     );
+    assert.equal(readings, 2);
     assert.equal(account.items.length, 0);
   });
 
   it("has run warn about a failed cleanup and sweep, beside a result and beside an error", () => {
     const p = project();
+    const saves = (result: string) =>
+      probeSource(
+        [restlet, "@writes"],
+        `const saved = record.create({ type: context.scratch.recordType });
+        saved.setValue({ fieldId: "name", value: context.scratch.prefix + "new" });
+        saved.save();
+        return ${result};`,
+        ["N/record"],
+      );
+    write(p.dir, "verification/probes/mail.js", saves('"ok"'));
     write(
       p.dir,
-      "verification/probes/mail.js",
-      probeSource([restlet, "@writes"]),
+      "verification/probes/lost.js",
+      saves("{ later: Promise.resolve(1) }"),
     );
-    assert.equal(cli(p, ["deploy"]).status, 0);
-    const { restletHost, runner, scratch, suitelet: slotHost } = calls(p);
-    /** What `run` prints when the probe returns `result` and the platform refuses every delete: each generated script answers the next. */
-    const runWith = (result: unknown) => {
-      const account = fakeAccount();
-      account.add(recordType, runName(3_600_000, "old"));
-      const real = account.modules[1] as { delete: (o: never) => void };
-      real.delete = () => {
-        throw Object.assign(new Error("in use"), { name: "RCRD_IN_USE" });
-      };
-      const inner = load<{ post: (b: object) => unknown }>(
-        restletHost.join(""),
-        runtimeAt("customdeploy_suitescript_verify_rh"),
-        {
-          run: (_params: unknown, context: { scratch: { prefix: string } }) => {
-            account.add(recordType, `${context.scratch.prefix}new`);
-            return result;
-          },
-        },
-        load<unknown>(scratch.join(""), ...account.modules),
-      );
-      const requestRestlet = ({ body }: { body: string }) => ({
-        body: JSON.stringify(inner.post(JSON.parse(body))),
-        code: 200,
+    assert.equal(approved(p, "deploy", "WRITES").status, 0);
+    /** What `run` prints when NetSuite refuses every delete, with one old item to sweep and none newer. */
+    const runWith = (slug: string) => {
+      p.change((account) => {
+        account.refusesDeletes = true;
+        account.items = [
+          ...account.items.filter(({ kind }) => kind !== recordType),
+          { id: "1", kind: recordType, name: runName(3_600_000, "old") },
+        ];
       });
-      const requestSuitelet = (o: {
-        deploymentId: string;
-        urlParams: Record<string, string>;
-      }) => {
-        const headers: Record<string, string> = {};
-        let body = "";
-        load<{ onRequest: (c: object) => void }>(
-          slotHost.join(""),
-          runtimeAt(o.deploymentId),
-          { requestRestlet },
-        ).onRequest({
-          request: { method: "GET", parameters: o.urlParams },
-          response: {
-            setHeader: ({ name, value }: { name: string; value: string }) => {
-              headers[name] = value;
-            },
-            write: ({ output }: { output: string }) => {
-              body += output;
-            },
-          },
-        });
-        return { body, code: 200, headers };
-      };
-      const answer = load<{ post: (b: object) => object }>(
-        runner.join(""),
-        runtimeAt("customdeploy_suitescript_verify_rl"),
-        { requestSuitelet },
-      ).post({ probe: "mail" });
-      p.script(
-        { body: { access_token: "t" }, status: 200 },
-        { body: answer, status: 200 },
-      );
-      return cli(p, ["run", "mail"]);
+      return cli(p, ["run", slug]);
     };
     const warned = (text: string) => {
       assert.match(
@@ -737,12 +551,12 @@ describe("the RESTlet host's scratch area", () => {
         /WARNING: the scratch sweep before this run failed, so 1 scratch item\(s\).*RCRD_IN_USE: in use/,
       );
     };
-    const fine = runWith("ok");
+    const fine = runWith("mail");
     assert.equal(fine.status, 0, fine.all);
     assert.match(fine.stdout, /"result": "ok"/);
     warned(fine.stdout);
     // The RESTlet host answers a lost Promise with an error.
-    const refused = runWith({ later: Promise.resolve(1) });
+    const refused = runWith("lost");
     assert.equal(refused.status, 1, refused.all);
     assert.match(refused.stderr, /not awaited at later/);
     warned(refused.stderr);

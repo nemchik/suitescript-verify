@@ -1,176 +1,27 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { after, describe, it } from "node:test";
-import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, it } from "node:test";
 import { fakeAccount, scratchFolder } from "./fixtures/fake-account.ts";
 import { load } from "./fixtures/load.ts";
-import { installSuitecloud } from "./fixtures/suitecloud.ts";
-import { fakeTerminal } from "./fixtures/terminal.ts";
+import {
+  type Answer,
+  approved,
+  calls,
+  cli,
+  type Project,
+  probeSource,
+  project,
+  write,
+} from "./fixtures/project.ts";
 
 /**
  * Cleanup's reserved emptying action, the inactive execution roles, the
- * footprint inventory and doctor's count line and warnings. Driven through the
- * built CLI in a temporary project with a fake SuiteCloud CLI (which answers
- * `object:list` and `file:list` from canned text) and a fake NetSuite.
+ * footprint inventory and doctor's count line and warnings.
  */
-const root = join(import.meta.dirname, "..");
-const bin = join(root, "dist", "bin", "suitescript-verify.js");
-const fake = pathToFileURL(
-  join(import.meta.dirname, "fixtures", "fake-netsuite.mjs"),
-).href;
-const temps: string[] = [];
-after(() => {
-  for (const dir of temps) rmSync(dir, { force: true, recursive: true });
-});
-
-const write = (dir: string, file: string, text: string) => {
-  mkdirSync(dirname(join(dir, file)), { recursive: true });
-  writeFileSync(join(dir, file), text);
-};
-
-const probeSource = (tags: string[]) =>
-  `/**\n * A probe.\n *\n * @NApiVersion 2.1\n${tags.map((t) => ` * ${t}`).join("\n")}\n */\ndefine([], () => ({ run() { return { ok: true }; } }));\n`;
-
-/** The fake SuiteCloud CLI: listings answer from `objects.txt` and `files.json`; a deploy records what it saw, and how many NetSuite requests came before it. */
-const fakeCli = (dir: string) => `const fs = require("node:fs");
-const path = require("node:path");
-const dir = ${JSON.stringify(dir)};
-const command = process.argv[2];
-const read = (f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), "utf8") : "");
-if (command === "object:list" || command === "file:list") {
-  fs.appendFileSync(path.join(dir, "lists.log"), JSON.stringify(process.argv.slice(2)) + "\\n");
-  if (command === "object:list") process.stdout.write(read("objects.txt"));
-  else {
-    const folder = process.argv[process.argv.indexOf("--folder") + 1];
-    process.stdout.write(JSON.parse(read("files.json") || "{}")[folder] ?? "");
-  }
-  process.exit(0);
-}
-const cabinet = path.join(process.cwd(), "src", "FileCabinet");
-const objects = path.join(process.cwd(), "src", "Objects");
-const list = (d) =>
-  fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }).map(String) : [];
-const read2 = (suffix) => list(cabinet)
-  .filter((f) => f.endsWith(suffix))
-  .map((f) => fs.readFileSync(path.join(cabinet, f), "utf8"));
-const dry = process.argv.includes("--dryrun");
-process.stdout.write([
-  dry ? "PREVIEW SUMMARY" : "DEPLOY SUMMARY",
-  "Account: Example Co",
-  "Account ID: TSTDRV0000000",
-  "Project: suitescript-verify",
-  "",
-].join("\\n"));
-fs.writeFileSync(path.join(dir, "calls.json"), JSON.stringify({
-  args: process.argv.slice(2),
-  objects: list(objects).map((f) => fs.readFileSync(path.join(objects, f), "utf8")),
-  requestsBefore: read("requests.log").split("\\n").filter(Boolean).length,
-  restletHost: read2("restlethost.js"),
-  runner: read2("restlet.js"),
-  scratch: read2("scratch.js"),
-  suitelet: read2("suitelet.js"),
-}));
-process.exit(Number(process.env.FAKE_DEPLOY_STATUS || 0));`;
-
-type Project = {
-  dir: string;
-  env: Record<string, string>;
-  requests: () => { body: string; url: string }[];
-  script: (answers: object) => void;
-};
-
-function project(): Project {
-  const dir = mkdtempSync(join(tmpdir(), "suitescript-verify-cleanup-"));
-  temps.push(dir);
-  installSuitecloud(dir, fakeCli(dir));
-  const { privateKey } = generateKeyPairSync("ec", {
-    namedCurve: "prime256v1",
-  });
-  const keyPath = join(dir, "runner-private.pem");
-  writeFileSync(keyPath, privateKey.export({ format: "pem", type: "pkcs8" }));
-  const scriptFile = join(dir, "fake-netsuite.json");
-  const logFile = join(dir, "requests.log");
-  writeFileSync(scriptFile, "{}");
-  for (const sub of ["verification/sdf", "verification/probes"]) {
-    mkdirSync(join(dir, sub), { recursive: true });
-  }
-  return {
-    dir,
-    env: {
-      FAKE_NETSUITE_LOG: logFile,
-      FAKE_NETSUITE_SCRIPT: scriptFile,
-      NODE_OPTIONS: `--import=${fake}`,
-      SUITESCRIPT_VERIFY_ACCOUNT: "1234567_SB1",
-      SUITESCRIPT_VERIFY_CERTIFICATE_ID: "cert-runner-id",
-      SUITESCRIPT_VERIFY_CLIENT_ID: "client-id-0001",
-      SUITESCRIPT_VERIFY_PRIVATE_KEY_PATH: keyPath,
-      SUITESCRIPT_VERIFY_SDF_CERTIFICATE_ID: "cert-sdf-id",
-      SUITESCRIPT_VERIFY_SDF_PRIVATE_KEY_PATH: join(dir, "sdf-private.pem"),
-    },
-    requests: () =>
-      existsSync(logFile)
-        ? readFileSync(logFile, "utf8")
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line))
-        : [],
-    script: (answers) => writeFileSync(scriptFile, JSON.stringify(answers)),
-  };
-}
-
-function cli(
-  p: Project,
-  args: string[],
-  env: Record<string, string> = {},
-  cwd = p.dir,
-) {
-  const base: NodeJS.ProcessEnv = { ...process.env };
-  delete base.SUITECLOUD_CLI_ACCEPT_LICENSE;
-  for (const name of Object.keys(base)) {
-    if (name.startsWith("SUITESCRIPT_VERIFY_")) delete base[name];
-  }
-  const result = spawnSync(process.execPath, [bin, ...args], {
-    cwd,
-    encoding: "utf8",
-    env: { ...base, ...p.env, ...env },
-    input: "",
-  });
-  return {
-    all: `${result.stdout}${result.stderr}`,
-    status: result.status,
-    stderr: result.stderr,
-    stdout: result.stdout,
-  };
-}
-
 /** Runs the command at a fake terminal that types CLEANUP. */
 const approvedCleanup = (p: Project, extra: Record<string, string> = {}) =>
-  cli(p, ["cleanup", "--approved"], {
-    ...fakeTerminal(["CLEANUP"], { NODE_OPTIONS: p.env.NODE_OPTIONS ?? "" }),
-    ...extra,
-  });
-
-const calls = (p: Project) =>
-  JSON.parse(readFileSync(join(p.dir, "calls.json"), "utf8")) as {
-    args: string[];
-    objects: string[];
-    requestsBefore: number;
-    restletHost: string[];
-    runner: string[];
-    scratch: string[];
-    suitelet: string[];
-  };
+  approved(p, "cleanup", "CLEANUP", extra);
 
 const token = { body: { access_token: "tok-abc" }, status: 200 };
 const runnerId = "suitescript_verify";
@@ -178,27 +29,44 @@ const folder = "/SuiteScripts/suitescript-verify";
 const slot = (i: number) => `customdeploy_${runnerId}_s${i}`;
 
 describe("cleanup's emptying action", () => {
-  it("is called before the deploy that switches everything off, and the answer is reported", () => {
+  it("is called before the deploy that switches everything off, through the scratch-only slot, and the answer is reported", () => {
     const p = project();
-    p.script({
-      restlet: {
-        body: { emptyScratch: { files: 2, records: 3 } },
-        status: 200,
-      },
-      token,
+    assert.equal(approved(p, "deploy", "VIEW").status, 0);
+    const kind = `customrecord_${runnerId}_sc`;
+    p.change(({ items }) => {
+      items.push(
+        { id: "1", kind, name: "one" },
+        { id: "2", kind, name: "two" },
+        { id: "3", kind, name: "three" },
+        { folder: scratchFolder, id: "4", kind: "file", name: "a.txt" },
+        { id: "5", kind: "folder", name: "sub", parent: scratchFolder },
+        { folder: 5, id: "6", kind: "file", name: "b.txt" },
+      );
     });
     const result = approvedCleanup(p);
     assert.equal(result.status, 0, result.all);
     assert.match(
       result.stdout,
-      /3 record\(s\), 2 file\(s\) and 0 folder\(s\) deleted/,
+      /3 record\(s\), 2 file\(s\) and 1 folder\(s\) deleted/,
     );
+    assert.deepEqual(p.scratch(), ["readme.txt"]);
     const sent = p.requests().filter((r) => !r.url.includes("/oauth2/"));
     assert.equal(sent.length, 1);
     assert.deepEqual(JSON.parse(sent[0]?.body ?? ""), { emptyScratch: true });
     // The request was already made when the deploy ran.
     assert.equal(calls(p).requestsBefore >= 2, true);
     assert.deepEqual(calls(p).args, ["project:deploy"]);
+    const [toSlot, toRunner, ...more] = p.hops();
+    assert.deepEqual(more, []);
+    assert.deepEqual(toSlot?.request, {
+      // With no writing probe, slot 0 holds no permissions and slot 1 only the scratch ones.
+      deploymentId: slot(1),
+      scriptId: `customscript_${runnerId}_sl`,
+      urlParams: { emptyScratch: "1" },
+    });
+    assert.deepEqual(JSON.parse(toRunner?.answer.body ?? ""), {
+      emptyScratch: { files: 2, folders: 1, records: 3 },
+    });
   });
 
   it("is never sent in a dry run, which still lists the footprint", () => {
@@ -210,9 +78,9 @@ describe("cleanup's emptying action", () => {
 
   it("warns, then still switches everything off, when the runner cannot empty the area (a runner that predates the action)", () => {
     const p = project();
-    p.script({
-      restlet: { body: { error: "unknown probe", known: [] }, status: 200 },
-      token,
+    p.script(token, {
+      body: { error: "unknown probe", known: [] },
+      status: 200,
     });
     const result = approvedCleanup(p);
     // The exit status is the switch-off deploy's: the warning alone does not fail the command.
@@ -226,18 +94,21 @@ describe("cleanup's emptying action", () => {
 
   it("warns, then switches everything off, when the emptying action reports a failure", () => {
     const p = project();
-    p.script({
-      restlet: {
-        body: { emptyScratch: { error: "file 5: Error: locked", failed: 1 } },
-        status: 200,
-      },
-      token,
+    assert.equal(approved(p, "deploy", "VIEW").status, 0);
+    p.change((account) => {
+      account.refusesDeletes = true;
+      account.items.push({
+        folder: scratchFolder,
+        id: "5",
+        kind: "file",
+        name: "a.txt",
+      });
     });
     const result = approvedCleanup(p);
     assert.equal(result.status, 0, result.all);
     assert.match(
       result.stdout,
-      /WARNING: Could not empty .*file 5: Error: locked/,
+      /WARNING: Could not empty .*file 5: RCRD_IN_USE: in use/,
     );
     assert.deepEqual(calls(p).args, ["project:deploy"]);
   });
@@ -256,7 +127,7 @@ describe("cleanup's emptying action", () => {
     ] as const) {
       for (const body of [{ error }, { emptyScratch: { error, failed: 1 } }]) {
         const p = project();
-        p.script({ restlet: { body, status: 200 }, token });
+        p.script(token, { body, status: 200 });
         const result = approvedCleanup(p);
         assert.equal(result.status, 0, result.all);
         assert.match(result.stdout, shown);
@@ -267,11 +138,11 @@ describe("cleanup's emptying action", () => {
 
   it("exits non-zero only when the switch-off deploy itself fails", () => {
     const p = project();
-    p.script({
-      restlet: { body: { error: "unknown probe", known: [] }, status: 200 },
-      token,
+    p.script(token, {
+      body: { error: "unknown probe", known: [] },
+      status: 200,
     });
-    const result = approvedCleanup(p, { FAKE_DEPLOY_STATUS: "1" });
+    const result = approvedCleanup(p, { FAKE_FAIL_CALL: "1" });
     assert.equal(result.status, 1);
     assert.match(result.stdout, /WARNING: Could not empty/);
   });
@@ -356,38 +227,6 @@ describe("cleanup's emptying action", () => {
       "ssv-elsewhere",
     ]);
   });
-
-  it("is the runner's reserved body, answered through the scratch-only slot", () => {
-    const p = project();
-    assert.equal(cli(p, ["deploy"]).status, 0);
-    const scratchSlot =
-      /scratchDeploymentId: "([^"]+)"/.exec(calls(p).runner.join(""))?.[1] ??
-      "";
-    const seen: string[] = [];
-    const runner = load<{ post: (b: object) => unknown }>(
-      calls(p).runner.join(""),
-      {
-        EnvType: { SANDBOX: "SANDBOX" },
-        envType: "SANDBOX",
-        getCurrentScript: () => ({ getRemainingUsage: () => 5000 }),
-        version: "2026.2",
-      },
-      {
-        requestSuitelet: (o: { deploymentId: string; urlParams: object }) => {
-          seen.push(`${o.deploymentId} ${JSON.stringify(o.urlParams)}`);
-          return {
-            body: JSON.stringify({ emptyScratch: { files: 0, records: 1 } }),
-            code: 200,
-            headers: {},
-          };
-        },
-      },
-    );
-    assert.deepEqual(runner.post({ emptyScratch: true }), {
-      emptyScratch: { files: 0, records: 1 },
-    });
-    assert.deepEqual(seen, [`${scratchSlot} {"emptyScratch":"1"}`]);
-  });
 });
 
 describe("cleanup's objects", () => {
@@ -412,13 +251,6 @@ describe("cleanup's objects", () => {
       ),
     );
     const runnerRole = deployed.find((o) => !o.includes("<name>ssv exec "));
-    p.script({
-      restlet: {
-        body: { emptyScratch: { files: 0, records: 0 } },
-        status: 200,
-      },
-      token,
-    });
     assert.equal(approvedCleanup(p).status, 0);
     const cleaned = roles(p);
     assert.equal(cleaned.length, deployed.length);
@@ -559,65 +391,32 @@ describe("SuiteCloud output carries no account identifiers", () => {
     assert.match(dry.all, /PREVIEW SUMMARY/);
     assert.match(dry.all, /Project: suitescript-verify/);
     assert.doesNotMatch(dry.all, leaks);
-    p.script({
-      restlet: {
-        body: { emptyScratch: { files: 0, records: 0 } },
-        status: 200,
-      },
-      token,
-    });
     const done = approvedCleanup(p);
     assert.equal(done.status, 0, done.all);
     assert.match(done.all, /DEPLOY SUMMARY/);
     assert.doesNotMatch(done.all, leaks);
   });
 
-  it("reports the folders the emptying deleted", () => {
+  it("counts no folders for a host that predates deleting them", () => {
     const p = project();
-    p.script({
-      restlet: {
-        body: { emptyScratch: { files: 2, folders: 1, records: 3 } },
-        status: 200,
-      },
-      token,
+    p.script(token, {
+      body: { emptyScratch: { files: 2, records: 3 } },
+      status: 200,
     });
     const result = approvedCleanup(p);
     assert.match(
       result.stdout,
-      /3 record\(s\), 2 file\(s\) and 1 folder\(s\) deleted/,
+      /3 record\(s\), 2 file\(s\) and 0 folder\(s\) deleted/,
     );
   });
 });
 
 describe("doctor's footprint lines", () => {
-  /** A project whose deployed runner passes its self-check, as the fake NetSuite answers it. */
-  function healthy(suiteql: object[]) {
+  /** A project whose deployed runner passes its self-check, with SuiteQL's answers typed. */
+  function healthy(suiteql: { answer: Answer; contains: string }[]) {
     const p = project();
-    assert.equal(cli(p, ["deploy"]).status, 0);
-    const runner = calls(p).runner.join("");
-    const build = /build: "([0-9a-f]{12})"/.exec(runner)?.[1];
-    const packageVersion = /packageVersion: "([^"]+)"/.exec(runner)?.[1];
-    p.script({
-      restlet: {
-        body: {
-          selfCheck: {
-            build,
-            host: { build, packageVersion, probes: [], sandbox: true },
-            packageVersion,
-            permissions: {
-              ADMI_LOGIN_OAUTH2: "FULL",
-              ADMI_RESTWEBSERVICES: "FULL",
-            },
-            probes: [],
-            role: "customrole_suitescript_verify",
-            sandbox: true,
-          },
-        },
-        status: 200,
-      },
-      suiteql,
-      token,
-    });
+    assert.equal(approved(p, "deploy", "VIEW").status, 0);
+    p.script(undefined, undefined, suiteql);
     return p;
   }
   const answers = [
@@ -797,16 +596,7 @@ describe("doctor's footprint lines", () => {
 
   it("says cleanup switched the runner off, not Deploy first, when it answers SSS_INVALID_SCRIPTLET_ID", () => {
     const p = project();
-    assert.equal(cli(p, ["deploy"]).status, 0);
-    p.script({
-      restlet: {
-        body: {
-          "o:errorDetails": [{ "o:errorCode": "SSS_INVALID_SCRIPTLET_ID" }],
-        },
-        status: 404,
-      },
-      token,
-    });
+    assert.equal(approved(p, "deploy", "VIEW").status, 0);
     const cleaned = approvedCleanup(p);
     assert.equal(cleaned.status, 0, cleaned.all);
     const result = cli(p, ["doctor"]);
@@ -818,10 +608,7 @@ describe("doctor's footprint lines", () => {
   it("still prints the count line when the self-check fails (the runner is off after cleanup)", () => {
     const p = project();
     assert.equal(cli(p, ["deploy"]).status, 0);
-    p.script({
-      restlet: { body: { title: "gone" }, status: 404 },
-      token,
-    });
+    p.script(token, { body: { title: "gone" }, status: 404 });
     write(
       p.dir,
       "files.json",

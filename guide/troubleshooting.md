@@ -27,6 +27,15 @@ The message starts with `Stopped:`, and `doctor` fails "The SDF login is for the
 
 When the message comes at step 2 of a deploy, step 1 is already applied, to the configured account: fix the login, then run `deploy --approved` again. When it comes after `cleanup` emptied the scratch area, the deployments are still on: fix the login, then run `cleanup --approved` again.
 
+## A command says "Could not start the SuiteCloud CLI"
+
+`deploy`, `cleanup`, `setup-ci` and `doctor` start the SuiteCloud CLI, and here it never ran. The message ends with the reason:
+
+- **`the SDF folder is missing`:** run `suitescript-verify init`, then the command again.
+- **`starting Node gave ENOENT`** (or another code): the operating system refused to start Node. `ENOENT` means its file was gone at that moment, for example because Node was switched or updated in another terminal. Run the command again; in a new terminal if it repeats.
+
+Up to 3.0.2 there was no such message: on Windows, with Node started through a version manager's link, a switch in another shell during a deploy made it stop with "could not read which account" or "Deploy step 1 of 2 failed" and no reason. Later versions start the SuiteCloud CLI by Node's real path, which a switch leaves alone.
+
 ## `cleanup` failed halfway
 
 At 2026.2 an SDF deploy is not atomic: the steps before a failure stay applied. A cleanup that failed at the deploy (for example `Invalid audslctrole reference key`, which an earlier version gave when it wrote the roles inactive while the RESTlet host still named them) can leave the runner off while the RESTlet host and some slots are still on, and the scratch record type still there. Running `cleanup --approved` again should put it right (**unverified**: no step failed in the second sandbox pass, so no rerun was exercised): nothing the deploy writes names an execution role, so the order of its steps does not matter. The second run warns that it could not empty the scratch area (the runner is off, so it answers `HTTP 404 SSS_INVALID_SCRIPTLET_ID`) and goes on to switch everything off; empty the scratch area by hand if the warning says items may remain. Then `deploy --approved` restores the current roles, slots and record type in its two steps (see [a redeploy after `cleanup` fails](#a-redeploy-after-cleanup-fails-on-a-role-the-record-type-names) if that fails).

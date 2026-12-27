@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { nodePath } from "./fixtures/node.ts";
 import {
   installSuitecloud,
   loginsFile,
@@ -88,7 +89,7 @@ function cli(dir: string, args: string[], env: Record<string, string> = {}) {
   for (const name of Object.keys(base)) {
     if (name.startsWith("SUITESCRIPT_VERIFY_")) delete base[name];
   }
-  const result = spawnSync(process.execPath, [bin, ...args], {
+  const result = spawnSync(nodePath, [bin, ...args], {
     cwd: dir,
     encoding: "utf8",
     env: {

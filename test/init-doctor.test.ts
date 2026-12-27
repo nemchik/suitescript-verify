@@ -16,6 +16,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { installCliHint, rerunCliHint } from "./fixtures/hints.ts";
+import { nodePath } from "./fixtures/node.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const bin = join(
@@ -58,7 +59,7 @@ function cli(
       delete env[name];
     }
   }
-  const result = spawnSync(process.execPath, [bin, ...args], {
+  const result = spawnSync(nodePath, [bin, ...args], {
     cwd,
     encoding: "utf8",
     env,

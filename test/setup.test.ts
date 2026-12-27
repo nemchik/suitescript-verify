@@ -15,6 +15,7 @@ import { delimiter, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { installCliHint } from "./fixtures/hints.ts";
+import { nodePath } from "./fixtures/node.ts";
 import { answerInfo } from "./fixtures/suitecloud.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
@@ -216,7 +217,7 @@ function cli(p: Project, args: string[], env: Record<string, string> = {}) {
     }
   }
   const script = join(p.dir, "fake-netsuite.json");
-  const result = spawnSync(process.execPath, [bin, ...args], {
+  const result = spawnSync(nodePath, [bin, ...args], {
     cwd: p.dir,
     encoding: "utf8",
     env: {

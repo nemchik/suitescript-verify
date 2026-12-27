@@ -7,12 +7,14 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { installCliHint } from "./fixtures/hints.ts";
+import { nodePath } from "./fixtures/node.ts";
 import { installSuitecloud, useLogin } from "./fixtures/suitecloud.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
@@ -43,6 +45,7 @@ function cli(
   args: string[],
   cwd: string,
   extraEnv: Record<string, string> = {},
+  node = nodePath,
 ) {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.SUITECLOUD_CLI_ACCEPT_LICENSE;
@@ -50,7 +53,7 @@ function cli(
     if (name.startsWith("SUITESCRIPT_VERIFY_")) delete env[name];
   }
   Object.assign(env, sandboxEnv, extraEnv);
-  const result = spawnSync(process.execPath, [bin, ...args], {
+  const result = spawnSync(node, [bin, ...args], {
     cwd,
     encoding: "utf8",
     env,
@@ -298,7 +301,7 @@ describe("deploy", () => {
     );
     const env: NodeJS.ProcessEnv = { ...process.env, ...sandboxEnv };
     delete env.SUITECLOUD_CLI_ACCEPT_LICENSE;
-    const child = spawn(process.execPath, [bin, "deploy"], {
+    const child = spawn(nodePath, [bin, "deploy"], {
       cwd: project,
       env,
     });
@@ -365,6 +368,54 @@ describe("layered configuration", () => {
     const result = cli(["deploy", "--dir", "elsewhere"], project);
     assert.equal(result.status, 0, result.stderr);
     assert.match(norm(calls(project).cwd), /elsewhere\/custom$/);
+  });
+});
+
+describe("starting the SuiteCloud CLI", () => {
+  it("keeps working when the link Node was started through goes away mid-deploy", () => {
+    const project = fakeProject();
+    const link = join(project, "node-link");
+    symlinkSync(dirname(nodePath), link, "junction");
+    // A version manager replaces such a link on a switch; here the login check's own call removes it.
+    const entry = join(
+      project,
+      "node_modules/@oracle/suitecloud-cli/src/suitecloud.js",
+    );
+    writeFileSync(
+      entry,
+      `require("node:fs").rmSync(${JSON.stringify(link)}, { force: true });\n${readFileSync(entry, "utf8")}`,
+    );
+    try {
+      const node = join(link, basename(nodePath));
+      const result = cli(["deploy"], project, {}, node);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(existsSync(link), false);
+    } finally {
+      rmSync(link, { force: true });
+    }
+  });
+
+  it("says why when it cannot be started", () => {
+    const result = cli(["deploy"], fakeProject(), {
+      NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent('process.execPath="no-such-node"')}`,
+    });
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /Could not start the SuiteCloud CLI: starting Node gave ENOENT\./,
+    );
+    assert.doesNotMatch(result.stderr, /no-such-node/);
+  });
+
+  it("names the SDF folder when that is what is missing", () => {
+    const project = fakeProject();
+    rmSync(join(project, "verification/sdf"), { recursive: true });
+    const result = cli(["setup-ci"], project);
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /Could not start the SuiteCloud CLI: the SDF folder is missing\. Run suitescript-verify init/,
+    );
   });
 });
 

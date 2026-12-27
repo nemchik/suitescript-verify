@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { nodePath } from "./fixtures/node.ts";
 import { installSuitecloud } from "./fixtures/suitecloud.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
@@ -107,7 +108,7 @@ function run(
     if (name.startsWith("SUITESCRIPT_VERIFY_")) delete base[name];
   }
   write(dir, "fake-netsuite.json", "{}");
-  return spawnSync(process.execPath, [cli, command, "--approved"], {
+  return spawnSync(nodePath, [cli, command, "--approved"], {
     cwd: dir,
     encoding: "utf8",
     env: {
@@ -268,14 +269,10 @@ describe("cleanup --approved uploads the project as it was before the prompt", (
     const dir = project(one);
     const held = "verification/sdf/src/Objects/held";
     write(dir, `${held}/customscript_mine.xml`, "<mine/>");
-    const other = spawn(
-      process.execPath,
-      ["-e", "setInterval(() => {}, 1e3)"],
-      {
-        cwd: join(dir, held),
-        stdio: "ignore",
-      },
-    );
+    const other = spawn(nodePath, ["-e", "setInterval(() => {}, 1e3)"], {
+      cwd: join(dir, held),
+      stdio: "ignore",
+    });
     try {
       assert.deepEqual(
         approved(dir, "cleanup", "CLEANUP"),

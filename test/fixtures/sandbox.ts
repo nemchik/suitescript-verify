@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import vm from "node:vm";
+import { type Item, scratchFolder } from "./fake-account.ts";
 
 /**
  * One fake NetSuite sandbox. The fake SuiteCloud CLI applies the generated SDF
@@ -17,23 +18,13 @@ import vm from "node:vm";
  * what the next one gets.
  *
  * It does what a sandbox run showed at 2026.2 (the guide says where), and is
- * never kinder: a module, script type or field it does not know throws.
+ * never kinder: a module, object type, record field or search filter it does
+ * not know throws. It does not model time limits.
  * Refusals whose wording no run recorded say so where they are thrown.
  */
 
 const levels = ["NONE", "VIEW", "CREATE", "EDIT", "FULL"] as const;
 type Level = (typeof levels)[number];
-
-/** A scratch record (its record type as the `kind`), a file or a folder. */
-interface Item {
-  /** The folder a file is in. */
-  folder?: number;
-  id: string;
-  kind: string;
-  name: string;
-  /** The folder a folder is in. */
-  parent?: number;
-}
 
 interface Deployment {
   /** The roles that may call it. */
@@ -76,8 +67,8 @@ export interface Hop {
   via: "https" | "requestRestlet" | "requestSuitelet";
 }
 
-/** The scratch folder's id. */
-export const scratchFolder = 77;
+/** The account id, not a real one. */
+export const accountId = "1234567_SB1";
 
 const accountFile = (dir: string) => join(dir, "sandbox.json");
 const hopsFile = (dir: string) => join(dir, "hops.log");
@@ -283,9 +274,15 @@ export function deploySdf(
         readFileSync(join(folder, name), "utf8"),
       )
     : [];
-  const warnings = objects
-    .filter((xml) => /<permissions>\s*<\/permissions>/.test(xml))
-    .map(() => "The permissions object field is invalid.");
+  const warnings = objects.flatMap((xml) => [
+    ...(/<permissions>\s*<\/permissions>/.test(xml)
+      ? ["The permissions object field is invalid."]
+      : []),
+    // The wording is this fake's own.
+    ...(xml.startsWith("<restlet ") && field(xml, "runasrole")
+      ? [`The runasrole field of ${idOf(xml)} is ignored.`]
+      : []),
+  ]);
   const account = readAccount(dir);
   try {
     validate(objects);
@@ -304,7 +301,7 @@ export function deploySdf(
 /** The comments NetSuite appends to an HTML page, with invented values. */
 const pageTrailer = `
 <!-- Host [ host-a1 ] App Version [ 2026.2.0 ] -->
-<!-- COMPID [ 1234567_SB1 ] EMAIL [ person@example.com ] URL [ /app/site/hosting/scriptlet.nl ] Time [ Tue Nov 17 10:00:00 PST 2026 ] -->
+<!-- COMPID [ ${accountId} ] EMAIL [ person@example.com ] URL [ /app/site/hosting/scriptlet.nl ] Time [ Tue Nov 17 10:00:00 PST 2026 ] -->
 <!-- Not logging slowest SQL -->
 `;
 
@@ -608,7 +605,7 @@ class ScriptServer {
       const id = String(
         1 + Math.max(0, ...account.items.map((other) => Number(other.id))),
       );
-      account.items.push({ ...item, id });
+      account.items.push({ ...item, created: new Date().toString(), id });
       return Number(id);
     };
     const remove = (kind: string, id: number | string) => {
@@ -621,7 +618,10 @@ class ScriptServer {
       account.items.splice(at, 1);
     };
     const matches = (item: Item, filter: unknown) => {
-      if (!Array.isArray(filter)) return true;
+      if (filter === "AND") return true;
+      if (!Array.isArray(filter)) {
+        return fail("SSS_INVALID_SRCH_FILTER_EXPR", String(filter));
+      }
       const [name, operator, value] = filter as [string, string, unknown];
       if (name === "name" && operator === "startswith") {
         return item.name.startsWith(String(value));
@@ -633,10 +633,27 @@ class ScriptServer {
     };
     return {
       "N/file": {
-        create: ({ folder, name }: { folder: number; name: string }) => ({
+        create: ({
+          fileType,
+          folder,
+          name,
+        }: {
+          fileType?: string;
+          folder: number;
+          name: string;
+        }) => ({
           save: () => {
             spend(20);
             need("file", "CREATE");
+            if (
+              fileType === "JAVASCRIPT" &&
+              held("ADMI_ALLOW_JS_HTML_UPLOAD") !== "FULL"
+            ) {
+              fail(
+                "INSUFFICIENT_PERMISSION",
+                "You need the 'Allow JS / HTML Uploads' permission",
+              );
+            }
             return add({ folder, kind: "file", name });
           },
         }),
@@ -652,7 +669,7 @@ class ScriptServer {
           }
           return { folder: scratchFolder, id: "marker" };
         },
-        Type: { PLAINTEXT: "PLAINTEXT" },
+        Type: { JAVASCRIPT: "JAVASCRIPT", PLAINTEXT: "PLAINTEXT" },
       },
       "N/https": {
         requestRestlet: (options: {
@@ -692,7 +709,10 @@ class ScriptServer {
               return add({ kind: type, name });
             },
             setValue: ({ fieldId, value }: Record<string, string>) => {
-              if (fieldId === "name") name = String(value);
+              if (fieldId !== "name") {
+                fail("SSS_INVALID_FIELD", `the fake has no ${fieldId}`);
+              }
+              name = String(value);
             },
           };
         },
@@ -712,7 +732,8 @@ class ScriptServer {
         getCurrentUser: () => ({
           getPermission: ({ name }: { name: string }) =>
             levels.indexOf(held(name)),
-          // Even in a slot that runs as another role, this names the caller's.
+          // In a slot that runs as another role this named the runner's. No run
+          // recorded it for the RESTlet host, which no script reads it in.
           roleId: account.tokenRole,
         }),
         Permission: Object.fromEntries(
@@ -733,7 +754,11 @@ class ScriptServer {
               )) {
                 const row = {
                   getValue: ({ name }: { name: string }) =>
-                    name === "name" ? item.name : "",
+                    name === "name"
+                      ? item.name
+                      : name === "created"
+                        ? (item.created ?? "")
+                        : fail("SSS_INVALID_SRCH_COL", name),
                   id: item.id,
                 };
                 if (!take(row)) break;
@@ -746,7 +771,7 @@ class ScriptServer {
         resolveRecord: ({ recordType }: { recordType: string }) => {
           const record = account.records[recordType];
           return record
-            ? `/app/common/custom/custrecordentry.nl?rectype=${record.internalId}`
+            ? `/app/common/custom/custrecordentry.nl?rectype=${record.internalId}&compid=${accountId}`
             : fail("SSS_INVALID_RECORD_TYPE", recordType);
         },
       },

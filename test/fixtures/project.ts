@@ -14,6 +14,7 @@ import { after } from "node:test";
 import { pathToFileURL } from "node:url";
 import {
   type Account,
+  accountId,
   type Hop,
   readAccount,
   readHops,
@@ -43,8 +44,8 @@ export const tempFolder = (): string => {
   return dir;
 };
 
-/** The sandbox account and client id every project is configured for; neither is a real one. */
-export const account = "1234567_SB1";
+/** The account and client id every project is configured for; neither is a real one. */
+export const account = accountId;
 export const clientId = "client-id-value";
 
 const privateKey = generateKeyPairSync("ec", {
@@ -83,7 +84,7 @@ export const write = (dir: string, file: string, text: string) => {
   writeFileSync(join(dir, file), text);
 };
 
-/** A probe's source: its tags (a list, or lines as they are written), then the modules it takes (by the last part of their name) and its \`run\`. */
+/** A probe's source: its tags (a list, or lines as they are written), then the modules it takes (by the last part of their name) and its `run`. */
 export const probeSource = (
   tags: string | string[],
   run = "return { ok: true };",

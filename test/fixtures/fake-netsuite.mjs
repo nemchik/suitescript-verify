@@ -14,7 +14,7 @@ const answers = () => {
   if (file && existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
   return sandbox ? {} : { restlet: unreachable, token: unreachable };
 };
-const token = { body: { access_token: "tok-sandbox" }, status: 200 };
+const token = { body: { access_token: "tok-abc" }, status: 200 };
 const fromSandbox = async (url, body) =>
   (await import("./sandbox.ts")).answerRestlet(sandbox, url, body);
 

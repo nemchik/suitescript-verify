@@ -62,7 +62,7 @@ const saves = `
   query.runSuiteQL({ query: "SELECT 1 FROM DUAL" });`;
 const savesWith = ["N/record", "N/file", "N/query"];
 
-/** The report of a run that deleted what \`saves\` saved, with nothing old to sweep. */
+/** The report of a run that deleted what `saves` saved, with nothing old to sweep. */
 const cleaned = {
   cleanup: { files: 1, records: 1 },
   sweep: { files: 0, records: 0 },
@@ -122,6 +122,14 @@ describe("a probe goes through every generated script and back", () => {
     [suitelet],
     `try { for (;;) query.runSuiteQL({ query: "SELECT 1 FROM DUAL" }); } catch (_) {}
      context.response.write({ output: "out of units" });`,
+    ["N/query"],
+  );
+  probe(
+    p,
+    "drained",
+    [restlet, view],
+    `try { for (;;) query.runSuiteQL({ query: "SELECT 1 FROM DUAL" }); } catch (_) {}
+     return "out of units";`,
     ["N/query"],
   );
   const deployed = approved(p, "deploy", "WRITES");
@@ -219,6 +227,17 @@ describe("a probe goes through every generated script and back", () => {
         "RESTlet host": { after: 4924, before: 4960 },
         Suitelet: { after: 990, before: 1000 },
       },
+    });
+  });
+
+  it("brings back that a RESTlet probe ran out of the RESTlet host's units", () => {
+    const result = cli(p, ["run", "drained"]);
+    assert.equal(result.status, 0, result.all);
+    assert.match(result.all, /ran out of governance units \(RESTlet host\)/);
+    assert.deepEqual(answered(p).usage, {
+      RESTlet: { after: 4990, before: 5000 },
+      "RESTlet host": { after: 0, before: 5000, exceeded: true },
+      Suitelet: { after: 990, before: 1000 },
     });
   });
 
@@ -343,6 +362,7 @@ describe("a probe goes through every generated script and back", () => {
           ADMI_RESTWEBSERVICES: "FULL",
         },
         probes: [
+          "drained",
           "forgets",
           "mail",
           "own",
@@ -484,8 +504,48 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
       /The permissions object field is invalid/,
       0,
     );
+    // SDF ignores a role to run as on a RESTlet, with a warning.
+    edit(
+      "restlet",
+      /<audslctrole>(\[customrole_\w+\])/,
+      "<runasrole>$1</runasrole>$&",
+      /WARNING: The runasrole field of customscript_\w+ is ignored/,
+      0,
+    );
     assert.equal(byHand(p, "--dryrun").status, 0);
     assert.deepEqual(p.account().scripts, {});
+  });
+
+  it("refuses a deployment that names an inactive role, once validation passed", () => {
+    const p = project();
+    probe(p, "one", [restlet, view]);
+    probe(p, "bare", [suitelet]);
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const roles = readdirSync(objects(p))
+      .filter((name) => /^customrole_\w+_[0-9a-f]{8}\.xml$/.test(name))
+      .map((name) => join(objects(p), name));
+    const refuses = (which: (xml: string) => boolean, message: RegExp) => {
+      const file = roles.find((path) => which(readFileSync(path, "utf8")));
+      assert.ok(file);
+      const xml = readFileSync(file, "utf8");
+      const off = xml.replace("<isinactive>F<", "<isinactive>T<");
+      assert.notEqual(off, xml);
+      writeFileSync(file, off);
+      assert.equal(byHand(p, "--dryrun").status, 0);
+      const result = byHand(p);
+      writeFileSync(file, xml);
+      assert.equal(result.status, 1, result.all);
+      assert.match(result.all, message);
+    };
+    // The RESTlet host's audience, then the first slot's role.
+    refuses(
+      (xml) => xml.includes("LIST_CUSTJOB"),
+      /Invalid audslctrole reference key/,
+    );
+    refuses(
+      (xml) => !xml.includes("<permission>"),
+      /Invalid runasrole reference key/,
+    );
   });
 
   it("refuses a level its key does not take in step 1, so the role never reaches the account", () => {
@@ -546,6 +606,22 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
       return "read";`;
     probe(p, "denied", [restlet], reads, ["N/search"]);
     probe(p, "allowed", [suitelet, "@writes"], reads, ["N/search"]);
+    probe(
+      p,
+      "tries",
+      [restlet, "@writes"],
+      `
+      let saved = "saved";
+      try {
+        file.create({
+          fileType: file.Type.JAVASCRIPT,
+          folder: context.scratch.folderId,
+          name: context.scratch.prefix + "a.js",
+        }).save();
+      } catch (e) { saved = e.name; }
+      return { link: url.resolveRecord({ recordType: "${recordType}" }), saved };`,
+      ["N/file", "N/url"],
+    );
     // No line of a deploy takes this off the runner's role again.
     p.change(({ roles }) => {
       const held = roles[runnerRole]?.held;
@@ -564,6 +640,9 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
       /"result": "THROWS: INSUFFICIENT_PERMISSION: /,
     );
     assert.match(cli(p, ["run", "allowed"]).stdout, /"result": "read"/);
+    const tried = cli(p, ["run", "tries"]).stdout;
+    assert.match(tried, /"saved": "INSUFFICIENT_PERMISSION"/);
+    assert.match(tried, /rectype=\d+&compid=<ACCOUNT>"/);
     p.change((account) => {
       account.envType = "PRODUCTION";
     });

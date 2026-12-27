@@ -10,16 +10,16 @@ export function resultsDraft(options: {
   permissions?: Record<string, string>;
   probe: Probe;
   probeFile: string;
+  /** The project's root: the Probe line names the probe by its path from here. */
+  project: string;
   resultsDir: string;
   scriptSource: string;
   /** The governance usage the runner reported: shown beside the output, never part of an expectation. */
   usage?: Usage;
   version: string;
 }): string {
-  const link = relative(options.resultsDir, options.probeFile).replaceAll(
-    "\\",
-    "/",
-  );
+  const probeFrom = (dir: string) =>
+    relative(dir, options.probeFile).replaceAll("\\", "/");
   return `# TODO(verify): what was verified
 
 - **NetSuite version:** ${options.version}
@@ -30,7 +30,7 @@ export function resultsDraft(options: {
       ? "deployed Suitelet (the suitescript-verify Suitelet host, called by the runner)"
       : "deployed RESTlet (the suitescript-verify runner)"
   }
-- **Probe:** [${options.probe.slug}](${link})
+- **Probe:** [${probeFrom(options.project)}](${probeFrom(options.resultsDir)})
 
 ## Test
 

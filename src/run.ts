@@ -6,6 +6,7 @@ import {
   type KnownIds,
   restletUrl,
   scrub,
+  scrubIds,
   suiteqlUrl,
   tokenUrl,
 } from "./netsuite.ts";
@@ -167,14 +168,13 @@ export function patientDispatcher(): object | undefined {
   return patient;
 }
 
-/** Scrubs a message of the ids the configuration names, for an error shown to the person. */
+/** Scrubs an error message shown to the person: identifiers are replaced, a serialised record is withheld. */
 const scrubbedOf = (creds: Creds) => (text: string) =>
   scrub(text, knownIds(creds)).text;
 
 /**
  * Gets an OAuth 2.0 client-credentials token with the runner's certificate for
- * `scope`. A failed token request is a UsageError whose message is scrubbed of
- * the configured ids.
+ * `scope`. A failed token request is a UsageError whose message is scrubbed.
  */
 async function accessToken(creds: Creds, scope?: string): Promise<string> {
   const safe = scrubbedOf(creds);
@@ -214,9 +214,8 @@ async function accessToken(creds: Creds, scope?: string): Promise<string> {
 /**
  * Gets a token and posts `body` to the deployed runner. Returns the runner's
  * answer as text; a failed token request, a failed call or a non-OK status is
- * a UsageError whose message is scrubbed of the configured ids. With
- * `waitSeconds`, it stops waiting for the runner after that long and throws a
- * RunnerTimeout.
+ * a UsageError whose message is scrubbed. With `waitSeconds`, it stops waiting
+ * for the runner after that long and throws a RunnerTimeout.
  */
 export async function callRunner(
   creds: Creds,
@@ -247,7 +246,7 @@ export async function callRunner(
     if (!response.ok) {
       throw new UsageError(
         `The runner call failed: HTTP ${response.status}
-${safe(text.slice(0, 500))}`,
+${safe(text).slice(0, 500)}`,
       );
     }
     return text;
@@ -263,7 +262,7 @@ ${safe(text.slice(0, 500))}`,
 /**
  * Runs a read-only SuiteQL query through REST Web Services with the runner's
  * certificate, and returns its rows. A failure is a UsageError whose message is
- * scrubbed of the configured ids.
+ * scrubbed.
  */
 export async function callSuiteql(
   creds: Creds,
@@ -432,13 +431,15 @@ export async function runProbe(
     if (existsSync(page)) {
       console.log(`\n${shown} already exists; not overwriting.`);
     } else {
-      const draft = scrub(
+      // The output passed scrub above; the page adds the probe's source, which may name a record's fields.
+      const draft = scrubIds(
         resultsDraft({
           date: new Date().toISOString().slice(0, 10),
           output: sortKeys(own ?? body.result),
           permissions: body.permissions,
           probe,
           probeFile,
+          project,
           resultsDir,
           scriptSource: read(probeFile),
           usage: usage,

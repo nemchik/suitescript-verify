@@ -246,6 +246,29 @@ describe("cleanup's emptying action", () => {
     assert.deepEqual(calls(p).args, ["project:deploy"]);
   });
 
+  it("replaces an identifier in what the runner reports, and withholds a serialised record", () => {
+    const host = "7654321-sb2.app.netsuite.com";
+    for (const [error, shown] of [
+      [
+        `locked by someone@example.com at ${host}`,
+        /locked by <an email address> at <a NetSuite host>/,
+      ],
+      [
+        'cannot save {"nluser":"99901"}',
+        /withheld: .*serialised NetSuite record/,
+      ],
+    ] as const) {
+      for (const body of [{ error }, { emptyScratch: { error, failed: 1 } }]) {
+        const p = project();
+        p.script({ restlet: { body, status: 200 }, token });
+        const result = approvedCleanup(p);
+        assert.equal(result.status, 0, result.all);
+        assert.match(result.stdout, shown);
+        assert.doesNotMatch(result.all, /someone|7654321|99901/);
+      }
+    }
+  });
+
   it("exits non-zero only when the switch-off deploy itself fails", () => {
     const p = project();
     p.script({

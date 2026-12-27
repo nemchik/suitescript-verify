@@ -951,6 +951,217 @@ describe("run", () => {
     );
   });
 
+  describe("a serialised record in the output", () => {
+    /** A record as its setters return it, with invented values. */
+    const record = {
+      fields: {
+        _eml_nkey_: `${account}~99901~99902~N`,
+        custbody_made_up: "T",
+        nlrole: "99902",
+        nluser: "99901",
+      },
+      id: "99903",
+      isDynamic: false,
+      type: "journalentry",
+    };
+    const json = JSON.stringify(record);
+    const leaks = /9990\d|custbody_made_up/;
+    const refused = (p: Project, args = ["run", "one", "--draft"]) => {
+      const result = cli(p, args);
+      assert.equal(result.status, 1, result.all);
+      assert.match(result.stderr, /serialised NetSuite record/);
+      assert.match(result.stderr, /Return plain values/);
+      assert.doesNotMatch(result.all, leaks);
+      assert.deepEqual(
+        readdirSync(join(p.dir, "docs/verification/results")),
+        [],
+      );
+    };
+
+    for (const [form, answer] of Object.entries<object>({
+      "a string holding escaped JSON": {
+        result: JSON.stringify({ inner: json }),
+      },
+      "an error's message": { error: `THROWS: Error: cannot save ${json}` },
+      "JSON URL-encoded twice": {
+        result: encodeURIComponent(encodeURIComponent(json)),
+      },
+      "the record itself": { result: { line: record } },
+    })) {
+      it(`refuses ${form}, saying what to return and not what it held`, () => {
+        const p = project();
+        withProbe(p);
+        p.script(...ok({ ...answer, version: "2026.2" }));
+        refused(p);
+      });
+    }
+
+    it("refuses one in a Suitelet probe's own response", () => {
+      const p = project();
+      withProbe(p, "@scriptType Suitelet", "page");
+      p.script(
+        ...ok({
+          response: { body: json, headers: {}, status: 200 },
+          scriptType: "Suitelet",
+          version: "2026.2",
+        }),
+      );
+      refused(p, ["run", "page", "--draft"]);
+    });
+
+    it("withholds one in the body of a failed call, wherever the shown part is cut", () => {
+      for (const padding of [0, 470]) {
+        const p = project();
+        withProbe(p);
+        const [token] = ok({});
+        p.script(token, {
+          body: { error: `${" ".repeat(padding)}${json}` },
+          status: 400,
+        });
+        const result = cli(p, ["run", "one"]);
+        assert.equal(result.status, 1, result.all);
+        assert.match(result.stderr, /The runner call failed: HTTP 400/);
+        assert.match(result.stderr, /Return plain values/);
+        assert.doesNotMatch(result.all, leaks);
+      }
+    });
+
+    it("refuses before comparing, even when a saved expectation holds the same record", () => {
+      const p = project();
+      withProbe(p);
+      write(p.dir, "verification/probes/one.expect.json", json);
+      p.script(...ok({ result: record, version: "2026.2" }));
+      refused(p, ["run", "one"]);
+    });
+
+    it("prints a custom field id and an NLUserError, and drafts a probe whose source names the marker fields", () => {
+      const p = project();
+      write(
+        p.dir,
+        "verification/probes/one.js",
+        probeSource(restlet).replace(
+          "return { ok: true };",
+          '/* nluser: 0 */ return ["nlrole", "_eml_nkey_"].length;',
+        ),
+      );
+      const result = { custom: "custbody_made_up", name: "NLUserError" };
+      p.script(...ok({ result, version: "2026.2" }));
+      const run = cli(p, ["run", "one", "--draft"]);
+      assert.equal(run.status, 0, run.all);
+      assert.match(run.stdout, /"custom": "custbody_made_up"/);
+      assert.match(run.stdout, /"name": "NLUserError"/);
+      assert.match(run.stdout, /Wrote the draft/);
+    });
+
+    it("still refuses a draft whose probe source holds an identifier", () => {
+      const p = project();
+      write(
+        p.dir,
+        "verification/probes/one.js",
+        probeSource(restlet).replace("A probe.", "Ask someone@example.com."),
+      );
+      p.script(...ok({ result: { ok: true }, version: "2026.2" }));
+      const run = cli(p, ["run", "one", "--draft"]);
+      assert.equal(run.status, 1, run.all);
+      assert.match(run.stderr, /Refusing to write .*an email address/);
+      assert.deepEqual(
+        readdirSync(join(p.dir, "docs/verification/results")),
+        [],
+      );
+    });
+  });
+
+  describe("an identifier right after a JSON escape", () => {
+    // JSON.stringify writes the first as \n and the second as \u0001.
+    for (const [form, before] of [
+      ["a letter escape", "\n"],
+      ["a \\u escape", "\u0001"],
+    ] as const) {
+      for (const [label, value] of [
+        ["an account number", "7654321_SB2"],
+        ["an account number", "TSTDRV7654321"],
+        ["a JWT", `eyJ${"a".repeat(12)}.${"b".repeat(12)}.${"c".repeat(12)}`],
+        ["a long hex token", "0123456789abcdef".repeat(3)],
+      ] as const) {
+        const start = value.slice(0, 7);
+        it(`is refused in output and replaced in a failed call: ${start} after ${form}`, () => {
+          const p = project();
+          withProbe(p);
+          const text = `a${before}${value}`;
+          p.script(...ok({ result: text, version: "2026.2" }));
+          const run = cli(p, ["run", "one", "--draft"]);
+          assert.equal(run.status, 1, run.all);
+          assert.ok(run.stderr.includes(`it contains ${label}.`), run.stderr);
+          assert.equal(run.all.includes(value), false);
+          assert.deepEqual(
+            readdirSync(join(p.dir, "docs/verification/results")),
+            [],
+          );
+
+          p.script(ok({})[0], { body: { error: text }, status: 400 });
+          const failed = cli(p, ["run", "one"]);
+          assert.equal(failed.status, 1, failed.all);
+          assert.ok(failed.stderr.includes(`<${label}>`), failed.stderr);
+          assert.equal(failed.all.includes(value), false);
+        });
+      }
+    }
+  });
+
+  describe("an identifier in a failed call's message", () => {
+    /** Identifiers the configuration does not name, with invented values. */
+    const others = {
+      "a JWT": `eyJ${"a".repeat(12)}.${"b".repeat(12)}.${"c".repeat(12)}`,
+      "a long hex token": "0123456789abcdef".repeat(3),
+      "a NetSuite host": "7654321-sb2.app.netsuite.com",
+      "a PEM block":
+        "-----BEGIN PRIVATE KEY----- c2VjcmV0 -----END PRIVATE KEY-----",
+      "an account number": "7654321_SB2",
+      "an email address": "someone@7654321.netsuite.com",
+    };
+    const text = `Start ${Object.values(others).join(" then ")} end`;
+    const shown = `Start ${Object.keys(others)
+      .map((label) => `<${label}>`)
+      .join(" then ")} end`;
+
+    it("is replaced in the runner's answer, and the rest stays readable", () => {
+      const p = project();
+      withProbe(p);
+      p.script(ok({})[0], { body: { error: text }, status: 400 });
+      const result = cli(p, ["run", "one"]);
+      assert.equal(result.status, 1, result.all);
+      assert.ok(result.stderr.includes(shown), result.stderr);
+      assert.doesNotMatch(result.all, /someone|765432|c2Vj|cccc|0123/);
+    });
+
+    it("is replaced before the message is cut to length", () => {
+      const p = project();
+      withProbe(p);
+      const [token] = ok({});
+      const error = `${" ".repeat(470)}${others["a long hex token"]}`;
+      p.script(token, { body: { error }, status: 400 });
+      const result = cli(p, ["run", "one"]);
+      assert.equal(result.status, 1, result.all);
+      assert.doesNotMatch(result.all, /0123/);
+    });
+
+    it("is replaced in a refused token request", () => {
+      const p = project();
+      withProbe(p);
+      p.script(
+        {
+          body: { error: "invalid_client", error_description: text },
+          status: 401,
+        },
+        { body: {}, status: 200 },
+      );
+      const result = cli(p, ["run", "one"]);
+      assert.equal(result.status, 1, result.all);
+      assert.ok(result.stderr.includes(`invalid_client ${shown}`));
+      assert.doesNotMatch(result.all, /someone|765432|c2Vj|cccc|0123/);
+    });
+  });
+
   it("scrubs a failed call too", () => {
     const p = project();
     withProbe(p);
@@ -1276,7 +1487,12 @@ describe("run", () => {
       }
       assert.match(text, /define\(\[\]/);
       assert.match(text, /"ok": true/);
-      assert.match(text, /\(\.\.\/\.\.\/\.\.\/verification\/probes\/one\.js\)/);
+      assert.ok(
+        text.includes(
+          "- **Probe:** [verification/probes/one.js](../../../verification/probes/one.js)\n",
+        ),
+        text,
+      );
       assert.equal(text.includes(account), false);
       assert.doesNotMatch(text, /contradiction|rule/i);
     });
@@ -4859,6 +5075,17 @@ describe("doctor calls the self-check", () => {
       out,
       /the Suitelet host is version \S+ with no build fingerprint \(deployed by an older build\)/,
     );
+  });
+
+  it("passes when a probe's name holds a serialised record's field name", () => {
+    const p = project();
+    withProbes(p);
+    write(p.dir, "verification/probes/nluser-shape.js", probeSource(restlet));
+    assert.equal(cli(p, ["deploy"]).status, 0);
+    const probes = ["nluser-shape", "one", "page"];
+    p.script(...ok({ selfCheck: { ...healthy(p), probes } }));
+    const out = doctor(p);
+    assert.match(lineOf(out), /^ok {3}/, out);
   });
 
   it("says to redeploy a runner that has no self-check", () => {

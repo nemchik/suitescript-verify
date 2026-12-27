@@ -91,15 +91,35 @@ export function clientAssertion(options: {
   return `${input}.${base64url(signature)}`;
 }
 
+/** The start of a word, also right after a JSON escape (`\n`, `\u0001`), whose last character would hide it: the text is often raw JSON. */
+const start = String.raw`(?:\b|(?<=\\(?:[bfnrt]|u[\da-fA-F]{4})))`;
+
+/** Each match is replaced whole. The order matters: an email can hold a host, and a host an account number. */
 const identifierPatterns: Array<[string, RegExp]> = [
-  ["an account number", /\b\d{5,8}[_-](?:SB|RP|TSTDRV)\w*\b/i],
-  ["an account number", /\bTSTDRV\d+\b/i],
-  ["a NetSuite host", /(?<![a-z0-9.-])[a-z0-9-]+\.[a-z0-9.-]*netsuite\.com/i],
-  ["a JWT", /\beyJ[\w-]{10,}\.[\w-]{10,}\./],
-  ["a long hex token", /\b[a-f0-9]{40,}\b/i],
-  ["a PEM block", /-----BEGIN [A-Z ]+-----/],
-  ["an email address", /(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+/],
+  ["an email address", /(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+/g],
+  ["a NetSuite host", /(?<![a-z0-9.-])[a-z0-9-]+\.[a-z0-9.-]*netsuite\.com/gi],
+  [
+    "an account number",
+    new RegExp(String.raw`${start}\d{5,8}[_-](?:SB|RP|TSTDRV)\w*\b`, "gi"),
+  ],
+  ["an account number", new RegExp(String.raw`${start}TSTDRV\d+\b`, "gi")],
+  [
+    "a JWT",
+    new RegExp(String.raw`${start}eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*`, "g"),
+  ],
+  ["a long hex token", new RegExp(String.raw`${start}[a-f0-9]{40,}\b`, "gi")],
+  [
+    "a PEM block",
+    /-----BEGIN [A-Z ]+-----[\s\S]*?(?:-----END [A-Z ]+-----|$)/g,
+  ],
 ];
+
+/**
+ * Fields seen in a serialised record at 2026.2: the user, the role, and a key
+ * that holds both and the account. Only the names are looked for, since no
+ * encoding changes them; the case is exact, because NLUserError is a real error.
+ */
+const recordFields = /nluser|nlrole|_eml_nkey_/;
 
 export interface KnownIds {
   account?: string;
@@ -110,10 +130,11 @@ export interface KnownIds {
 
 /**
  * Replaces the configured account, client and certificate ids with
- * placeholders, then reports anything that still looks like an identifier.
- * Callers fail closed: they print or write nothing when `problems` is not empty.
+ * placeholders, then anything that still looks like an identifier, which
+ * `problems` reports. Callers printing or writing output fail closed when
+ * `problems` is not empty; one showing an error message shows `text`.
  */
-export function scrub(
+export function scrubIds(
   text: string,
   known: KnownIds,
 ): { problems: string[]; text: string } {
@@ -131,8 +152,24 @@ export function scrub(
       out = out.split(value.replace(/_/g, "-").toLowerCase()).join(placeholder);
     }
   }
-  const problems = identifierPatterns
-    .filter(([, pattern]) => pattern.test(out))
-    .map(([label]) => `the output looks like it contains ${label}`);
-  return { problems: [...new Set(problems)], text: out };
+  const problems = new Set<string>();
+  for (const [label, pattern] of identifierPatterns) {
+    const before = out;
+    out = out.replace(pattern, `<${label}>`);
+    if (out !== before) {
+      problems.add(`the output looks like it contains ${label}`);
+    }
+  }
+  return { problems: [...problems], text: out };
+}
+
+/** `scrubIds`, and withholds the whole text when it names a serialised record's fields: with its ids replaced, a record still holds the account's own. */
+export function scrub(
+  text: string,
+  known: KnownIds,
+): { problems: string[]; text: string } {
+  if (!recordFields.test(text)) return scrubIds(text, known);
+  const problem =
+    "the output names nluser, nlrole or _eml_nkey_, the fields of a serialised NetSuite record, which holds ids of the user, the role and the account. Return plain values from the probe (a field's value, a count, an error's name and message), never a record or what a setter returned, and rename a key of your own that has one of these names";
+  return { problems: [problem], text: `(withheld: ${problem})` };
 }

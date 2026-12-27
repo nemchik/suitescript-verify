@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.1](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v3.0.0...suitescript-verify-v3.0.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* generate every deploy step from one read of the project ([#158](https://github.com/nemchik/suitescript-verify/issues/158)) ([dbe27a0](https://github.com/nemchik/suitescript-verify/commit/dbe27a0fe205f54db4923925cfd1056e4b12c6de))
+* refuse probe output that holds a serialised record ([#155](https://github.com/nemchik/suitescript-verify/issues/155)) ([8cfa254](https://github.com/nemchik/suitescript-verify/commit/8cfa25467ea1803720c3da8ba67c83f8bd7778f0))
+* refuse to deploy with an SDF login for another account ([#159](https://github.com/nemchik/suitescript-verify/issues/159)) ([fee5dbd](https://github.com/nemchik/suitescript-verify/commit/fee5dbd9a885b50fca05b3fcb52d5c5bcad6f0a2))
+* retire only the execution roles a real deploy applied ([#146](https://github.com/nemchik/suitescript-verify/issues/146)) ([690dff9](https://github.com/nemchik/suitescript-verify/commit/690dff99be35b7fdf7feb78735897c02a079a429))
+* warn when scratch cleanup fails after a RESTlet probe ([#156](https://github.com/nemchik/suitescript-verify/issues/156)) ([8e0d76d](https://github.com/nemchik/suitescript-verify/commit/8e0d76d57704a4a3ebeb96918f8516d1226bdfef))
+
 ## [3.0.0](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v2.0.0...suitescript-verify-v3.0.0) (2026-12-09)
 
 

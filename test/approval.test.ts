@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   cpSync,
@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { runBin } from "./fixtures/bin.ts";
 import { nodePath } from "./fixtures/node.ts";
 import { installSuitecloud } from "./fixtures/suitecloud.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
@@ -26,7 +27,6 @@ import { fakeTerminal } from "./fixtures/terminal.ts";
  * records every file it would upload.
  */
 const root = join(import.meta.dirname, "..");
-const bin = join(root, "dist", "bin", "suitescript-verify.js");
 const fakeNetSuite = pathToFileURL(
   join(import.meta.dirname, "fixtures", "fake-netsuite.mjs"),
 ).href;
@@ -100,7 +100,7 @@ function run(
   command: string,
   word: string,
   whileWaiting: Record<string, string> = {},
-  cli = bin,
+  cli?: string,
 ) {
   const base: NodeJS.ProcessEnv = { ...process.env };
   delete base.SUITECLOUD_CLI_ACCEPT_LICENSE;
@@ -108,23 +108,26 @@ function run(
     if (name.startsWith("SUITESCRIPT_VERIFY_")) delete base[name];
   }
   write(dir, "fake-netsuite.json", "{}");
-  return spawnSync(nodePath, [cli, command, "--approved"], {
-    cwd: dir,
-    encoding: "utf8",
-    env: {
-      ...base,
-      FAKE_NETSUITE_LOG: join(dir, "requests.log"),
-      FAKE_NETSUITE_SCRIPT: join(dir, "fake-netsuite.json"),
-      FAKE_TERMINAL_WRITES: inProject(dir, whileWaiting),
-      SUITESCRIPT_VERIFY_ACCOUNT: "1234567_SB1",
-      SUITESCRIPT_VERIFY_CERTIFICATE_ID: "cert-runner-id",
-      SUITESCRIPT_VERIFY_CLIENT_ID: "client-id-0001",
-      SUITESCRIPT_VERIFY_PRIVATE_KEY_PATH: join(dir, "runner-private.pem"),
-      SUITESCRIPT_VERIFY_SDF_CERTIFICATE_ID: "cert-sdf-id",
-      SUITESCRIPT_VERIFY_SDF_PRIVATE_KEY_PATH: join(dir, "sdf-private.pem"),
-      ...fakeTerminal([word], { NODE_OPTIONS: `--import=${fakeNetSuite}` }),
+  return runBin(
+    [command, "--approved"],
+    {
+      cwd: dir,
+      env: {
+        ...base,
+        FAKE_NETSUITE_LOG: join(dir, "requests.log"),
+        FAKE_NETSUITE_SCRIPT: join(dir, "fake-netsuite.json"),
+        FAKE_TERMINAL_WRITES: inProject(dir, whileWaiting),
+        SUITESCRIPT_VERIFY_ACCOUNT: "1234567_SB1",
+        SUITESCRIPT_VERIFY_CERTIFICATE_ID: "cert-runner-id",
+        SUITESCRIPT_VERIFY_CLIENT_ID: "client-id-0001",
+        SUITESCRIPT_VERIFY_PRIVATE_KEY_PATH: join(dir, "runner-private.pem"),
+        SUITESCRIPT_VERIFY_SDF_CERTIFICATE_ID: "cert-sdf-id",
+        SUITESCRIPT_VERIFY_SDF_PRIVATE_KEY_PATH: join(dir, "sdf-private.pem"),
+        ...fakeTerminal([word], { NODE_OPTIONS: `--import=${fakeNetSuite}` }),
+      },
     },
-  });
+    cli,
+  );
 }
 
 /** What a run that succeeds has uploaded: the files of each `project:deploy` in this project so far. */

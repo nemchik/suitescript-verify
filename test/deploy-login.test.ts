@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import {
   existsSync,
@@ -13,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
-import { nodePath } from "./fixtures/node.ts";
+import { runBin } from "./fixtures/bin.ts";
 import {
   installSuitecloud,
   loginsFile,
@@ -27,13 +26,6 @@ import { fakeTerminal } from "./fixtures/terminal.ts";
  * same account. Driven through the built CLI, with a fake SuiteCloud CLI that
  * logs every command that would reach NetSuite.
  */
-const bin = join(
-  import.meta.dirname,
-  "..",
-  "dist",
-  "bin",
-  "suitescript-verify.js",
-);
 const fakeNetSuite = pathToFileURL(
   join(import.meta.dirname, "fixtures", "fake-netsuite.mjs"),
 ).href;
@@ -89,9 +81,8 @@ function cli(dir: string, args: string[], env: Record<string, string> = {}) {
   for (const name of Object.keys(base)) {
     if (name.startsWith("SUITESCRIPT_VERIFY_")) delete base[name];
   }
-  const result = spawnSync(nodePath, [bin, ...args], {
+  const result = runBin(args, {
     cwd: dir,
-    encoding: "utf8",
     env: {
       ...base,
       FAKE_NETSUITE_LOG: join(dir, "requests.log"),
@@ -107,7 +98,6 @@ function cli(dir: string, args: string[], env: Record<string, string> = {}) {
       USERPROFILE: dir,
       ...env,
     },
-    input: "",
   });
   return { all: `${result.stdout}${result.stderr}`, status: result.status };
 }

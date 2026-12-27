@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import {
   existsSync,
@@ -12,8 +11,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after } from "node:test";
 import { pathToFileURL } from "node:url";
+import { runBin } from "./bin.ts";
 import { scratchFolder } from "./fake-account.ts";
-import { nodePath } from "./node.ts";
 import {
   type Account,
   accountId,
@@ -30,7 +29,6 @@ import { fakeTerminal } from "./terminal.ts";
  * a person runs it, its SuiteCloud CLI deploys to the sandbox, and its calls to
  * NetSuite reach the scripts that deploy put there.
  */
-const bin = join(import.meta.dirname, "../../dist/bin/suitescript-verify.js");
 const fixture = (name: string) =>
   pathToFileURL(join(import.meta.dirname, name)).href;
 
@@ -174,12 +172,9 @@ export function cli(
   for (const name of Object.keys(base)) {
     if (name.startsWith("SUITESCRIPT_VERIFY_")) delete base[name];
   }
-  const result = spawnSync(nodePath, [bin, ...args], {
+  const result = runBin(args, {
     cwd,
-    encoding: "utf8",
     env: { ...base, ...p.env, ...env },
-    input: "",
-    maxBuffer: 64 * 1024 * 1024,
     timeout,
   });
   return {

@@ -7,9 +7,22 @@ Use the Node.js and npm versions in `package.json` `devEngines` (mirrored in `.n
 ```sh
 npm install
 npm run skills:install   # optional: restores the agent skills for Claude Code
-npm test                 # builds, then runs the CLI tests against a fake SuiteCloud CLI
+npm run test:local       # builds, then runs the tests against a fake SuiteCloud CLI, the faster way
+npm test                 # the same tests as CI runs them, with a process for each run of the command
 npm run format           # type-checks, then applies Biome's fixes
 ```
+
+Use `npm run test:local` while you work. Both commands run the same tests on the same build, and differ in how they run it:
+
+|                         | `npm run test:local`                                  | `npm test` (CI, and before a release)             |
+| ----------------------- | ----------------------------------------------------- | ------------------------------------------------- |
+| A test file             | One process, shared by every run of the command in it | One process                                       |
+| The built command       | A new thread of that process for each run             | A new process for each run, as a person starts it |
+| The fake SuiteCloud CLI | A new thread for each run                             | A new process for each run                        |
+
+Most of the time goes into starting processes, which is slow on Windows. A thread runs the same built file and keeps its own exit code, timers, globals and environment, but it is still a stand-in. An experiment that shared a process once hid a lost exit code and a timer left running, so CI starts the real command. `test/threads.test.ts` checks that a thread and a process give the same answers. When a test fails in only one of the two, trust `npm test`.
+
+In a test, run the command through `runBin` in `test/fixtures/bin.ts` (or `cli` in `project.ts`), so that it works both ways. Start a real process only when the test needs one, such as output read while the command is still running. A test must leave the environment, the working folder and timers as it found them: `npm run test:local` fails one that does not (`test/fixtures/local.ts`).
 
 Git hooks (lefthook) run Biome on staged files before each commit.
 

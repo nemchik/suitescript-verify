@@ -13,18 +13,12 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
+import { bin, runBin, runInProcess } from "./fixtures/bin.ts";
 import { installCliHint } from "./fixtures/hints.ts";
 import { nodePath } from "./fixtures/node.ts";
 import { installSuitecloud, useLogin } from "./fixtures/suitecloud.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
-const bin = join(
-  import.meta.dirname,
-  "..",
-  "dist",
-  "bin",
-  "suitescript-verify.js",
-);
 const temps: string[] = [];
 after(() => {
   for (const dir of temps) rmSync(dir, { force: true, recursive: true });
@@ -45,7 +39,7 @@ function cli(
   args: string[],
   cwd: string,
   extraEnv: Record<string, string> = {},
-  node = nodePath,
+  node?: string,
 ) {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.SUITECLOUD_CLI_ACCEPT_LICENSE;
@@ -53,17 +47,10 @@ function cli(
     if (name.startsWith("SUITESCRIPT_VERIFY_")) delete env[name];
   }
   Object.assign(env, sandboxEnv, extraEnv);
-  const result = spawnSync(node, [bin, ...args], {
-    cwd,
-    encoding: "utf8",
-    env,
-    input: "",
-  });
-  return {
-    status: result.status,
-    stderr: result.stderr,
-    stdout: result.stdout,
-  };
+  // With `node`, always a real process, started by that path.
+  return node
+    ? runInProcess(bin, args, { cwd, env, node })
+    : runBin(args, { cwd, env });
 }
 
 /**
@@ -396,9 +383,10 @@ describe("starting the SuiteCloud CLI", () => {
   });
 
   it("says why when it cannot be started", () => {
-    const result = cli(["deploy"], fakeProject(), {
+    const env = {
       NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent('process.execPath="no-such-node"')}`,
-    });
+    };
+    const result = cli(["deploy"], fakeProject(), env, nodePath);
     assert.equal(result.status, 1);
     assert.match(
       result.stderr,

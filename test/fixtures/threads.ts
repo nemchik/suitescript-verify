@@ -4,7 +4,7 @@ import {
   receiveMessageOnPort,
   Worker,
 } from "node:worker_threads";
-import type { RunOptions, RunResult } from "./bin.ts";
+import { maxBuffer, type RunOptions, type RunResult } from "./bin.ts";
 import type { Program } from "./thread-starter.ts";
 
 /**
@@ -68,7 +68,7 @@ const setHome = (env: NodeJS.ProcessEnv) => {
 export function runInThread(
   entry: string,
   args: string[],
-  { cwd, env }: RunOptions,
+  { cwd, env, timeout }: RunOptions,
   limitMs = defaultLimitMs,
 ): RunResult {
   started ??= start();
@@ -79,7 +79,7 @@ export function runInThread(
     process.chdir(cwd);
     setHome(env);
     const program: Program = { args, cwd, entry, env: { ...env } };
-    port.postMessage(program);
+    port.postMessage({ ...program, maxBuffer, timeout });
     for (;;) {
       const request = nextRequest(started, until);
       if (!request) {

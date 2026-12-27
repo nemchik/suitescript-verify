@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { bin, runBin, runInProcess } from "./fixtures/bin.ts";
+import { bin, maxBuffer, runBin, runInProcess } from "./fixtures/bin.ts";
 import { tempFolder, write } from "./fixtures/project.ts";
 import { runInThread } from "./fixtures/threads.ts";
 
@@ -168,11 +168,64 @@ describe("a run in a thread", () => {
     assert.equal(both('console.log("next");').stdout, "next\n");
   });
 
+  it("fails when it writes past process.stdout, where nothing captures it", () => {
+    for (const [name, call] of [
+      ["writeSync", 'writeSync(1, "");'],
+      ["writeFileSync", 'writeFileSync(2, "");'],
+      ["spawnSync", 'spawnSync("git", ["-v"], { stdio: ["ignore", 1, 2] });'],
+      ["execSync", 'execSync("git -v", { stdio: "inherit" });'],
+      ["spawn", 'fork("none.mjs", { stdio: ["ignore", "ignore", 2, "ipc"] });'],
+    ] as const) {
+      // Even when the program carries on.
+      const { entry, options } = program(
+        `import { execSync, fork, spawnSync } from "node:child_process";
+        import { writeFileSync, writeSync } from "node:fs";
+        try { ${call} } catch {}`,
+      );
+      assert.throws(
+        () => runInThread(entry, [], { ...options, env: process.env }),
+        new RegExp(`^Error: ${name} writes to the output of the test file`),
+      );
+    }
+  });
+
+  it("fails at once when the SuiteCloud CLI cannot start or writes past process.stdout", () => {
+    for (const [cli, nodeOptions, error] of [
+      ["", "--no-such-option", /NODE_OPTIONS/],
+      ['require("node:fs").writeSync(1, "");', "", /writeSync writes to/],
+    ] as const) {
+      const { entry, options } = program(
+        `import { spawn } from "node:child_process";
+        const child = spawn(process.execPath, [process.cwd() + "/suitecloud.js"], {
+          cwd: process.cwd(), env: { NODE_OPTIONS: ${JSON.stringify(nodeOptions)} }, stdio: ["inherit", "pipe", "pipe"],
+        });
+        await new Promise((done) => child.on("close", done));`,
+      );
+      write(options.cwd, "suitecloud.js", cli);
+      assert.throws(() => runInThread(entry, [], options, 60_000), error);
+    }
+  });
+
+  it("is ended by its timeout and by too much output, with no exit code", () => {
+    const slow = program("for (;;);");
+    const loud = program(`process.stdout.write("x".repeat(${maxBuffer + 1}));`);
+    for (const run of [runInProcess, runInThread]) {
+      const options = { ...slow.options, timeout: 1000 };
+      assert.equal(run(slow.entry, [], options).status, null);
+      assert.equal(run(loud.entry, [], loud.options).status, null);
+    }
+  });
+
   it("knows a git repository from any other folder", () => {
     const ask = `import { spawnSync } from "node:child_process";
       console.log(spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: process.cwd(), encoding: "utf8" }).status);`;
     const dir = tempFolder();
     assert.equal(both(ask, dir).stdout, "128\n");
+    const noPath = Object.keys(process.env)
+      .filter((name) => /^path$/i.test(name))
+      .map((name) => [name, ""]);
+    const withoutGit = both(ask, dir, Object.fromEntries(noPath));
+    assert.equal(withoutGit.stdout, "null\n");
     assert.equal(spawnSync("git", ["init"], { cwd: dir }).status, 0);
     mkdirSync(join(dir, "sub"));
     assert.equal(both(ask, join(dir, "sub")).stdout, "0\n");

@@ -7,12 +7,15 @@ import { runInThread } from "./threads.ts";
  * Preloaded into each test file by `npm run test:local`: the file and every run
  * of the command in it share one process. A test that leaves the environment or
  * the working folder changed fails here, and both are put back for the next one.
- * A test that leaves a timer running fails too, so it shows where it came from.
+ * A test that ends with more timers running than it began with fails too, and
+ * only that test. The timer is not stopped.
  */
 runWith(runInThread);
 
 const state = () => ({ cwd: process.cwd(), env: { ...process.env } });
 const before = state();
+/** Timers left by earlier tests, which have failed for them already. */
+let known = 0;
 
 afterEach(() => {
   const left = state();
@@ -21,10 +24,12 @@ afterEach(() => {
   Object.assign(process.env, before.env);
   const timers = process
     .getActiveResourcesInfo()
-    .filter((resource) => resource === "Timeout" || resource === "Immediate");
+    .filter((name) => name === "Timeout" || name === "Immediate").length;
+  const newTimers = Math.max(0, timers - known);
+  known = timers;
   assert.deepEqual(
-    { ...left, timers },
-    { ...before, timers: [] },
+    { ...left, newTimers },
+    { ...before, newTimers: 0 },
     "the test left the process changed",
   );
 });

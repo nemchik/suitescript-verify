@@ -472,7 +472,7 @@ describe("the RESTlet host's scratch area", () => {
         records: 1,
       });
     }
-    assert.deepEqual(p.account().items, []);
+    assert.deepEqual(p.scratch(), ["readme.txt"]);
   });
 
   it("still deletes the run's items when reading usage throws after the probe has run", () => {
@@ -535,6 +535,7 @@ describe("the RESTlet host's scratch area", () => {
       p.change((account) => {
         account.refusesDeletes = true;
         account.items = [
+          ...account.items.filter(({ kind }) => kind !== recordType),
           { id: "1", kind: recordType, name: runName(3_600_000, "old") },
         ];
       });

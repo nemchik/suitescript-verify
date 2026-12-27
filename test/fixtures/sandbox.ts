@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import vm from "node:vm";
-import { type Item, scratchFolder } from "./fake-account.ts";
+import { columnValue, type Item, scratchFolder } from "./fake-account.ts";
 
 /**
  * One fake NetSuite sandbox. The fake SuiteCloud CLI applies the generated SDF
@@ -43,9 +43,9 @@ interface Script {
 
 export interface Account {
   envType: "PRODUCTION" | "SANDBOX";
-  /** The File Cabinet's text files, by path. A deploy never removes one. */
-  files: Record<string, string>;
-  /** Scratch records, and the files and folders in the scratch folder. */
+  /** The internal id of each File Cabinet folder a deploy made, by path. */
+  folders: Record<string, number>;
+  /** Scratch records, folders and every file, deployed ones too. A deploy never removes one. */
   items: Item[];
   /** Custom record types by script id: the internal id, and the level each role on the permission list has. */
   records: Record<string, { internalId: number; roles: Record<string, Level> }>;
@@ -76,7 +76,7 @@ const hopsFile = (dir: string) => join(dir, "hops.log");
 /** The sandbox as a person leaves it before the first deploy: the runner's role, made by hand with only its name and id. */
 const freshAccount = (): Account => ({
   envType: "SANDBOX",
-  files: {},
+  folders: {},
   items: [],
   records: {},
   refusesDeletes: false,
@@ -109,6 +109,31 @@ export const readHops = (dir: string): Hop[] =>
 
 const fail = (name: string, message: string): never => {
   throw Object.assign(new Error(message), { name });
+};
+
+/** Adds an item under the next free id. The ids start above those a test types. */
+const addItem = (account: Account, item: Omit<Item, "id">) => {
+  const id = 1 + Math.max(500, ...account.items.map((other) => +other.id));
+  account.items.push({
+    ...item,
+    created: new Date().toString(),
+    id: String(id),
+  });
+  return id;
+};
+
+/** The file at a File Cabinet path, if it is still there. */
+const fileAt = (account: Account, path: string) => {
+  const cut = path.lastIndexOf("/");
+  const folder = account.folders[path.slice(0, cut)];
+  return folder === undefined
+    ? undefined
+    : account.items.find(
+        (item) =>
+          item.kind === "file" &&
+          item.folder === folder &&
+          item.name === path.slice(cut + 1),
+      );
 };
 
 // ---- SDF -------------------------------------------------------------------
@@ -253,9 +278,22 @@ function apply(account: Account, objects: string[], cabinet: string) {
     withFileTypes: true,
   })) {
     if (!entry.isFile()) continue;
-    const file = join(entry.parentPath, entry.name);
-    account.files[file.slice(cabinet.length).replaceAll("\\", "/")] =
-      readFileSync(file, "utf8");
+    const text = readFileSync(join(entry.parentPath, entry.name), "utf8");
+    const path = entry.parentPath.slice(cabinet.length).replaceAll("\\", "/");
+    // The scratch folder's id is fixed, so that a test can put items in it.
+    account.folders[path] ??= path.endsWith("/scratch")
+      ? scratchFolder
+      : 100 + Object.keys(account.folders).length;
+    const known = fileAt(account, `${path}/${entry.name}`);
+    if (known) known.text = text;
+    else {
+      addItem(account, {
+        folder: account.folders[path],
+        kind: "file",
+        name: entry.name,
+        text,
+      });
+    }
   }
 }
 
@@ -519,7 +557,7 @@ class ScriptServer {
     const loaded = new Map<string, unknown>();
     const loadFile = (path: string): unknown => {
       if (loaded.has(path)) return loaded.get(path);
-      const text = this.#account.files[path];
+      const text = fileAt(this.#account, path)?.text;
       if (text === undefined) {
         return fail("MODULE_DOES_NOT_EXIST", `Module does not exist: ${path}`);
       }
@@ -601,13 +639,6 @@ class ScriptServer {
         fail("INSUFFICIENT_PERMISSION", "Permission Violation");
       }
     };
-    const add = (item: Omit<Item, "id">) => {
-      const id = String(
-        1 + Math.max(0, ...account.items.map((other) => Number(other.id))),
-      );
-      account.items.push({ ...item, created: new Date().toString(), id });
-      return Number(id);
-    };
     const remove = (kind: string, id: number | string) => {
       need(kind, "FULL");
       if (account.refusesDeletes) fail("RCRD_IN_USE", "in use");
@@ -654,7 +685,7 @@ class ScriptServer {
                 "You need the 'Allow JS / HTML Uploads' permission",
               );
             }
-            return add({ folder, kind: "file", name });
+            return addItem(account, { folder, kind: "file", name });
           },
         }),
         delete: ({ id }: { id: string }) => {
@@ -664,10 +695,10 @@ class ScriptServer {
         load: ({ id }: { id: string }) => {
           spend(10);
           need("file", "VIEW");
-          if (account.files[id] === undefined) {
-            fail("RCRD_DSNT_EXIST", "That record does not exist.");
-          }
-          return { folder: scratchFolder, id: "marker" };
+          const found = fileAt(account, id);
+          return found
+            ? { folder: found.folder, id: Number(found.id) }
+            : fail("RCRD_DSNT_EXIST", "That record does not exist.");
         },
         Type: { JAVASCRIPT: "JAVASCRIPT", PLAINTEXT: "PLAINTEXT" },
       },
@@ -706,7 +737,7 @@ class ScriptServer {
           return {
             save: () => {
               spend(4);
-              return add({ kind: type, name });
+              return addItem(account, { kind: type, name });
             },
             setValue: ({ fieldId, value }: Record<string, string>) => {
               if (fieldId !== "name") {
@@ -742,7 +773,15 @@ class ScriptServer {
         version: "2026.2",
       },
       "N/search": {
-        create: ({ filters, type }: { filters: unknown[]; type: string }) => ({
+        create: ({
+          columns,
+          filters,
+          type,
+        }: {
+          columns?: string[];
+          filters: unknown[];
+          type: string;
+        }) => ({
           run: () => ({
             each: (take: (row: object) => boolean) => {
               spend(10);
@@ -754,11 +793,7 @@ class ScriptServer {
               )) {
                 const row = {
                   getValue: ({ name }: { name: string }) =>
-                    name === "name"
-                      ? item.name
-                      : name === "created"
-                        ? (item.created ?? "")
-                        : fail("SSS_INVALID_SRCH_COL", name),
+                    columnValue(item, columns, name),
                   id: item.id,
                 };
                 if (!take(row)) break;

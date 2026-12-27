@@ -8,7 +8,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { beforeEach, describe, it } from "node:test";
+import { scratchFolder } from "./fixtures/fake-account.ts";
 import {
   approved,
   cli,
@@ -133,6 +134,9 @@ describe("a probe goes through every generated script and back", () => {
     ["N/query"],
   );
   const deployed = approved(p, "deploy", "WRITES");
+  // One deploy serves every test here: each starts from the sandbox it left.
+  const asDeployed = p.account();
+  beforeEach(() => p.change((account) => Object.assign(account, asDeployed)));
 
   /** Runs a probe that must answer, and returns what `run` printed. */
   const printed = (args: string[]) => {
@@ -211,7 +215,34 @@ describe("a probe goes through every generated script and back", () => {
     };
     assert.deepEqual(printed(["mail"]), expected);
     assert.deepEqual(answered(p), { ...expected, scratch: cleaned });
-    assert.deepEqual(p.account().items, []);
+    assert.deepEqual(p.scratch(), ["readme.txt"]);
+  });
+
+  it("sweeps what an earlier run left in the scratch folder, by its created date too, and never the marker file", () => {
+    const created = new Date(Date.now() - 30 * 24 * 3_600_000).toString();
+    p.change(({ items }) => {
+      const marker = items.find(({ name }) => name === "readme.txt");
+      assert.ok(marker);
+      // As old as the first deploy, which put it there.
+      marker.created = created;
+      items.push(
+        { created, id: "1", kind: recordType, name: "old record" },
+        {
+          created,
+          folder: scratchFolder,
+          id: "2",
+          kind: "file",
+          name: "old file",
+        },
+        { created, folder: 5, id: "3", kind: "file", name: "elsewhere" },
+      );
+    });
+    printed(["mail"]);
+    assert.deepEqual(answered(p).scratch, {
+      ...cleaned,
+      sweep: { files: 1, records: 1 },
+    });
+    assert.deepEqual(p.scratch(), ["elsewhere", "readme.txt"]);
   });
 
   it("brings back everything the RESTlet host reports of an error after the probe ran", () => {
@@ -381,7 +412,6 @@ describe("a probe goes through every generated script and back", () => {
     });
   });
 
-  // Last: it takes a permission off the writing probes' role.
   it("brings back every level a host read when its role holds less than the probe declares", () => {
     p.change(({ records, roles }) => {
       for (const id of Object.keys(records[recordType]?.roles ?? {})) {
@@ -431,14 +461,20 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
     );
     return { all: `${result.stdout}${result.stderr}`, status: result.status };
   };
+  /** Generated once, never deployed whole: the tests that edit an object by hand share it. */
+  const edited = project();
+  probe(edited, "one", [restlet, view]);
+  probe(edited, "mail", [suitelet, "@writes"]);
+  probe(edited, "bare", [suitelet]);
+  const generated = cli(edited, ["deploy"]);
+  const untouched = edited.account();
   const exec = (p: Project) =>
     Object.entries(p.account().roles).filter(([id]) => id !== runnerRole);
 
   it("refuses an object edited by hand that breaks one of SDF's rules, in a dry run too", () => {
-    const p = project();
-    probe(p, "one", [restlet, view]);
-    probe(p, "mail", [suitelet, "@writes"]);
-    assert.equal(cli(p, ["deploy"]).status, 0);
+    const p = edited;
+    assert.equal(generated.status, 0, generated.all);
+    p.change((account) => Object.assign(account, untouched));
     const edit = (
       kind: string,
       from: RegExp | string,
@@ -517,10 +553,9 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
   });
 
   it("refuses a deployment that names an inactive role, once validation passed", () => {
-    const p = project();
-    probe(p, "one", [restlet, view]);
-    probe(p, "bare", [suitelet]);
-    assert.equal(cli(p, ["deploy"]).status, 0);
+    const p = edited;
+    assert.equal(generated.status, 0, generated.all);
+    p.change((account) => Object.assign(account, untouched));
     const roles = readdirSync(objects(p))
       .filter((name) => /^customrole_\w+_[0-9a-f]{8}\.xml$/.test(name))
       .map((name) => join(objects(p), name));
@@ -573,6 +608,10 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
 
     const cleaned = approved(p, "cleanup", "CLEANUP");
     assert.equal(cleaned.status, 0, cleaned.all);
+    // The switch-off deploy would put a deleted marker file back, so the count is what shows it stayed.
+    assert.deepEqual(answered(p), {
+      emptyScratch: { files: 0, folders: 0, records: 0 },
+    });
     assert.ok(exec(p).length >= 2);
     assert.ok(exec(p).every(([, role]) => !role.active));
     assert.equal(p.account().roles[runnerRole]?.active, true);

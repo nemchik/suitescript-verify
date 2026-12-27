@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after } from "node:test";
 import { pathToFileURL } from "node:url";
+import { scratchFolder } from "./fake-account.ts";
 import {
   type Account,
   accountId,
@@ -70,6 +71,8 @@ export interface Project {
   /** Every call the deployed scripts got, from the CLI or from each other, in the order they answered. */
   hops: () => Hop[];
   requests: () => { body: string; url: string }[];
+  /** The names of what is in the scratch area, in order: its marker file, and anything that is not a deployed file. */
+  scratch: () => string[];
   /** Types the token endpoint's, the runner's and SuiteQL's answers from now on. One left out comes from the sandbox. */
   script: (
     token?: Answer,
@@ -145,6 +148,13 @@ export function project(): Project {
     },
     hops: () => readHops(dir),
     requests: () => linesOf(logFile),
+    scratch: () =>
+      readAccount(dir)
+        .items.filter(
+          ({ folder, text }) => text === undefined || folder === scratchFolder,
+        )
+        .map(({ name }) => name)
+        .sort(),
     script: (token, restlet, suiteql) =>
       writeFileSync(scriptFile, JSON.stringify({ restlet, suiteql, token })),
   };

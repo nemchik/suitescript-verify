@@ -49,7 +49,7 @@ describe("cleanup's emptying action", () => {
       result.stdout,
       /3 record\(s\), 2 file\(s\) and 1 folder\(s\) deleted/,
     );
-    assert.deepEqual(p.account().items, []);
+    assert.deepEqual(p.scratch(), ["readme.txt"]);
     const sent = p.requests().filter((r) => !r.url.includes("/oauth2/"));
     assert.equal(sent.length, 1);
     assert.deepEqual(JSON.parse(sent[0]?.body ?? ""), { emptyScratch: true });

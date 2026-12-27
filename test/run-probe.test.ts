@@ -343,6 +343,20 @@ describe("deploy builds the runner from the probes", () => {
       );
     });
 
+    it("still retires a role after a deploy that failed in step 1", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      assert.equal(approved(p).status, 0);
+      write(p.dir, "verification/probes/one.js", probeSource(restlet));
+      const failed = approved(p, { FAKE_FAIL_CALL: "3" }, "VIEW");
+      assert.notEqual(failed.status, 0);
+      assert.equal(approved(p, {}, "VIEW").status, 0);
+      const [first, second] = lastTwo(p);
+      const inactive = /<isinactive>T<\/isinactive>/;
+      assert.doesNotMatch(first.objects.join(""), inactive);
+      assert.match(second.objects.join(""), inactive);
+    });
+
     /** The execution role ids in a call's objects that hold `permkey`. */
     const rolesHolding = (objects: string[], permkey: string) =>
       objects

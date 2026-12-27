@@ -4,7 +4,7 @@ Each heading is what you see: the message or the failure. Run `suitescript-verif
 
 ## `deploy` fails SDF validation on a role, the scratch record type or the RESTlet host
 
-Three generated-object rules, all enforced by SDF at 2026.2 and handled by the generator; a hand-edited object that breaks one fails the same way.
+Three generated-object rules, all enforced by SDF at 2026.2 and handled by the generator; an object edited by hand that breaks one fails the same way when you run `suitecloud project:deploy` yourself (`deploy` and `cleanup` write every object again).
 
 - **`The permkey field for the (permission) subrecord must not be customrecord_<id>_sc`, or `the customrecordtype does not reference the role`.** A role cannot take a custom record's key as a plain `permkey`. It writes a reference, `[customrecord_<id>_sc]`, and the record type lists every role that holds it (see [The scratch area](probes.md#the-scratch-area)).
 - **`The object reference '[customrole_a],[customrole_b]' uses an invalid format`.** A multi-role `audslctrole` (the RESTlet host's audience, when RESTlet probes use several sets) joins the references with `|`: `[customrole_a]|[customrole_b]`.

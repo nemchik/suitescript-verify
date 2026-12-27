@@ -30,7 +30,12 @@ import { init } from "./init.ts";
 import { scrub } from "./netsuite.ts";
 import { callRunner, knownIds, runProbe } from "./run.ts";
 import { readReport } from "./scratch.ts";
-import { buildSdfProject, recordAppliedRoles } from "./sdf.ts";
+import {
+  buildSdfProject,
+  type DeploySnapshot,
+  readDeploySnapshot,
+  recordAppliedRoles,
+} from "./sdf.ts";
 import { selfCheckStep } from "./selfcheck.ts";
 import { setup } from "./setup.ts";
 import {
@@ -143,13 +148,17 @@ async function initCommand(args: string[]): Promise<number> {
 
 function setupCommand(args: string[]): Promise<number> {
   return setup(process.cwd(), args, {
-    approval: (config) =>
-      deployApproval(config.probesDir, config.extraTags, config.runnerId),
-    configure: () => configure(args, true),
-    deploy: async (config) => {
-      prepareDeploy(config);
-      return deploySteps(config, true);
+    approval: (config) => {
+      const snapshot = readSnapshot(config);
+      return {
+        ...deployApproval(snapshot.probes, config.runnerId),
+        deploy: async () => {
+          prepareDeploy(config, snapshot);
+          return deploySteps(config, snapshot, true);
+        },
+      };
     },
+    configure: () => configure(args, true),
     doctor: () => doctor(args),
     setupCi: () => setupCi(args),
   });
@@ -160,28 +169,29 @@ const objectsDir = (config: Config) =>
   relative(process.cwd(), join(config.sdfDir, "src", "Objects")) || ".";
 
 /**
- * Generates the runner and its SDF project. A runner generated here under
- * another id may still be deployed (the SuiteCloud CLI cannot delete a script),
- * so say how to turn it off.
+ * Reads what a deploy or cleanup is generated from: call it once, before the
+ * person is asked. A runner generated here under another id may still be
+ * deployed (the SuiteCloud CLI cannot delete a script), so say how to turn it off.
  */
-function buildRunner(config: Config, deployed: boolean, rolesOnly = false) {
-  const built = buildSdfProject(config, { deployed, rolesOnly });
-  for (const { id, legacy } of built.replacedRunners) {
+function readSnapshot(config: Config) {
+  requireSandbox(config);
+  const snapshot = readDeploySnapshot(config);
+  for (const { id, legacy } of snapshot.replacedRunners) {
     console.warn(
       legacy
         ? `This folder held a suitescript-verify 1.x runner for the id "${id}" (customscript_${id}_runner), which may still be deployed in the sandbox. To turn it off, run cleanup --approved with suitescript-verify 1.x and ${runnerIdKey}=${id}, but first delete customrole_*.xml, customscript_*_rl.xml, customscript_*_sl.xml and customscript_*_rh.xml from ${objectsDir(config)}, or 1.x cannot build the folder. ${guideSection("setup", `Upgrading from 1.x`)}`
         : `This folder held a runner for the id "${id}", which may still be deployed in the sandbox. To turn it off, run cleanup with ${runnerIdKey}=${id}, then switch back.`,
     );
   }
-  return built;
+  return snapshot;
 }
 
 /** Generates the runner with its deployments on and says what a deploy uploads. Sends nothing. */
-function prepareDeploy(config: Config) {
-  requireSandbox(config);
-  const { files, restletHostSlugs, slugs, suiteletSlugs } = buildRunner(
+function prepareDeploy(config: Config, snapshot: DeploySnapshot) {
+  const { files, restletHostSlugs, slugs, suiteletSlugs } = buildSdfProject(
     config,
-    true,
+    snapshot,
+    { deployed: true },
   );
   console.log(`Probes in the runner: ${slugs.join(", ") || "(none)"}`);
   console.log(
@@ -195,11 +205,11 @@ function prepareDeploy(config: Config) {
 
 async function deploy(args: string[]): Promise<number> {
   const config = configure(args, true);
-  prepareDeploy(config);
+  const snapshot = readSnapshot(config);
+  prepareDeploy(config, snapshot);
   const approved = args.includes("--approved");
   const { included, table, word } = deployApproval(
-    config.probesDir,
-    config.extraTags,
+    snapshot.probes,
     config.runnerId,
   );
   console.log(`\n${table}`);
@@ -219,7 +229,7 @@ async function deploy(args: string[]): Promise<number> {
       }).`,
     );
   }
-  return deploySteps(config, approved);
+  return deploySteps(config, snapshot, approved);
 }
 
 /**
@@ -230,12 +240,16 @@ async function deploy(args: string[]): Promise<number> {
  */
 async function deployStep(
   config: Config,
+  snapshot: DeploySnapshot,
   approved: boolean,
   { label, rolesOnly }: { label: string; rolesOnly: boolean },
 ) {
   console.log(`
 Deploy ${label}`);
-  const { executionRoleIds } = buildRunner(config, true, rolesOnly);
+  const { executionRoleIds } = buildSdfProject(config, snapshot, {
+    deployed: true,
+    rolesOnly,
+  });
   const status = await runSuitecloud(config, [
     "project:deploy",
     ...(approved ? [] : ["--dryrun"]),
@@ -248,8 +262,12 @@ Deploy ${label}`);
 }
 
 /** The two SDF deploys behind `deploy`; a failure in step 1 stops before step 2. */
-async function deploySteps(config: Config, approved: boolean) {
-  const first = await deployStep(config, approved, {
+async function deploySteps(
+  config: Config,
+  snapshot: DeploySnapshot,
+  approved: boolean,
+) {
+  const first = await deployStep(config, snapshot, approved, {
     label: "step 1 of 2: the execution roles, active.",
     rolesOnly: true,
   });
@@ -259,7 +277,7 @@ async function deploySteps(config: Config, approved: boolean) {
     );
     return first;
   }
-  const second = await deployStep(config, approved, {
+  const second = await deployStep(config, snapshot, approved, {
     label: "step 2 of 2: the whole project.",
     rolesOnly: false,
   });
@@ -306,7 +324,7 @@ async function emptyScratch(config: Config) {
 
 async function cleanup(args: string[]): Promise<number> {
   const config = configure(args, true);
-  requireSandbox(config);
+  const snapshot = readSnapshot(config);
   const approved = args.includes("--approved");
   if (approved) {
     await confirmWrite(
@@ -335,7 +353,9 @@ async function cleanup(args: string[]): Promise<number> {
       );
     }
   }
-  const { executionRoleIds } = buildRunner(config, false);
+  const { executionRoleIds } = buildSdfProject(config, snapshot, {
+    deployed: false,
+  });
   const status = await runSuitecloud(config, [
     "project:deploy",
     ...(approved ? [] : ["--dryrun"]),

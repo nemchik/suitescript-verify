@@ -30,6 +30,8 @@ export interface Probe {
   permissions: ProbePermission[];
   scriptType: string;
   slug: string;
+  /** The probe file's text as it was read, which is what a deploy uploads. */
+  source: string;
   /** The seconds `run` waits for the probe: its `@timeout`, else the default. */
   timeoutSeconds: number;
   /** What is wrong with the probe's `@timeout` tag, if anything. */
@@ -273,6 +275,7 @@ export function parseProbe(
     imports: probeImports(source),
     scriptType,
     slug,
+    source,
     unknownTags,
     writes: tags("writes").length > 0,
   };

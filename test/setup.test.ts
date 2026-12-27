@@ -390,6 +390,28 @@ describe("setup", () => {
     assert.equal(localEnv(p), before);
   });
 
+  it("deploys the probes there were when it asked, not one added while it waits for the word", {
+    skip: !hasOpenssl ? "needs openssl" : needsJava,
+  }, () => {
+    const p = project();
+    const late = join(p.dir, "verification/probes/late.js");
+    const result = cli(p, ["setup"], {
+      ...fakeTerminal(firstRun),
+      FAKE_TERMINAL_WRITES: JSON.stringify({
+        [late]:
+          "/**\n * @NApiVersion 2.1\n * @scriptType Restlet\n * @writes\n */\ndefine([], () => ({ run() { return 1; } }));\n",
+      }),
+    });
+    assert.ok(existsSync(late), result.all);
+    assert.equal(p.commands().at(-1), "project:deploy");
+    const uploaded = filesUnder(join(p.dir, "verification/sdf/src"));
+    assert.ok(uploaded.some((file) => file.endsWith("restlet.js")));
+    assert.equal(
+      uploaded.some((file) => file.endsWith("late.js")),
+      false,
+    );
+  });
+
   it("asks for the highest level among the writing probes instead of DEPLOY, and deploys on it alone", {
     skip: !hasOpenssl ? "needs openssl" : needsJava,
   }, () => {

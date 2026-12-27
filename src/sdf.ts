@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -44,9 +45,21 @@ import {
 import { UsageError } from "./shared.ts";
 import { packageVersion } from "./version.ts";
 
-const templates = new URL("../templates/", import.meta.url);
-const template = (name: string) =>
-  readFileSync(new URL(name, templates), "utf8").replace(/\r\n/g, "\n");
+const templatesDir = new URL("../templates/", import.meta.url);
+/** The package's templates by name (`sdf/role.xml`), read once at startup: every step of a deploy is generated from the same ones. */
+const templates = new Map(
+  readdirSync(templatesDir, { encoding: "utf8", recursive: true })
+    .filter((name) => name.includes("."))
+    .map((name) => [
+      name.replaceAll("\\", "/"),
+      readFileSync(new URL(name, templatesDir), "utf8").replace(/\r\n/g, "\n"),
+    ]),
+);
+const template = (name: string) => {
+  const text = templates.get(name);
+  if (text === undefined) throw new Error(`No template ${name}`);
+  return text;
+};
 
 const q = (value: string) => JSON.stringify(value);
 
@@ -279,7 +292,7 @@ const BUILD = "%%BUILD%%";
  */
 function generateScripts(
   probes: Probe[],
-  { probesDir, runnerId }: Pick<Config, "probesDir" | "runnerId">,
+  runnerId: string,
   { slotOf, slots }: ReturnType<typeof planSlots>,
 ): {
   build: string;
@@ -350,8 +363,8 @@ function generateScripts(
     .update(restletHostScript)
     .update(scratch)
     .update(shared);
-  for (const { slug } of probes) {
-    hash.update(`\0${slug}\0${read(join(probesDir, `${slug}.js`))}`);
+  for (const { slug, source } of probes) {
+    hash.update(`\0${slug}\0${source}`);
   }
   const build = hash.digest("hex").slice(0, 12);
   return {
@@ -373,7 +386,7 @@ export function buildFingerprint({
   const probes = listProbes(probesDir, extraTags).filter(isRunnable);
   return generateScripts(
     probes,
-    { probesDir, runnerId },
+    runnerId,
     planSlots(runnerId, slotProbes(probes)),
   ).build;
 }
@@ -458,22 +471,14 @@ const restletHostObject = (
     );
 };
 
-/** The generated `Objects` files that match `pattern`, with their paths. */
-const objectFiles = (objects: string, pattern: RegExp) =>
-  readdirSync(objects)
-    .filter((file) => pattern.test(file))
-    .map((file) => ({ file, path: join(objects, file) }));
-
-/** Removes the objects of every other runner id, and of 1.x (`_runner`): they are not deployed again. Returns each runner removed, since it may still be deployed in the sandbox. */
-function removeOtherRunners(objects: string, runnerId: string) {
+/** The runners of another runner id, or of 1.x (`_runner`), whose objects the generated folder holds: they are not deployed again, but each may still be deployed in the sandbox. */
+function otherRunners(objects: string, runnerId: string) {
   const replaced: { id: string; legacy: boolean }[] = [];
-  for (const file of readdirSync(objects)) {
+  for (const file of existsSync(objects) ? readdirSync(objects) : []) {
     const runner = runnerOfObjectFile(file);
-    if (runner === undefined || !(runner.legacy || runner.id !== runnerId)) {
-      continue;
-    }
-    rmSync(join(objects, file));
     if (
+      runner !== undefined &&
+      (runner.legacy || runner.id !== runnerId) &&
       !replaced.some((r) => r.id === runner.id && r.legacy === runner.legacy)
     ) {
       replaced.push(runner);
@@ -482,22 +487,10 @@ function removeOtherRunners(objects: string, runnerId: string) {
   return replaced;
 }
 
-/** Removes the scratch record type of another runner id: it is not deployed again. */
-function removeOtherScratchRecords(objects: string, runnerId: string) {
-  for (const { file, path } of objectFiles(objects, /^customrecord_.*\.xml$/)) {
-    if (
-      file !== `${scratchRecordId(runnerId)}.xml` &&
-      read(path).includes("<recordname>ssv scratch ")
-    ) {
-      rmSync(path);
-    }
-  }
-}
-
 /**
  * An execution role no slot uses, written again: inactive, and without its
  * scratch permission (see `withoutScratch`). Its permissions are read back from
- * the object on disk, and the object is generated again from them.
+ * the object an earlier build wrote (`xml`), and it is generated again from them.
  */
 const retiredRoleObject = (id: string, xml: string, runnerId: string) =>
   executionRoleObject(
@@ -569,71 +562,87 @@ export function recordAppliedRoles(sdfDir: string, ids: Iterable<string>) {
   writeAppliedRoles(sdfDir, [...(known === "missing" ? [] : known), ...ids]);
 }
 
-/** The role objects in `Objects` other than the runner's: each one's id, path, XML and whether it is an execution role. */
-const roleObjects = (objects: string, roleId: string) =>
-  objectFiles(objects, /^customrole_.*\.xml$/)
-    .filter(({ file }) => file !== `${roleId}.xml`)
-    .map(({ file, path }) => {
-      const xml = read(path);
-      return {
-        execution: xml.includes(`<name>${executionRoleNamePrefix}`),
-        id: file.replace(/\.xml$/, ""),
-        path,
-        xml,
-      };
-    });
-
-/**
- * The execution roles known to be in the account. A folder with no record yet
- * was generated by a version that kept none: every execution role object in it
- * is taken as applied, the record is started from them, and from then on only
- * a successful approved deploy or cleanup adds to it.
- */
-function appliedRoles(sdfDir: string, objects: string, roleId: string) {
-  const known = readAppliedRoles(sdfDir);
-  if (known instanceof Set) return known;
-  const ids = roleObjects(objects, roleId)
-    .filter(({ execution }) => execution)
-    .map(({ id }) => id);
-  if (known === "missing") writeAppliedRoles(sdfDir, ids);
-  return new Set(ids);
-}
-
-/**
- * Removes a role object that is not an execution role (and not the runner's),
- * and writes an execution role no slot uses again inactive, since SDF can
- * neither delete a role nor take permissions off it. One no slot uses that
- * never reached the account (`applied` lacks it: a dry run or a failed deploy
- * wrote it) is removed instead, since retiring it would create it.
- */
-function retireExecutionRoles(
-  objects: string,
-  roleId: string,
-  runnerId: string,
-  current: Map<string, ExecutionRole>,
-  applied: Set<string>,
-) {
-  for (const { execution, id, path, xml } of roleObjects(objects, roleId)) {
-    if (!execution || (!current.has(id) && !applied.has(id))) {
-      rmSync(path);
-    } else if (!current.has(id)) {
-      writeFileSync(path, retiredRoleObject(id, xml, runnerId));
-    }
-  }
-}
-
-/** Where the roles-only step sets retired role objects aside, outside the SDF project, so the whole project finds them again. */
+/** Where a build keeps the applied and current role objects, outside the SDF project, until the whole project is written: a later deploy finds them again if a build is interrupted or step 2 never runs. */
 const stashDir = (sdfDir: string) => join(sdfDir, "retired-roles");
 
-/** Puts back the retired role objects a roles-only step set aside. */
-function restoreStashedRoles(sdfDir: string, objects: string) {
-  const stash = stashDir(sdfDir);
-  if (!existsSync(stash)) return;
-  for (const file of readdirSync(stash)) {
-    renameSync(join(stash, file), join(objects, file));
-  }
-  rmSync(stash, { force: true, recursive: true });
+/** The execution role objects the generated folder holds, the ones an unfinished deploy left in the stash included: each id with its XML. */
+const executionRoleObjects = (sdfDir: string, roleId: string) =>
+  new Map(
+    [join(sdfDir, "src", "Objects"), stashDir(sdfDir)].flatMap((dir) =>
+      (existsSync(dir) ? readdirSync(dir) : [])
+        .filter(
+          (file) =>
+            /^customrole_.*\.xml$/.test(file) && file !== `${roleId}.xml`,
+        )
+        .map((file): [string, string] => [
+          file.replace(/\.xml$/, ""),
+          read(join(dir, file)),
+        ])
+        .filter(([, xml]) => xml.includes(`<name>${executionRoleNamePrefix}`)),
+    ),
+  );
+
+/**
+ * The execution roles in the generated folder that are known to be in the
+ * account. One that never reached it (a dry run or a failed deploy wrote it) is
+ * left out, since retiring it would create it. A folder with no record yet was
+ * generated by a version that kept none: every execution role object in it is
+ * taken as applied, the first build starts the record from them, and from then
+ * on only a successful approved deploy or cleanup adds to it.
+ */
+function appliedRoleObjects(sdfDir: string, roleId: string) {
+  const known = readAppliedRoles(sdfDir);
+  const roles = executionRoleObjects(sdfDir, roleId);
+  return known instanceof Set
+    ? new Map([...roles].filter(([id]) => known.has(id)))
+    : roles;
 }
+
+/**
+ * Deletes a folder and everything in it, a link without touching what it points
+ * to. A folder that cannot be deleted once it is empty stays: Windows refuses
+ * while a process has it as its working directory, and it uploads nothing.
+ */
+function removeFolder(path: string) {
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+    rmSync(path, { force: true, recursive: true });
+    return;
+  }
+  for (const name of readdirSync(path)) removeFolder(join(path, name));
+  try {
+    rmdirSync(path);
+  } catch {
+    // Left empty.
+  }
+}
+
+/** Everything the SDF project of a deploy or cleanup is generated from, read once. */
+export interface DeploySnapshot {
+  /** The applied execution roles' objects, by role id: one no slot uses any more is retired. */
+  appliedRoles: Map<string, string>;
+  probes: Probe[];
+  replacedRunners: { id: string; legacy: boolean }[];
+}
+
+/**
+ * Reads what a deploy or cleanup is generated from. Read it before the person
+ * is asked, and generate every step from it: a file that changes after that is
+ * then in neither what they approved nor what is uploaded.
+ */
+export const readDeploySnapshot = ({
+  extraTags,
+  probesDir,
+  roleId,
+  runnerId,
+  sdfDir,
+}: Pick<
+  Config,
+  "extraTags" | "probesDir" | "roleId" | "runnerId" | "sdfDir"
+>): DeploySnapshot => ({
+  appliedRoles: appliedRoleObjects(sdfDir, roleId),
+  probes: listProbes(probesDir, extraTags),
+  replacedRunners: otherRunners(join(sdfDir, "src", "Objects"), runnerId),
+});
 
 /** The files every SDF project of the runner has: package, config, manifest and the runner's role object. */
 function writeProjectBasics(sdfDir: string, roleId: string, runnerId: string) {
@@ -655,9 +664,8 @@ function writeProjectBasics(sdfDir: string, roleId: string, runnerId: string) {
  * runner's role and the current execution roles, active and without the
  * scratch permission. Nothing in it names anything else, so no order inside
  * it matters, and the second deploy (the whole project) then finds every role
- * the record type names already active. Retired roles are set aside (see
- * `restoreStashedRoles`), and the scripts, the record type and the File
- * Cabinet are left out.
+ * the record type names already active. Retired roles, the scripts, the record
+ * type and the File Cabinet are left out.
  */
 function writeRolesOnlyProject(
   sdfDir: string,
@@ -667,17 +675,6 @@ function writeRolesOnlyProject(
 ) {
   const src = join(sdfDir, "src");
   const objects = join(src, "Objects");
-  const keep = new Set([roleId, ...current.keys()].map((id) => `${id}.xml`));
-  for (const { file, path } of objectFiles(objects, /\.xml$/)) {
-    if (keep.has(file)) continue;
-    if (/^customrole_/.test(file)) {
-      mkdirSync(stashDir(sdfDir), { recursive: true });
-      renameSync(path, join(stashDir(sdfDir), file));
-    } else {
-      rmSync(path);
-    }
-  }
-  rmSync(join(src, "FileCabinet"), { force: true, recursive: true });
   writeProjectBasics(sdfDir, roleId, runnerId);
   for (const role of current.values()) {
     writeFileSync(
@@ -724,18 +721,15 @@ function writeSdfObjects(
       ),
     );
   }
-  const recordFile = join(objects, `${scratchRecordId(runnerId)}.xml`);
+  // Cleanup leaves the record type out: a record type naming a role that cleanup writes inactive would fail.
   if (deployed) {
     writeFileSync(
-      recordFile,
+      join(objects, `${scratchRecordId(runnerId)}.xml`),
       scratchRecordObject(
         runnerId,
         scratchRecordRoleIds(current.values(), runnerId),
       ),
     );
-  } else {
-    // Cleanup leaves the record type out: a record type naming a role that cleanup writes inactive would fail.
-    rmSync(recordFile, { force: true });
   }
   writeFileSync(
     join(src, "deploy.xml"),
@@ -759,11 +753,11 @@ function writeSdfObjects(
 function writeFileCabinet(
   folder: string,
   probes: Probe[],
-  config: Pick<Config, "probesDir" | "runnerId">,
+  runnerId: string,
   plan: ReturnType<typeof planSlots>,
 ): string[] {
-  const { restletHost, runner, suitelet } = hostNames(config.runnerId);
-  const scripts = generateScripts(probes, config, plan);
+  const { restletHost, runner, suitelet } = hostNames(runnerId);
+  const scripts = generateScripts(probes, runnerId, plan);
   const files: string[] = [
     runner.file,
     suitelet.file,
@@ -781,11 +775,8 @@ function writeFileCabinet(
     join(folder, scratchFolderName, scratchMarkerFile),
     "suitescript-verify's scratch folder: writing probes keep what they create here, and the host deletes it. Do not keep anything here.",
   );
-  for (const { slug } of probes) {
-    writeFileSync(
-      join(folder, "probes", `${slug}.js`),
-      read(join(config.probesDir, `${slug}.js`)),
-    );
+  for (const { slug, source } of probes) {
+    writeFileSync(join(folder, "probes", `${slug}.js`), source);
     files.push(`probes/${slug}.js`);
   }
   return files;
@@ -793,38 +784,29 @@ function writeFileCabinet(
 
 /**
  * Writes the generated runner, the probe copies and the SDF project files into
- * the SDF folder. RESTlet probes go in the runner and Suitelet probes in the
+ * the SDF folder, from the snapshot alone. `Objects` and `FileCabinet`, the two
+ * folders `deploy.xml` names, are deleted first, so nothing left or put there by
+ * anyone else is deployed. RESTlet probes go in the runner and Suitelet probes in the
  * Suitelet host beside it, which is generated even with no Suitelet probes. With
  * `deployed: false` the runner's and every slot's deployment are switched off
- * (cleanup). A runner generated here under another id, or by 1.x (`_runner`)
- * under any id, is removed so it is not deployed again; `replacedRunners` names
- * them, since each may still be deployed in the sandbox. The runner's role is
- * written too, the same in deploy and cleanup (cleanup leaves it alone); a role
- * object written here under another id is removed so it is not deployed again.
- * Each current execution role is written active. One left in the folder by an
- * earlier deploy that no slot uses is written again inactive, since SDF can
- * neither delete a role nor take permissions off it, but only if the record of
- * applied roles holds it (see `recordAppliedRoles`); otherwise it is removed.
+ * (cleanup). The runner's role is written too, the same in deploy and cleanup
+ * (cleanup leaves it alone). Each current execution role is written active, or inactive by cleanup. An
+ * applied one that no slot uses is written again inactive, since SDF can
+ * neither delete a role nor take permissions off it.
  */
 export function buildSdfProject(
-  {
-    extraTags,
-    probesDir,
-    roleId,
-    runnerId,
-    sdfDir,
-  }: Pick<Config, "extraTags" | "probesDir" | "roleId" | "runnerId" | "sdfDir">,
+  { roleId, runnerId, sdfDir }: Pick<Config, "roleId" | "runnerId" | "sdfDir">,
+  snapshot: DeploySnapshot,
   { deployed, rolesOnly = false }: { deployed: boolean; rolesOnly?: boolean },
 ): {
   /** The current execution roles' ids: what a successful real deploy or cleanup of this project applies. */
   executionRoleIds: string[];
   files: string[];
-  replacedRunners: { id: string; legacy: boolean }[];
   slugs: string[];
   restletHostSlugs: string[];
   suiteletSlugs: string[];
 } {
-  const probes = listProbes(probesDir, extraTags).filter(isRunnable);
+  const probes = snapshot.probes.filter(isRunnable);
   const bad = probes.filter((probe) => tagProblems(probe).length > 0);
   if (bad.length > 0) {
     throw new UsageError(
@@ -845,24 +827,34 @@ export function buildSdfProject(
     "SuiteScripts",
     hostNames(runnerId).runner.folder,
   );
-  rmSync(join(src, "FileCabinet"), { force: true, recursive: true });
-  mkdirSync(join(folder, "probes"), { recursive: true });
+  const stash = stashDir(sdfDir);
+  const retired = [...snapshot.appliedRoles]
+    .filter(([id]) => !current.has(id))
+    .map(([id, xml]) => ({
+      file: `${id}.xml`,
+      xml: retiredRoleObject(id, xml, runnerId),
+    }));
+  mkdirSync(stash, { recursive: true });
+  if (!existsSync(appliedRolesFile(sdfDir))) {
+    writeAppliedRoles(sdfDir, snapshot.appliedRoles.keys());
+  }
+  // The current roles too: step 1 may have just applied them, after the snapshot was read.
+  for (const [id, role] of current) {
+    writeFileSync(
+      join(stash, `${id}.xml`),
+      executionRoleObject(role, runnerId, false),
+    );
+  }
+  for (const [id, xml] of snapshot.appliedRoles) {
+    writeFileSync(join(stash, `${id}.xml`), xml);
+  }
+  removeFolder(objects);
+  removeFolder(join(src, "FileCabinet"));
   mkdirSync(objects, { recursive: true });
-  restoreStashedRoles(sdfDir, objects);
-  const replacedRunners = removeOtherRunners(objects, runnerId);
-  removeOtherScratchRecords(objects, runnerId);
-  retireExecutionRoles(
-    objects,
-    roleId,
-    runnerId,
-    current,
-    appliedRoles(sdfDir, objects, roleId),
-  );
   const byHost = probesByHost(probes);
   const facts = {
     executionRoleIds: [...current.keys()],
     files: [] as string[],
-    replacedRunners,
     restletHostSlugs: byHost["restlet-host"].map((probe) => probe.slug),
     slugs: byHost.runner.map((probe) => probe.slug),
     suiteletSlugs: byHost.suitelet.map((probe) => probe.slug),
@@ -872,6 +864,9 @@ export function buildSdfProject(
     return facts;
   }
   writeSdfObjects(sdfDir, roleId, runnerId, plan, current, deployed);
-  facts.files = writeFileCabinet(folder, probes, { probesDir, runnerId }, plan);
+  for (const { file, xml } of retired) writeFileSync(join(objects, file), xml);
+  removeFolder(stash);
+  mkdirSync(join(folder, "probes"), { recursive: true });
+  facts.files = writeFileCabinet(folder, probes, runnerId, plan);
   return facts;
 }

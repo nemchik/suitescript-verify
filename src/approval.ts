@@ -2,7 +2,6 @@ import {
   aboveView,
   isRunnable,
   isWriting,
-  listProbes,
   type Probe,
   permissionLevels,
 } from "./probes.ts";
@@ -134,12 +133,7 @@ export function formatWritingTable(probes: Probe[], runnerId: string): string {
 }
 
 /** What a deploy's approval is for: the table, the word to type and what it covers. */
-export function deployApproval(
-  dir: string,
-  extraTags: readonly string[],
-  runnerId: string,
-) {
-  const probes = listProbes(dir, extraTags);
+export function deployApproval(probes: Probe[], runnerId: string) {
   const word = approvalWord(probes);
   return {
     included: writingProbes(probes).length > 0,

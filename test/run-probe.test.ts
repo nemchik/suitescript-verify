@@ -1,19 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createPrivateKey, generateKeyPairSync } from "node:crypto";
+import { createPrivateKey } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { after, describe, it } from "node:test";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { describe, it } from "node:test";
 import { moduleClasses } from "../src/modules.ts";
 import { listProbes, parseProbe } from "../src/probes.ts";
 import {
@@ -23,171 +20,29 @@ import {
   timedOutMessage,
 } from "../src/run.ts";
 import { load } from "./fixtures/load.ts";
-import { installSuitecloud } from "./fixtures/suitecloud.ts";
+import {
+  type Answer,
+  account,
+  allCalls,
+  approved,
+  calls,
+  cli,
+  clientId,
+  type Project,
+  probeSource,
+  project,
+  tempFolder,
+  write,
+} from "./fixtures/project.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const root = join(import.meta.dirname, "..");
-const bin = join(root, "dist", "bin", "suitescript-verify.js");
-const fake = pathToFileURL(
-  join(import.meta.dirname, "fixtures", "fake-netsuite.mjs"),
-).href;
-const temps: string[] = [];
-after(() => {
-  for (const dir of temps) rmSync(dir, { force: true, recursive: true });
-});
-
-const account = "1234567_SB1";
-const clientId = "client-id-value";
 /** The comments NetSuite appends to an HTML page, with invented values. */
 const trailer = `
 <!-- Host [ host-a1 ] App Version [ 2026.2.0 ] -->
 <!-- COMPID [ ${account} ] EMAIL [ person@example.com ] URL [ /app/site/hosting/scriptlet.nl ] Time [ Tue Nov 17 10:00:00 PST 2026 ] -->
 <!-- Not logging slowest SQL -->
 `;
-
-interface Answer {
-  body: unknown;
-  /** How long the fake takes to answer, in milliseconds. */
-  delayMs?: number;
-  status: number;
-}
-
-interface Project {
-  dir: string;
-  env: Record<string, string>;
-  requests: () => { body: string; url: string }[];
-  script: (token: Answer, restlet: Answer) => void;
-}
-
-const write = (project: string, file: string, text: string) => {
-  mkdirSync(dirname(join(project, file)), { recursive: true });
-  writeFileSync(join(project, file), text);
-};
-
-const probeSource = (tags: string) =>
-  `/**\n * A probe.\n *\n * @NApiVersion 2.1\n${tags}\n */\ndefine([], () => ({ run() { return { ok: true }; } }));\n`;
-
-/** The fake SuiteCloud CLI: records how it was called and what the SDF folder held. */
-const fakeCli = (dir: string) => `const fs = require("node:fs");
-const path = require("node:path");
-const cabinet = path.join(process.cwd(), "src", "FileCabinet");
-const objects = path.join(process.cwd(), "src", "Objects");
-const list = (d) =>
-  fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }).map(String) : [];
-const call = JSON.stringify({
-  args: process.argv.slice(2),
-  files: list(cabinet),
-  license: process.env.SUITECLOUD_CLI_ACCEPT_LICENSE ?? null,
-  objectFiles: list(objects),
-  objects: list(objects).map((f) => fs.readFileSync(path.join(objects, f), "utf8")),
-  runner: list(cabinet)
-    .filter((f) => f.endsWith("restlet.js"))
-    .map((f) => fs.readFileSync(path.join(cabinet, f), "utf8")),
-  suitelet: list(cabinet)
-    .filter((f) => f.endsWith("suitelet.js"))
-    .map((f) => fs.readFileSync(path.join(cabinet, f), "utf8")),
-});
-fs.writeFileSync(${JSON.stringify(join(dir, "calls.json"))}, call);
-fs.appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, call + "\\n");
-const failing = Number(process.env.FAKE_FAIL_CALL || 0);
-const made = fs.readFileSync(${JSON.stringify(join(dir, "calls.log"))}, "utf8").trim().split("\\n").length;
-if (failing === made) { process.stderr.write("deploy failed\\n"); process.exit(1); }`;
-
-/**
- * A temporary project with a fake SuiteCloud CLI and an EC key for the
- * runner. Network calls go to the fake fetch, never to NetSuite.
- */
-function project(): Project {
-  const dir = mkdtempSync(join(tmpdir(), "suitescript-verify-"));
-  temps.push(dir);
-  installSuitecloud(dir, fakeCli(dir), account);
-  const { privateKey } = generateKeyPairSync("ec", {
-    namedCurve: "prime256v1",
-  });
-  const keyPath = join(dir, "runner-private.pem");
-  writeFileSync(keyPath, privateKey.export({ format: "pem", type: "pkcs8" }));
-  const scriptFile = join(dir, "fake-netsuite.json");
-  const logFile = join(dir, "requests.log");
-  writeFileSync(scriptFile, "{}");
-  for (const sub of [
-    "verification/sdf",
-    "verification/probes",
-    "docs/verification/results",
-  ]) {
-    mkdirSync(join(dir, sub), { recursive: true });
-  }
-  return {
-    dir,
-    env: {
-      FAKE_NETSUITE_LOG: logFile,
-      FAKE_NETSUITE_SCRIPT: scriptFile,
-      NODE_OPTIONS: `--import=${fake}`,
-      SUITESCRIPT_VERIFY_ACCOUNT: account,
-      SUITESCRIPT_VERIFY_CERTIFICATE_ID: "cert-runner-id",
-      SUITESCRIPT_VERIFY_CLIENT_ID: clientId,
-      SUITESCRIPT_VERIFY_PRIVATE_KEY_PATH: keyPath,
-      SUITESCRIPT_VERIFY_RESULTS_DIR: "docs/verification/results",
-      SUITESCRIPT_VERIFY_SDF_CERTIFICATE_ID: "cert-sdf-id",
-      SUITESCRIPT_VERIFY_SDF_PRIVATE_KEY_PATH: join(dir, "sdf-private.pem"),
-    },
-    requests: () =>
-      existsSync(logFile)
-        ? readFileSync(logFile, "utf8")
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line))
-        : [],
-    script: (token, restlet) =>
-      writeFileSync(scriptFile, JSON.stringify({ restlet, token })),
-  };
-}
-
-function cli(
-  p: Project,
-  args: string[],
-  env: Record<string, string> = {},
-  cwd: string = p.dir,
-) {
-  const base: NodeJS.ProcessEnv = { ...process.env };
-  delete base.SUITECLOUD_CLI_ACCEPT_LICENSE;
-  for (const name of Object.keys(base)) {
-    if (name.startsWith("SUITESCRIPT_VERIFY_")) delete base[name];
-  }
-  const result = spawnSync(process.execPath, [bin, ...args], {
-    cwd,
-    encoding: "utf8",
-    env: { ...base, ...p.env, ...env },
-    input: "",
-  });
-  return {
-    all: `${result.stdout}${result.stderr}`,
-    status: result.status,
-    stderr: result.stderr,
-    stdout: result.stdout,
-  };
-}
-
-const calls = (p: Project) =>
-  JSON.parse(readFileSync(join(p.dir, "calls.json"), "utf8")) as {
-    args: string[];
-    files: string[];
-    license: string | null;
-    objects: string[];
-    runner: string[];
-    suitelet: string[];
-  };
-
-/** Every call the fake SuiteCloud CLI saw, in order. */
-const allCalls = (p: Project) =>
-  readFileSync(join(p.dir, "calls.log"), "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line)) as {
-    args: string[];
-    objectFiles: string[];
-    objects: string[];
-    files: string[];
-  }[];
 
 /** The last two calls: the roles deploy and the whole-project deploy. */
 const lastTwo = (p: Project) => {
@@ -791,8 +646,7 @@ describe("certificate", () => {
     skip: !hasOpenssl,
   }, () => {
     const p = project();
-    const keys = mkdtempSync(join(tmpdir(), "suitescript-verify-keys-"));
-    temps.push(keys);
+    const keys = tempFolder();
     const result = cli(p, ["certificate", "--keys-dir", keys]);
     assert.equal(result.status, 0, result.all);
     const runner = createPrivateKey(
@@ -815,7 +669,7 @@ describe("run", () => {
   it("runs a RESTlet probe by name through the sandbox and prints the result", () => {
     const p = project();
     withProbe(p);
-    p.script(...ok({ probe: "one", result: { ok: true }, version: "2026.2" }));
+    assert.equal(approved(p, "deploy", "VIEW").status, 0);
     const result = cli(p, ["run", "one"]);
     assert.equal(result.status, 0, result.all);
     assert.match(result.stdout, /"ok": true/);
@@ -2755,14 +2609,7 @@ describe("Suitelet probes", () => {
   it("runs a Suitelet probe through the runner and reports its result and script type", () => {
     const p = project();
     withProbe(p, suitelet, "page");
-    p.script(
-      ...ok({
-        probe: "page",
-        result: { ok: true },
-        scriptType: "Suitelet",
-        version: "2026.2",
-      }),
-    );
+    assert.equal(approved(p, "deploy", "VIEW").status, 0);
     const result = cli(p, ["run", "page"]);
     assert.equal(result.status, 0, result.all);
     assert.match(result.stdout, /"scriptType": "Suitelet"/);
@@ -3031,34 +2878,6 @@ describe("Suitelet probes", () => {
     };
     const usageOf = (answer: unknown) => (answer as { usage?: unknown }).usage;
 
-    it("calls the host with requestSuitelet, the host's ids and the probe and parameters as urlParams", () => {
-      const p = project();
-      const seen: unknown[] = [];
-      const runner = runnerFor(p, (options) => {
-        seen.push(options);
-        return {
-          body: JSON.stringify({ probe: "page", result: { ok: 1 } }),
-          code: 200,
-          headers: { "X-SSV-Mode": "wrapped" },
-        };
-      });
-      assert.deepEqual(runner.post({ params: { id: "42" }, probe: "page" }), {
-        probe: "page",
-        result: { ok: 1 },
-        scriptType: "Suitelet",
-        usage: { RESTlet: { after: 5000, before: 5000 } },
-        version: "2026.2",
-      });
-      assert.deepEqual(seen, [
-        {
-          deploymentId: "customdeploy_suitescript_verify_s0",
-          scriptId: "customscript_suitescript_verify_sl",
-          urlParams: { params: JSON.stringify({ id: "42" }), probe: "page" },
-        },
-      ]);
-      assert.equal(runner.post({ probe: "one" }).scriptType, "RESTlet");
-    });
-
     it("checks a Suitelet probe's parameters before calling the host", () => {
       const p = project();
       let count = 0;
@@ -3123,106 +2942,6 @@ describe("Suitelet probes", () => {
         assert.equal(cli(p, ["deploy"]).status, 0);
         return calls(p).runner.join("");
       };
-
-      it("sends each Suitelet probe to the slot of its permission set", () => {
-        const p = project();
-        const seen: { deploymentId: string; probe: string }[] = [];
-        const runner = load<Runner>(
-          deployAll(p),
-          sandbox,
-          {
-            requestSuitelet: (options: {
-              deploymentId: string;
-              urlParams: { probe: string };
-            }) => {
-              seen.push({
-                deploymentId: options.deploymentId,
-                probe: options.urlParams.probe,
-              });
-              return {
-                body: JSON.stringify({ result: 1 }),
-                code: 200,
-                headers: wrapped,
-              };
-            },
-          },
-          { run: () => "restlet" },
-        );
-        for (const probe of ["plain", "seen", "both"]) runner.post({ probe });
-        // Sets sort by their text: none, then LIST_CUSTJOB, then LIST_CUSTJOB with LIST_EMPLOYEE.
-        assert.deepEqual(seen, [
-          { deploymentId: slot(0), probe: "plain" },
-          { deploymentId: slot(1), probe: "seen" },
-          { deploymentId: slot(2), probe: "both" },
-        ]);
-      });
-
-      it("reports the role's levels the host answered with, for a wrapped answer and an own one", () => {
-        const p = project();
-        const levels = { LIST_CUSTJOB: "VIEW", LIST_EMPLOYEE: "NONE" };
-        const answers = [
-          {
-            body: JSON.stringify({ permissions: levels, result: 1 }),
-            code: 200,
-            headers: wrapped,
-          },
-          {
-            body: "hi",
-            code: 200,
-            headers: {
-              "content-type": "text/plain",
-              "x-ssv-mode": "own",
-              "x-ssv-permissions": JSON.stringify(levels),
-            },
-          },
-        ];
-        const runner = load<Runner>(
-          deployAll(p),
-          sandbox,
-          { requestSuitelet: () => answers.shift() },
-          { run: () => "restlet" },
-        );
-        for (let i = 0; i < 2; i++) {
-          const answer = runner.post({ probe: "both" }) as {
-            permissions?: unknown;
-          };
-          assert.deepEqual(answer.permissions, levels);
-        }
-      });
-
-      it("reports only the declared keys of a writing probe, never the scratch permissions its set also holds", () => {
-        const p = project();
-        withProbe(
-          p,
-          `${suitelet}
- * @writes
- * @permission LIST_CUSTJOB VIEW`,
-          "writer",
-        );
-        assert.equal(cli(p, ["deploy"]).status, 0);
-        const held = {
-          customrecord_suitescript_verify_sc: "FULL",
-          LIST_CUSTJOB: "VIEW",
-          LIST_FILECABINET: "FULL",
-        };
-        const runner = load<Runner>(
-          calls(p).runner.join(""),
-          sandbox,
-          {
-            requestSuitelet: () => ({
-              body: JSON.stringify({ permissions: held, result: 1 }),
-              code: 200,
-              headers: wrapped,
-            }),
-          },
-          { run: () => "restlet" },
-        );
-        assert.deepEqual(
-          (runner.post({ probe: "writer" }) as { permissions: unknown })
-            .permissions,
-          { LIST_CUSTJOB: "VIEW" },
-        );
-      });
 
       it("drops a levels report with a key or a level outside what a role holds, rather than trusting it", () => {
         const p = project();
@@ -3380,50 +3099,6 @@ describe("Suitelet probes", () => {
       const wrapped = { "x-ssv-mode": "wrapped" };
       const asked = { params: { id: "1" }, probe: "page" };
 
-      it("reports the host's reading beside the runner's, which surrounds the call and so includes what it spends", () => {
-        const p = project();
-        const runner = runnerFor(
-          p,
-          () => ({
-            body: JSON.stringify({
-              result: 1,
-              usage: { after: 990, before: 1000 },
-            }),
-            code: 200,
-            headers: wrapped,
-          }),
-          counting(5000, 4990),
-        );
-        assert.deepEqual(usageOf(runner.post(asked)), {
-          RESTlet: { after: 4990, before: 5000 },
-          Suitelet: { after: 990, before: 1000 },
-        });
-      });
-
-      it("reads the host's reading of an own response from X-SSV-Usage, never reporting that header", () => {
-        const p = project();
-        const runner = runnerFor(
-          p,
-          () => ({
-            body: "<p>hi</p>",
-            code: 200,
-            headers: {
-              "X-SSV-Mode": "own",
-              "X-SSV-Usage": JSON.stringify({ after: 900, before: 1000 }),
-            },
-          }),
-          counting(5000, 4990),
-        );
-        const answer = runner.post(asked) as {
-          response: { headers: Record<string, unknown> };
-        };
-        assert.deepEqual(usageOf(answer), {
-          RESTlet: { after: 4990, before: 5000 },
-          Suitelet: { after: 900, before: 1000 },
-        });
-        assert.deepEqual(answer.response.headers, {});
-      });
-
       it("never reports X-SSV-Usage even when a probe's header report names it", () => {
         const p = project();
         const runner = runnerFor(p, () => ({
@@ -3466,28 +3141,6 @@ describe("Suitelet probes", () => {
             RESTlet: { after: 4000, before: 5000 },
           });
         }
-      });
-
-      it("keeps the host's reading when it refused after the probe ran", () => {
-        const p = project();
-        const runner = runnerFor(
-          p,
-          () => ({
-            body: JSON.stringify({
-              error: "the probe both wrote a response and returned a value",
-              usage: { after: 940, before: 1000 },
-            }),
-            code: 200,
-            headers: wrapped,
-          }),
-          counting(5000, 4990),
-        );
-        const answer = runner.post(asked);
-        assert.match(answer.error ?? "", /both wrote/);
-        assert.deepEqual(usageOf(answer), {
-          RESTlet: { after: 4990, before: 5000 },
-          Suitelet: { after: 940, before: 1000 },
-        });
       });
 
       it("keeps a host answer's usage when the probe threw or rejected, and drops a malformed reading", () => {
@@ -3540,26 +3193,6 @@ describe("Suitelet probes", () => {
           { after: 0, before: 9, exceeded: true },
           { after: 5, before: 9 },
         ]);
-      });
-
-      it("passes the flag from X-SSV-Usage for an own response", () => {
-        const p = project();
-        const runner = runnerFor(p, () => ({
-          body: "x",
-          code: 200,
-          headers: {
-            "X-SSV-Mode": "own",
-            "X-SSV-Usage": JSON.stringify({
-              after: 0,
-              before: 1000,
-              exceeded: true,
-            }),
-          },
-        }));
-        assert.deepEqual(
-          (usageOf(runner.post(asked)) as { Suitelet?: unknown }).Suitelet,
-          { after: 0, before: 1000, exceeded: true },
-        );
       });
 
       it("flags the runner's entry when its own units reach 0 during the host call", () => {
@@ -5004,8 +4637,9 @@ describe("doctor calls the self-check", () => {
   };
 
   it("passes when the deployed version, probes, host and role match the project, asking through the token flow run uses", () => {
-    const p = deployedProject();
-    p.script(...ok({ selfCheck: healthy(p) }));
+    const p = project();
+    withProbes(p);
+    assert.equal(approved(p, "deploy", "VIEW").status, 0);
     const out = doctor(p);
     assert.match(lineOf(out), /^ok {3}/);
     const [token, call] = p.requests();

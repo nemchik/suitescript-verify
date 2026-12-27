@@ -9,10 +9,30 @@ export type Item = {
   name: string;
   /** The folder a folder is in. */
   parent?: number;
+  /** What a deployed file holds. A script's own files keep none. */
+  text?: string;
 };
 
 /** The scratch folder's id in the fake account. */
 export const scratchFolder = 77;
+
+/**
+ * What a search result gives for a column. One the search did not ask for is
+ * null: no sandbox run recorded that, so it is this fake's own reading of
+ * `N/search`, whose lookups give null when they match no column.
+ */
+export const columnValue = (
+  item: Item,
+  columns: string[] | undefined,
+  name: string,
+): string | null => {
+  if (!columns?.includes(name)) return null;
+  if (name === "name") return item.name;
+  if (name === "created") return item.created ?? "";
+  throw Object.assign(new Error(`the fake search has no column ${name}`), {
+    name: "SSS_INVALID_SRCH_COL",
+  });
+};
 
 /**
  * A fake account's scratch area: items with names, and fake `N/file`,
@@ -60,14 +80,22 @@ export function fakeAccount(markerId = "marker") {
       throw new Error(`the fake search does not know ${field} ${operator}`);
     });
   const search = {
-    create: ({ filters, type }: { filters: unknown[]; type: string }) => ({
+    create: ({
+      columns,
+      filters,
+      type,
+    }: {
+      columns?: string[];
+      filters: unknown[];
+      type: string;
+    }) => ({
       run: () => ({
         each: (cb: (row: unknown) => boolean) => {
           for (const item of [...items]) {
             if (item.kind !== type || !matches(item, filters)) continue;
             cb({
               getValue: ({ name }: { name: string }) =>
-                name === "created" ? (item.created ?? "") : item.name,
+                columnValue(item, columns, name),
               id: item.id,
             });
           }

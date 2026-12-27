@@ -1,137 +1,21 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { after, describe, it } from "node:test";
-import { pathToFileURL } from "node:url";
+import { describe, it } from "node:test";
 import { load } from "./fixtures/load.ts";
-import { installSuitecloud } from "./fixtures/suitecloud.ts";
+import {
+  calls,
+  cli,
+  type Project,
+  probeSource,
+  project,
+  write,
+} from "./fixtures/project.ts";
 
 /**
  * RESTlet probes that declare a permission run runner -> slot -> RESTlet host.
- * Driven through the built CLI in a temporary project with a fake SuiteCloud
- * CLI and fake `N/` modules, like run-probe.test.ts.
+ * The whole chain is followed in sandbox.test.ts; here each host gets what the
+ * chain never gives it: a wrong slot, a role that holds too little, an answer
+ * that failed.
  */
-const root = join(import.meta.dirname, "..");
-const bin = join(root, "dist", "bin", "suitescript-verify.js");
-const fake = pathToFileURL(
-  join(import.meta.dirname, "fixtures", "fake-netsuite.mjs"),
-).href;
-const temps: string[] = [];
-after(() => {
-  for (const dir of temps) rmSync(dir, { force: true, recursive: true });
-});
-
-const write = (dir: string, file: string, text: string) => {
-  mkdirSync(dirname(join(dir, file)), { recursive: true });
-  writeFileSync(join(dir, file), text);
-};
-
-const probeSource = (tags: string[]) =>
-  `/**\n * A probe.\n *\n * @NApiVersion 2.1\n${tags.map((t) => ` * ${t}`).join("\n")}\n */\ndefine([], () => ({ run() { return { ok: true }; } }));\n`;
-
-const fakeCli = (dir: string) => `const fs = require("node:fs");
-const path = require("node:path");
-const cabinet = path.join(process.cwd(), "src", "FileCabinet");
-const objects = path.join(process.cwd(), "src", "Objects");
-const list = (d) =>
-  fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }).map(String) : [];
-const read = (suffix) => list(cabinet)
-  .filter((f) => f.endsWith(suffix))
-  .map((f) => fs.readFileSync(path.join(cabinet, f), "utf8"));
-fs.writeFileSync(${JSON.stringify(join(dir, "calls.json"))}, JSON.stringify({
-  files: list(cabinet),
-  objects: list(objects).map((f) => fs.readFileSync(path.join(objects, f), "utf8")),
-  restletHost: read("restlethost.js"),
-  runner: read("restlet.js"),
-  suitelet: read("suitelet.js"),
-}));`;
-
-type Project = {
-  dir: string;
-  env: Record<string, string>;
-  requests: () => { body: string; url: string }[];
-  script: (token: unknown, restlet: unknown) => void;
-};
-
-function project(): Project {
-  const dir = mkdtempSync(join(tmpdir(), "suitescript-verify-rh-"));
-  temps.push(dir);
-  installSuitecloud(dir, fakeCli(dir));
-  const { privateKey } = generateKeyPairSync("ec", {
-    namedCurve: "prime256v1",
-  });
-  const keyPath = join(dir, "runner-private.pem");
-  writeFileSync(keyPath, privateKey.export({ format: "pem", type: "pkcs8" }));
-  const scriptFile = join(dir, "fake-netsuite.json");
-  const logFile = join(dir, "requests.log");
-  writeFileSync(scriptFile, "{}");
-  for (const sub of ["verification/sdf", "verification/probes"]) {
-    mkdirSync(join(dir, sub), { recursive: true });
-  }
-  return {
-    dir,
-    env: {
-      FAKE_NETSUITE_LOG: logFile,
-      FAKE_NETSUITE_SCRIPT: scriptFile,
-      NODE_OPTIONS: `--import=${fake}`,
-      SUITESCRIPT_VERIFY_ACCOUNT: "1234567_SB1",
-      SUITESCRIPT_VERIFY_CERTIFICATE_ID: "cert-runner-id",
-      SUITESCRIPT_VERIFY_CLIENT_ID: "client-id-0001",
-      SUITESCRIPT_VERIFY_PRIVATE_KEY_PATH: keyPath,
-      SUITESCRIPT_VERIFY_SDF_CERTIFICATE_ID: "cert-sdf-id",
-      SUITESCRIPT_VERIFY_SDF_PRIVATE_KEY_PATH: join(dir, "sdf-private.pem"),
-    },
-    requests: () =>
-      existsSync(logFile)
-        ? readFileSync(logFile, "utf8")
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line))
-        : [],
-    script: (token, restlet) =>
-      writeFileSync(scriptFile, JSON.stringify({ restlet, token })),
-  };
-}
-
-function cli(p: Project, args: string[]) {
-  const base: NodeJS.ProcessEnv = { ...process.env };
-  delete base.SUITECLOUD_CLI_ACCEPT_LICENSE;
-  for (const name of Object.keys(base)) {
-    if (name.startsWith("SUITESCRIPT_VERIFY_")) delete base[name];
-  }
-  const result = spawnSync(process.execPath, [bin, ...args], {
-    cwd: p.dir,
-    encoding: "utf8",
-    env: { ...base, ...p.env },
-    input: "",
-  });
-  return {
-    all: `${result.stdout}${result.stderr}`,
-    status: result.status,
-    stderr: result.stderr,
-    stdout: result.stdout,
-  };
-}
-
-const calls = (p: Project) =>
-  JSON.parse(readFileSync(join(p.dir, "calls.json"), "utf8")) as {
-    files: string[];
-    objects: string[];
-    restletHost: string[];
-    runner: string[];
-    suitelet: string[];
-  };
-
 const restlet = "@scriptType Restlet";
 const gated = [restlet, "@permission LIST_CUSTJOB VIEW"];
 const slot = (index: number) => `customdeploy_suitescript_verify_s${index}`;
@@ -210,122 +94,6 @@ describe("deploy writes the RESTlet host", () => {
   });
 });
 
-describe("the runner sends a RESTlet probe with a permission to its slot", () => {
-  const deployed = (p: Project) => {
-    write(p.dir, "verification/probes/plain.js", probeSource([restlet]));
-    write(
-      p.dir,
-      "verification/probes/seen.js",
-      probeSource([...gated, "@param id ^[0-9]+$"]),
-    );
-    assert.equal(cli(p, ["deploy"]).status, 0);
-    return calls(p).runner.join("");
-  };
-  type Runner = { post: (b: unknown) => Record<string, unknown> };
-
-  it("calls its set's slot with requestSuitelet, reports it as a RESTlet probe and all three scripts' usage", () => {
-    const p = project();
-    const seen: unknown[] = [];
-    const runner = load<Runner>(
-      deployed(p),
-      {
-        ...runtimeAt("x"),
-        getCurrentScript: () => ({ getRemainingUsage: () => 5000 }),
-      },
-      {
-        requestSuitelet: (options: unknown) => {
-          seen.push(options);
-          return {
-            body: JSON.stringify({
-              permissions: { LIST_CUSTJOB: "VIEW" },
-              restletUsage: { after: 4000, before: 4990 },
-              result: { ok: 1 },
-              usage: { after: 900, before: 1000 },
-            }),
-            code: 200,
-            headers: { "x-ssv-mode": "wrapped" },
-          };
-        },
-      },
-      { run: () => "in the runner" },
-    );
-    assert.deepEqual(runner.post({ params: { id: "7" }, probe: "seen" }), {
-      permissions: { LIST_CUSTJOB: "VIEW" },
-      probe: "seen",
-      result: { ok: 1 },
-      scriptType: "RESTlet",
-      usage: {
-        RESTlet: { after: 5000, before: 5000 },
-        "RESTlet host": { after: 4000, before: 4990 },
-        Suitelet: { after: 900, before: 1000 },
-      },
-      version: "2026.2",
-    });
-    assert.deepEqual(seen, [
-      {
-        deploymentId: slot(1),
-        scriptId: "customscript_suitescript_verify_sl",
-        urlParams: { params: JSON.stringify({ id: "7" }), probe: "seen" },
-      },
-    ]);
-  });
-
-  it("still runs a RESTlet probe with no permission in the runner, never through the host", () => {
-    const p = project();
-    let calledHost = 0;
-    const runner = load<Runner>(
-      deployed(p),
-      {
-        ...runtimeAt("x"),
-        getCurrentScript: () => ({ getRemainingUsage: () => 5000 }),
-      },
-      {
-        requestSuitelet: () => {
-          calledHost++;
-          return { body: "{}", code: 200 };
-        },
-      },
-      { run: () => "in the runner" },
-    );
-    const answer = runner.post({ probe: "plain" });
-    assert.equal(answer.result, "in the runner");
-    assert.equal(calledHost, 0);
-  });
-
-  it("reports the RESTlet host's refusal with the usage of the scripts that took part", () => {
-    const p = project();
-    const runner = load<Runner>(
-      deployed(p),
-      {
-        ...runtimeAt("x"),
-        getCurrentScript: () => ({ getRemainingUsage: () => 5000 }),
-      },
-      {
-        requestSuitelet: () => ({
-          body: JSON.stringify({
-            error: "the RESTlet host refused: unknown probe",
-            restletUsage: { after: 1, before: 2 },
-            usage: { after: 3, before: 4 },
-          }),
-          code: 200,
-          headers: { "x-ssv-mode": "wrapped" },
-        }),
-      },
-      {},
-    );
-    const answer = runner.post({ params: { id: "7" }, probe: "seen" });
-    assert.equal(
-      answer.error,
-      "the Suitelet host refused: the RESTlet host refused: unknown probe",
-    );
-    assert.deepEqual(Object.keys(answer.usage as object).sort(), [
-      "RESTlet",
-      "RESTlet host",
-      "Suitelet",
-    ]);
-  });
-});
-
 describe("the Suitelet host forwards to the RESTlet host", () => {
   type Host = { onRequest: (c: unknown) => unknown };
   const deployed = (p: Project) => {
@@ -355,38 +123,6 @@ describe("the Suitelet host forwards to the RESTlet host", () => {
     return JSON.parse(written.join(""));
   };
   const asked = { params: JSON.stringify({ id: "7" }), probe: "seen" };
-
-  it("calls requestRestlet with the probe, its parameters and its own slot, and answers with the result, the role's levels and both readings", () => {
-    const p = project();
-    const seen: { body: string; scriptId: string; deploymentId: string }[] = [];
-    const answer = ask(
-      deployed(p),
-      slot(1),
-      (o) => {
-        seen.push(o as (typeof seen)[number]);
-        return {
-          body: JSON.stringify({
-            permissions: { LIST_CUSTJOB: "VIEW" },
-            result: { ok: 1 },
-            usage: { after: 4000, before: 4990 },
-          }),
-          code: 200,
-        };
-      },
-      asked,
-    );
-    assert.equal(seen[0]?.scriptId, "customscript_suitescript_verify_rh");
-    assert.equal(seen[0]?.deploymentId, "customdeploy_suitescript_verify_rh");
-    assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), {
-      params: { id: "7" },
-      probe: "seen",
-      slot: slot(1),
-    });
-    assert.deepEqual(answer.permissions, { LIST_CUSTJOB: "VIEW" });
-    assert.deepEqual(answer.result, { ok: 1 });
-    assert.deepEqual(answer.restletUsage, { after: 4000, before: 4990 });
-    assert.deepEqual(answer.usage, { after: 5000, before: 5000 });
-  });
 
   it("refuses a probe reached through a slot that does not run as its set, without calling the RESTlet host", () => {
     const p = project();

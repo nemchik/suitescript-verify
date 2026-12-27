@@ -385,7 +385,6 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
         answer: (body) => answer(response, body),
         conclude: (result, run) => {
           if (run.failed) recorded.calls.length = 0;
-          recorded.seal();
           if (recorded.calls.length === 0) return run.answerWith(result);
           if (result === undefined) return answerOwn(response, recorded, run);
           return answer(response, {
@@ -405,6 +404,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
         expected: PARAMS,
         scratch,
         scriptType: "Suitelet",
+        settled: recorded.seal,
       });
       if (!isThenable(answered)) return answered;
       return answered.catch((e) => {

@@ -7,9 +7,9 @@
  * Like the runner, it never cuts a text short.
  *
  * It is one deployed file that all three load, the way the hosts load
- * `./scratch`. It takes only `N/runtime` and `N/url`, and never
- * `./scratch` itself: a script that runs writing probes hands that in, so the
- * runner still loads nothing that can write.
+ * `./scratch`. It takes only `N/runtime` and `N/url`, which only read, and
+ * never `./scratch` itself: a script that runs writing probes hands that in,
+ * so the runner still loads no record, file or search module.
  *
  * @NApiVersion 2.1
  */
@@ -240,6 +240,8 @@ define(["N/runtime", "N/url"], (runtime, url) => {
    * - `scriptType`: what the result names;
    * - `scratch`: the scratch area's module, when it runs writing probes;
    * - `context(params)`: its own part of the probe's context;
+   * - `settled()`: called once the probe has settled, before its result is
+   *   read;
    * - `conclude(result, run)`: answers for a settled probe when a result alone
    *   does not decide the answer. `run` holds `failed` (it threw or
    *   rejected), `levels`, `report` (the scratch report as an answer carries
@@ -278,12 +280,21 @@ define(["N/runtime", "N/url"], (runtime, url) => {
     // run() and just after it (once a returned Promise settles). Reads cost nothing.
     const before = runtime.getCurrentScript().getRemainingUsage();
     const settle = (result, failed, caught) => {
-      let lost;
+      let lostAt;
       let usage;
       let report;
       try {
-        // First, since it reads the result's getters: what one spends or saves still counts and is still cleaned up.
-        lost = findLostAwait(result);
+        if (script.settled) script.settled();
+        // Before the units and the cleanup, since it reads the result's getters: what one spends or saves still counts and is still cleaned up.
+        try {
+          const at = findLostAwait(result);
+          lostAt = () => at;
+        } catch (e) {
+          // A result whose keys cannot be listed. It fails only an answer that would hold it.
+          lostAt = () => {
+            throw e;
+          };
+        }
         usage = usageEntry(
           before,
           runtime.getCurrentScript().getRemainingUsage(),
@@ -294,6 +305,7 @@ define(["N/runtime", "N/url"], (runtime, url) => {
         report = area ? { scratch: { cleanup: area.cleanup(), sweep } } : {};
       }
       const answerWith = (value) => {
+        const lost = lostAt();
         if (lost !== undefined) {
           return answer({
             error: `the result holds a Promise that was not awaited at ${lost}`,
@@ -329,7 +341,8 @@ define(["N/runtime", "N/url"], (runtime, url) => {
     );
   };
 
-  return {
+  // Frozen: a probe that loads this file gets the same object as the scripts, and could replace a check or the cleanup for them.
+  return Object.freeze({
     checkParams,
     isThenable,
     levelsFor,
@@ -338,5 +351,5 @@ define(["N/runtime", "N/url"], (runtime, url) => {
     slotMismatch,
     thrown,
     usageEntry,
-  };
+  });
 });

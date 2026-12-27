@@ -35,6 +35,8 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
   scratch,
   shared,
 ) => {
+  const { runProbe, slotMismatch } = shared;
+
   /** Each probe: its module, its parameters, the text of its permission set, the keys it declares and whether it writes. */
   const probes = new Map([
     /*PROBE_ENTRIES*/
@@ -55,9 +57,9 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
       const [, , set] = entry;
       const slot = String(body.slot === undefined ? "" : body.slot);
       if (slots.get(slot.toLowerCase()) !== set) {
-        return shared.slotMismatch();
+        return slotMismatch();
       }
-      return shared.runProbe(name, entry, body.params, {
+      return runProbe(name, entry, body.params, {
         answer: (answer) => answer,
         scratch,
         scriptType: "RESTlet",

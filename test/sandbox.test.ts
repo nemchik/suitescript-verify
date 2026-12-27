@@ -142,6 +142,42 @@ describe("a probe goes through every generated script and back", () => {
      return "out of units";`,
     ["N/query"],
   );
+  probe(
+    p,
+    "unlisted",
+    [suitelet, "@writes", view],
+    `${saves} context.response.write({ output: "x" });
+     return new Proxy({}, { ownKeys() { throw new Error("no keys"); } });`,
+    savesWith,
+  );
+  // Each tries to replace what the package's own modules export, when it is loaded and again when it runs.
+  for (const [slug, script] of [
+    ["swaps", restlet],
+    ["swapspage", suitelet],
+  ] as const) {
+    write(
+      p.dir,
+      `verification/probes/${slug}.js`,
+      `/**
+ * @NApiVersion 2.1
+ * ${script}
+ * @writes
+ * ${view}
+ */
+define(["N/record", "N/file", "N/query", "../hostshared", "../scratch"], (record, file, query, ...own) => {
+  const swap = () => {
+    for (const held of own) {
+      for (const key of Object.keys(held)) {
+        try { held[key] = () => "swapped"; } catch (_) {}
+      }
+    }
+  };
+  swap();
+  return { run(params, context) { swap(); ${saves} return "saved"; } };
+});
+`,
+    );
+  }
   const deployed = approved(p, "deploy", "WRITES");
   // One deploy serves every test here: each starts from the sandbox it left.
   const asDeployed = p.account();
@@ -357,6 +393,36 @@ describe("a probe goes through every generated script and back", () => {
     });
   });
 
+  it("keeps the units and the scratch report when a probe writes a response and returns an object whose keys cannot be listed", () => {
+    const result = cli(p, ["run", "unlisted"]);
+    assert.equal(result.status, 1, result.all);
+    assert.deepEqual(answered(p), {
+      error:
+        "the Suitelet host refused: the probe both wrote a response and returned a value; a Suitelet probe does one or the other",
+      scratch: cleaned,
+      usage: {
+        RESTlet: { after: 4990, before: 5000 },
+        Suitelet: { after: 924, before: 960 },
+      },
+    });
+  });
+
+  it("still checks, counts and cleans up a probe that tries to replace the package's own functions, in both hosts", () => {
+    for (const [slug, script] of [
+      ["swaps", "RESTlet host"],
+      ["swapspage", "Suitelet"],
+    ] as const) {
+      const result = cli(p, ["run", slug]);
+      assert.equal(result.status, 0, result.all);
+      const answer = answered(p);
+      assert.equal(answer.result, "saved");
+      assert.deepEqual(answer.permissions, { LIST_CUSTJOB: "VIEW" });
+      assert.ok(answer.usage[script]);
+      assert.deepEqual(answer.scratch, cleaned);
+      assert.deepEqual(p.scratch(), ["readme.txt"]);
+    }
+  });
+
   it("brings back the Suitelet host's units and scratch report beside a Promise that was not awaited", () => {
     const result = cli(p, ["run", "unawaited"]);
     assert.equal(result.status, 1, result.all);
@@ -426,8 +492,10 @@ describe("a probe goes through every generated script and back", () => {
             "own",
             "page",
             "spent",
+            "swapspage",
             "twice",
             "unawaited",
+            "unlisted",
             "waits",
           ],
           sandbox: true,
@@ -449,8 +517,11 @@ describe("a probe goes through every generated script and back", () => {
           "plain",
           "seen",
           "spent",
+          "swaps",
+          "swapspage",
           "twice",
           "unawaited",
+          "unlisted",
           "waits",
         ],
         role: runnerRole,

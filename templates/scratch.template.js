@@ -238,5 +238,6 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
     };
   };
 
-  return { open };
+  // Frozen: a probe that loads this file gets the same object as the hosts, and could replace the cleanup for them.
+  return Object.freeze({ open });
 });

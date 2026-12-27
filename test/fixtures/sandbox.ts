@@ -5,7 +5,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import vm from "node:vm";
 import { columnValue, type Item, scratchFolder } from "./fake-account.ts";
 
@@ -566,7 +566,7 @@ class ScriptServer {
         name.startsWith("N/")
           ? (modules[name] ??
             fail("MODULE_DOES_NOT_EXIST", `the fake sandbox has no ${name}`))
-          : loadFile(`${folder}/${name.replace(/^\.\//, "")}.js`);
+          : loadFile(`${posix.join(folder, name)}.js`);
       let made: unknown;
       context.define = (
         names: string[],

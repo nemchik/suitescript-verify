@@ -24,8 +24,9 @@
  * and serialised records, then cuts what it shows.
  *
  * A probe it runs itself goes through the sequence every script shares
- * (`./hostshared`). It loads neither the scratch area nor any module that
- * writes.
+ * (`./hostshared`). It loads neither the scratch area nor any record, file or
+ * search module. Of the modules it loads only `N/https` can write, and it uses
+ * that only to call the Suitelet host.
  *
  * It refuses to run unless the account is a sandbox. A body with `selfCheck`
  * (never a probe name) asks for the self-check instead, which only reads. A

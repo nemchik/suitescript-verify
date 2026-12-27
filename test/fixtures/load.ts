@@ -59,12 +59,29 @@ const wrapRuntime = (runtime: unknown) => {
   return { runtime: wrapped, url };
 };
 
+/** Every module `loadShared` made, so `load` knows one from a probe. */
+const sharedModules = new WeakSet<object>();
+
+/** The run sequence's module over a runtime, as a generated script gets it. */
+export const loadShared = (runtime: unknown): Record<string, unknown> => {
+  let made: Record<string, unknown> = {};
+  new Function("define", shared)(
+    (_d: string[], f: (r: unknown, u: unknown) => typeof made) => {
+      const fake = wrapRuntime(runtime);
+      made = f(fake.runtime, fake.url);
+    },
+  );
+  sharedModules.add(made);
+  return made;
+};
+
 /**
  * Loads a generated script with a stubbed `define`, handing its factory the
  * given modules in order. A script that depends on `./hostshared` (the run
  * sequence, a file with no placeholders) gets it as its last module,
  * built over the first module given (the runtime), so a test names only the
- * modules it cares about.
+ * modules it cares about. A test that shares it with a probe hands it in, in
+ * its place.
  */
 export function load<T>(source: string, ...modules: unknown[]): T {
   let deps: string[] = [];
@@ -76,13 +93,9 @@ export function load<T>(source: string, ...modules: unknown[]): T {
   if (!factory) throw new Error("no define");
   const last = deps.length - 1;
   if (deps[last] !== "./hostshared") return factory(...modules);
-  let helpers: unknown;
-  new Function("define", shared)(
-    (_d: string[], f: (r: unknown, u: unknown) => unknown) => {
-      const fake = wrapRuntime(modules[0]);
-      helpers = f(fake.runtime, fake.url);
-    },
-  );
+  const helpers =
+    modules.find((m) => sharedModules.has(m as object)) ??
+    loadShared(modules[0]);
   const given = modules.slice(0, last);
   given.length = last;
   return factory(...given, helpers);

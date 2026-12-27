@@ -19,7 +19,7 @@ import {
   secondsToWait,
   timedOutMessage,
 } from "../src/run.ts";
-import { load } from "./fixtures/load.ts";
+import { load, loadShared } from "./fixtures/load.ts";
 import {
   type Answer,
   account,
@@ -2798,6 +2798,119 @@ describe("the run sequence", () => {
     ]);
     assert.deepEqual(modules("hostshared.template.js"), ["N/runtime", "N/url"]);
   });
+
+  describe("a probe that replaces what the shared module exports", () => {
+    /** Tries to replace every function of the module. */
+    const replace = (shared: Record<string, unknown>) => {
+      const fake = () => ({ result: "replaced" });
+      for (const key of Object.keys(shared)) {
+        try {
+          shared[key] = fake;
+        } catch (_) {
+          // Frozen: strict code throws here.
+        }
+      }
+    };
+    /** Deploys one probe per script, then asks `script` for its own, whose code calls `meddle` with the shared module. */
+    const asking = (script: string, when: "load" | "run") => {
+      const p = project();
+      const view = "@permission LIST_CUSTJOB VIEW";
+      const id = "@param id ^[0-9]+$";
+      for (const [slug, ...tags] of [
+        ["one", restlet, id],
+        ["seen", restlet, view, id],
+        ["page", "@scriptType Suitelet", view, id],
+      ] as const) {
+        write(p.dir, `verification/probes/${slug}.js`, probeSource([...tags]));
+      }
+      assert.equal(cli(p, ["deploy"]).status, 0);
+      const { restletHost, runner, suitelet } = calls(p);
+      const held: Record<string, number> = { LIST_CUSTJOB: 1 };
+      const runtime = {
+        ...sandbox,
+        getCurrentScript: () => ({
+          deploymentId: slot(1),
+          getRemainingUsage: () => 5000,
+        }),
+        getCurrentUser: () => ({
+          getPermission: ({ name }: { name: string }) => held[name] ?? 0,
+        }),
+      };
+      const shared = loadShared(runtime);
+      // A probe is loaded before the script that lists it.
+      if (when === "load") replace(shared);
+      const probe = {
+        run: (params: unknown) => {
+          if (when === "run") replace(shared);
+          return params;
+        },
+      };
+      type Post = { post: (body: unknown) => Record<string, unknown> };
+      let post: Post["post"];
+      if (script === "Suitelet host") {
+        const host = load<{ onRequest: (context: unknown) => unknown }>(
+          suitelet.join(""),
+          runtime,
+          {},
+          probe,
+          {},
+          shared,
+        );
+        post = (body) => {
+          const { params } = body as { params: unknown };
+          let output = "";
+          host.onRequest({
+            request: {
+              method: "GET",
+              parameters: { params: JSON.stringify(params), probe: "page" },
+            },
+            response: {
+              setHeader: () => undefined,
+              write: (o: { output: string }) => {
+                output = o.output;
+              },
+            },
+          });
+          return JSON.parse(output);
+        };
+      } else if (script === "RESTlet host") {
+        const host = load<Post>(
+          restletHost.join(""),
+          runtime,
+          probe,
+          {},
+          shared,
+        );
+        post = (body) =>
+          host.post({ ...(body as object), probe: "seen", slot: slot(1) });
+      } else {
+        const host = load<Post>(runner.join(""), runtime, {}, probe, shared);
+        post = (body) => host.post({ ...(body as object), probe: "one" });
+      }
+      return { held, post };
+    };
+
+    for (const script of ["runner", "Suitelet host", "RESTlet host"]) {
+      for (const when of ["load", "run"] as const) {
+        it(`changes nothing in the ${script} when it does so at ${when === "load" ? "its top level" : "run time"}`, () => {
+          const { held, post } = asking(script, when);
+          // Twice: a change made during the first run would show in the second.
+          for (const id of ["1", "2"]) {
+            const answer = post({ params: { id } });
+            assert.deepEqual(answer.result, { id }, JSON.stringify(answer));
+            assert.ok(answer.usage);
+          }
+          assert.match(String(post({ params: { id: "x" } }).error), /pattern/);
+          if (script === "runner") return;
+          held.LIST_CUSTJOB = 0;
+          assert.match(
+            String(post({ params: { id: "3" } }).error),
+            /does not hold LIST_CUSTJOB at VIEW/,
+          );
+        });
+      }
+    }
+  });
 });
 
 describe("Suitelet probes", () => {
@@ -4282,6 +4395,30 @@ describe("Suitelet probes", () => {
       );
       const { seen } = serve(host, { params, probe: "page" });
       assert.equal(JSON.stringify(seen).includes("partial"), false);
+    });
+
+    it("ignores what a result's getter writes to the response, returned or resolved", async () => {
+      const late = (response: Context["response"]) => ({
+        get late() {
+          response.setHeader({ name: "X-Probe", value: "1" });
+          response.write({ output: "from the getter" });
+          return 1;
+        },
+      });
+      for (const run of [
+        (_params: unknown, { response }: Context) => late(response),
+        async (_params: unknown, { response }: Context) => late(response),
+      ]) {
+        const host = hostFor(project(), run)(sandbox);
+        const served = serve(host, { params, probe: "page" });
+        await served.done;
+        assert.deepEqual(written(served.seen).result, { late: 1 });
+        assert.deepEqual(served.marker, ["wrapped"]);
+        assert.equal(
+          JSON.stringify(served.seen).includes("from the getter"),
+          false,
+        );
+      }
     });
 
     describe("a probe that returns a Promise", () => {

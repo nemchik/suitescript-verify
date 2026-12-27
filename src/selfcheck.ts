@@ -11,7 +11,7 @@ import {
   type ProbePermission,
   permissionLevels,
 } from "./probes.ts";
-import { cutEarly, cutEarlyProblem } from "./response.ts";
+import { cutEarly } from "./response.ts";
 import { runnerRolePermissions } from "./roles.ts";
 import { callRunner, knownIds } from "./run.ts";
 import { buildFingerprint } from "./sdf.ts";
@@ -157,8 +157,8 @@ export async function selfCheckStep(config: Config): Promise<Check> {
     );
   }
 
-  if (cutEarly(text))
-    return fail(`Redeploy: ${cutEarlyProblem}. ${redeployHow}`);
+  const cut = cutEarly(text);
+  if (cut) return fail(`${cut}. To redeploy: ${redeployHow}`);
   const known = knownIds(creds);
   let answer: { selfCheck?: SelfCheck } = {};
   try {

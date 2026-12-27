@@ -131,21 +131,24 @@ export const cutResponse = (response: OwnResponse): OwnResponse =>
       }
     : response;
 
-/** What to say when `cutEarly` finds a cut. */
-export const cutEarlyProblem =
+const cutBeforeCheck =
   "an older runner cut a text before it could be checked for identifiers. Redeploy the runner, then run this again";
+
+const cutLength =
+  "a text in the answer may have been cut before it could be checked for identifiers: it is exactly as long as what a runner from 3.0.1 or earlier kept. If the runner was deployed by 3.0.1 or earlier, redeploy it, then run this again. Otherwise the text only happens to have that length";
 
 /** A failure of the Suitelet host as a runner up to 3.0.1 reported it: its text is exactly the 500 characters that runner kept. */
 const oldFailure =
   /^the Suitelet host(?: refused| has no self-check|'s answer was not JSON| answered HTTP [^:]*): [\s\S]{500}$/;
 
 /**
- * Whether the runner's answer holds a text that a runner up to 3.0.1 cut: what
- * the cut removed can no longer be checked, so the answer is not shown. The
- * runner cuts nothing since. A whole text that happens to have the exact length
- * is taken for a cut one.
+ * What to say when the runner's answer holds a text that a runner up to 3.0.1
+ * cut, or may have: what the cut removed can no longer be checked, so the
+ * answer is not shown. The runner cuts nothing since. Only a cut body is marked
+ * as one; any other text is known by its exact length, which a whole one can
+ * have too. Undefined when there is none.
  */
-export function cutEarly(text: string): boolean {
+export function cutEarly(text: string): string | undefined {
   let answer: {
     error?: unknown;
     permissions?: Record<string, unknown>;
@@ -156,20 +159,20 @@ export function cutEarly(text: string): boolean {
   try {
     answer = JSON.parse(text);
   } catch {
-    return false;
+    return undefined;
   }
+  if (answer?.response?.truncated === true) return cutBeforeCheck;
   const hasLength = (value: unknown, length: number) =>
     typeof value === "string" && value.length === length;
-  return (
-    answer?.response?.truncated === true ||
+  const suspect =
     oldFailure.test(String(answer?.error)) ||
     oldFailure.test(String(answer?.selfCheck?.host?.error)) ||
     hasLength(answer?.scratch?.cleanup?.error, 500) ||
     hasLength(answer?.scratch?.sweep?.error, 500) ||
     Object.values(answer?.permissions ?? {}).some((level) =>
       hasLength(level, 200),
-    )
-  );
+    );
+  return suspect ? cutLength : undefined;
 }
 
 /**

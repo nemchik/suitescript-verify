@@ -29,7 +29,7 @@ import {
 import { guide, guideSection, guideUsage } from "./guide.ts";
 import { init } from "./init.ts";
 import { cutShown, scrub } from "./netsuite.ts";
-import { cutEarly, cutEarlyProblem } from "./response.ts";
+import { cutEarly } from "./response.ts";
 import { callRunner, knownIds, runProbe } from "./run.ts";
 import { readReport } from "./scratch.ts";
 import {
@@ -310,7 +310,8 @@ async function emptyScratch(config: Config) {
   } catch (error) {
     throw failure((error as Error).message.replace(/\s+/g, " ").trim());
   }
-  if (cutEarly(text)) throw failure(cutEarlyProblem);
+  const cut = cutEarly(text);
+  if (cut) throw failure(cut);
   const shown = (error: unknown) =>
     cutShown(scrub(String(error), knownIds(creds)).text);
   let answer: { emptyScratch?: unknown; error?: string };

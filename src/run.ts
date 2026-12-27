@@ -27,7 +27,6 @@ import {
 } from "./probes.ts";
 import {
   cutEarly,
-  cutEarlyProblem,
   cutResponse,
   ownResponse,
   responseDifferences,
@@ -400,7 +399,8 @@ export async function runProbe(
         ...refusedScratchNotes(text),
       ].join("\n"),
     );
-  if (cutEarly(text)) throw refusal(cutEarlyProblem);
+  const cut = cutEarly(text);
+  if (cut) throw refusal(cut);
   const scrubbed = scrub(
     withScrubbedError(withOwnResponse(text), known),
     known,

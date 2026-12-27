@@ -204,6 +204,8 @@ export interface ProbeImports {
   aliased: boolean;
   /** A `define` dependency list or `require` call that names a module without a plain string. */
   dynamic: boolean;
+  /** `require` is handed to a callback that is not written inline, so what it calls `require` is not known. */
+  handedOn: boolean;
   /** Every module named by a string literal, without repeats. */
   modules: string[];
 }
@@ -221,6 +223,7 @@ export function probeImports(source: string): ProbeImports {
   const modules: string[] = [];
   let aliased = false;
   let dynamic = false;
+  let handedOn = false;
   /** Where a callback receives `require` under its own name: the one use besides a call that hides nothing. */
   const received = new Set<number>();
   const text = (i: number) => {
@@ -249,14 +252,26 @@ export function probeImports(source: string): ProbeImports {
   };
   /** Checks that the callback at `at` receives `require`, its parameter number `index`, under that name or not at all. */
   const readCallback = (at: number, index: number) => {
-    if (text(at) === "{") return;
-    let i = text(at) === "async" ? at + 1 : at;
+    let i = at;
+    // Parentheses around the whole callback, not around an arrow function's parameters.
+    while (text(i) === "(") {
+      const { close, found } = elements(i);
+      const after = text(close + 1);
+      if (after === "=" && text(close + 2) === ">") break;
+      if (found.length !== 1 || (after !== "," && after !== ")")) {
+        handedOn = true;
+        return;
+      }
+      i++;
+    }
+    if (text(i) === "{") return;
+    if (text(i) === "async") i++;
     if (text(i) === "function")
       while (i < tokens.length && text(i) !== "(") i++;
     let params = [{ at: i, length: 1 }];
     if (text(i) === "(") params = elements(i).found;
     else if (text(i + 1) !== "=" || text(i + 2) !== ">") {
-      aliased = true;
+      handedOn = true;
       return;
     }
     const param = params[index];
@@ -321,7 +336,7 @@ export function probeImports(source: string): ProbeImports {
       } else dynamic = true;
     }
   }
-  return { aliased, dynamic, modules: [...new Set(modules)] };
+  return { aliased, dynamic, handedOn, modules: [...new Set(modules)] };
 }
 
 /** A pre-filled new-issue link asking for a module to be classified. It carries the module name and the package version only; the package never sends it. */
@@ -341,7 +356,7 @@ const addTag = "add @writes (or a permission level above VIEW) to the probe";
 /** What stops a probe that does not write from using the modules it imports. */
 export function moduleProblems(
   slug: string,
-  { aliased, dynamic, modules }: ProbeImports,
+  { aliased, dynamic, handedOn, modules }: ProbeImports,
 ): string[] {
   const problems: string[] = [];
   for (const name of modules) {
@@ -367,6 +382,11 @@ export function moduleProblems(
   if (dynamic) {
     problems.push(
       `${slug} names a module in define or require with a name that is not a literal string, so it cannot be checked. Write each module name as a string literal, or ${addTag}.`,
+    );
+  }
+  if (handedOn) {
+    problems.push(
+      `${slug} hands require to a callback that is not written inline in define (a named function, say), so what it loads cannot be checked. Write the callback inline, name the parameter that receives it require and call require("N/...") directly, or ${addTag}.`,
     );
   }
   if (aliased) {

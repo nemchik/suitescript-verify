@@ -97,9 +97,11 @@ The query reads too much for the 45 seconds or so a Suitelet probe or a permissi
 
 A secret that does not exist gives the same error, so check its id first. In a sandbox at 2026.2, a secret restricted to the host scripts (`customscript_<runner id>_sl` and `customscript_<runner id>_rh`) gave it on every use. Turning on **Allow For All Scripts**, with the domain still restricted, made the secret readable, and turning it off broke it again. Do that only for a throwaway secret made for the probe. Which script id the restriction needs is **unverified**.
 
-## `run`, `doctor` or `cleanup` says an older runner cut a text
+## `run`, `doctor` or `cleanup` says a text was cut, or may have been, before it could be checked
 
-The message is "an older runner cut a text before it could be checked for identifiers". A runner deployed by 3.0.1 or earlier shortened long texts inside the account, so an account number, an email address or a serialised record could lose the part that gives it away. The package does not show such an answer. Redeploy: a newer runner sends each text whole and the CLI cuts it after checking it. Until then that runner's other answers are shown as before.
+The message is "an older runner cut a text before it could be checked for identifiers" or "a text in the answer may have been cut before it could be checked for identifiers". A runner deployed by 3.0.1 or earlier shortened long texts inside the account, so an account number, an email address or a serialised record could lose the part that gives it away. The package does not show such an answer. Redeploy: a newer runner sends each text whole and the CLI cuts it after checking it. Until then that runner's other answers are shown as before.
+
+Only a cut response body is marked as cut. Any other text is recognised by its exact length (500 characters, or 200 for a permission's reason), so a whole text of that length is refused too. If the runner was deployed by a version after 3.0.1, that is what happened: change what the probe reports so that its length differs, if it is the probe's own.
 
 ## `run` says a probe timed out
 

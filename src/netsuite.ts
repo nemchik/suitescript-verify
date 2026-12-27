@@ -114,9 +114,13 @@ const identifierPatterns: Array<[string, RegExp]> = [
     ),
   ],
   ["an account number", /TSTDRV\d+/gi],
+  // Tried once for each run of word characters and hyphens, and only when two dots follow as in a JWT. Tried at each `eyJ`, it would read the rest of the run every time, which takes minutes on a long one.
   [
     "a JWT",
-    new RegExp(String.raw`${start}eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*`, "g"),
+    new RegExp(
+      String.raw`(?<![\w-])(?=[\w-]+\.[\w-]{10,}\.)[\w-]*?${start}eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*`,
+      "g",
+    ),
   ],
   ["a long hex token", new RegExp(String.raw`${start}[a-f0-9]{40,}\b`, "gi")],
   [

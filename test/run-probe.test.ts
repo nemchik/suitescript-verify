@@ -1030,6 +1030,39 @@ describe("run", () => {
     });
   });
 
+  it("checks a long text in linear time, whatever it repeats", () => {
+    const p = project();
+    withProbe(p);
+    // A check that rescans the rest of the text from each repeat needs minutes for the first one; a linear one, milliseconds.
+    const result = [
+      "-eyJ",
+      "eyJaaaaaaaaaa..",
+      "a.",
+      "a@",
+      "a.netsuite.co",
+      "12345%25",
+      String.raw`\nabcdef`,
+      "-----BEGIN ",
+    ].map((repeated) => repeated.repeat(100_000));
+    p.script(...ok({ result, version: "2026.2" }));
+    const run = cli(p, ["run", "one"], {}, p.dir, 45_000);
+    assert.equal(run.status, 0, run.stderr.slice(0, 500) || "timed out");
+  });
+
+  it("does not take an ordinary dotted name for a JWT", () => {
+    const p = project();
+    withProbe(p);
+    const result = [
+      "__proto__.constructor.prototype",
+      "keyJournalEntries.something_else.x",
+      "N/record.someLongMethodName.call",
+    ];
+    p.script(...ok({ result, version: "2026.2" }));
+    const run = cli(p, ["run", "one"]);
+    assert.equal(run.status, 0, run.all);
+    for (const text of result) assert.ok(run.stdout.includes(text), text);
+  });
+
   describe("an identifier in a failed call's message", () => {
     /** Identifiers the configuration does not name, with invented values. */
     const others = {
@@ -2985,11 +3018,26 @@ describe("Suitelet probes", () => {
       assert.match(result.stderr, /Refusing to print or record the output/);
     });
 
-    it("refuses an answer an older runner cut before it could be checked, and says to redeploy", () => {
+    it("refuses a body an older runner says it cut, and says to redeploy", () => {
+      const p = project();
+      withProbe(p, suitelet, "page");
       const response = { body: "partial", headers: {}, status: 200 };
+      p.script(
+        ...ok({
+          probe: "page",
+          response: { ...response, truncated: true },
+          version: "1",
+        }),
+      );
+      const result = cli(p, ["run", "page", "--draft"]);
+      assert.equal(result.status, 1, result.all);
+      assert.match(result.stderr, /older runner cut .*Redeploy/);
+      assert.equal(result.all.includes("partial"), false);
+    });
+
+    it("refuses a text exactly as long as an older runner's cut, without claiming that it was cut", () => {
       const cutText = "x".repeat(500);
       for (const answer of [
-        { response: { ...response, truncated: true } },
         { error: `the Suitelet host refused: ${cutText}` },
         { error: `the Suitelet host answered HTTP 500: ${cutText}` },
         { result: 1, scratch: { cleanup: { error: cutText, failed: 1 } } },
@@ -3003,8 +3051,11 @@ describe("Suitelet probes", () => {
         p.script(...ok({ probe: "page", ...answer, version: "1" }));
         const result = cli(p, ["run", "page", "--draft"]);
         assert.equal(result.status, 1, result.all);
-        assert.match(result.stderr, /older runner cut .*Redeploy/);
-        assert.doesNotMatch(result.all, /xxx|partial/);
+        assert.match(
+          result.stderr,
+          /may have been cut.*If the runner was deployed by 3\.0\.1 or earlier, redeploy.*Otherwise the text only happens to have that length/,
+        );
+        assert.doesNotMatch(result.all, /xxx|older runner cut/);
       }
     });
 
@@ -5197,7 +5248,8 @@ describe("doctor calls the self-check", () => {
     assert.match(record, /withheld: .*serialised NetSuite record/);
     assert.doesNotMatch(record, /9990|custbody_made_up/);
     const cut = failing(`${page}${"x".repeat(500)}`);
-    assert.match(cut, /Redeploy: an older runner cut a text/);
+    assert.match(cut, /may have been cut.*3\.0\.1 or earlier, redeploy/);
+    assert.doesNotMatch(cut, /Redeploy:|older runner cut/);
     assert.equal(cut.includes("xxx"), false);
   });
 
@@ -5604,8 +5656,12 @@ describe("module allowlist", () => {
       `define("one", ["N/record", "require"], function (record, load) { return { run() { load("N/email"); } }; });`,
       `define(["require"], ({ call }) => ({ run() {} }));`,
       `define(["require"], (...all) => ({ run() { all[0]("N/email"); } }));`,
-      `define(["require"], factory);`,
       `define((r) => ({ run() { r("N/email"); } }));`,
+      `define(["N/log","require"], (function (log, req) { return { run() { req("N/email"); } }; }));`,
+      `define(["require"], ((r) => ({ run() { r("N/email"); } })));`,
+      `define(["require"], ((async r => ({ run() { r("N/email"); } }))));`,
+      `define("one", ["require"], (((function load(r) { return { run() { r("N/email"); } }; }))));`,
+      `define(((r) => ({ run() { r("N/email"); } })));`,
     ]) {
       const p = setup(body);
       const run = cli(p, ["run", "one"]);
@@ -5616,6 +5672,25 @@ describe("module allowlist", () => {
     }
     const p = setup(probe(`const r = require; r(["N/email"]);`));
     assert.match(refused(p).deploy, /one uses require other than by calling/);
+  });
+
+  it("refuses to hand require to a callback that is not written inline, and says to write it inline", () => {
+    for (const body of [
+      `define(["require"], factory);`,
+      `define(["N/log", "require"], (factory));`,
+      `define(["require"], makeFactory("N/email"));`,
+      `define(["require"], (function () { return factory; })());`,
+      `define(["require"], (function (req) {}, factory));`,
+      `define(["require"], ((req) => ({ run() {} })).bind(null, other));`,
+    ]) {
+      const p = setup(body);
+      const run = cli(p, ["run", "one"]);
+      assert.equal(run.status, 1, body);
+      assert.match(run.stderr, /Write the callback inline/, body);
+      assert.match(run.stderr, /@writes/, body);
+      assert.doesNotMatch(run.stderr, /other than by calling/, body);
+      assert.deepEqual(p.requests(), []);
+    }
   });
 
   it("allows a require called by its own name, however the probe is written", () => {
@@ -5633,6 +5708,13 @@ describe("module allowlist", () => {
       `define(["N/record"], factory);\nfunction factory(record) { return { run() {} }; }`,
       `define({ run() {} });`,
       `define(["require"], { run() {} });`,
+      `define(["N/log", "require"], (function (log, require) { return { run() { require("N/query"); } }; }));`,
+      `define(["require"], ((require) => ({ run() { return require("N/query"); } })));`,
+      `define(["require"], (((async require => ({ run() { return require("N/query"); } })))));`,
+      `define(["N/record", "require"], ((record) => ({ run() {} })));`,
+      `define((function (require, exports) { exports.run = () => require("N/query"); }));`,
+      `define((() => ({ run() {} })));`,
+      `define(["require"], ({ run() {} }));`,
       probe(`return \`\${1 ? \`these require a role\` : ""} require\`;`),
     ]) {
       const p = setup(body);

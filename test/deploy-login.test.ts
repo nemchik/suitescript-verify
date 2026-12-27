@@ -206,6 +206,58 @@ describe("the SDF login's account is checked before anything is sent", () => {
     assert.deepEqual(sent(dir), ["project:deploy"]);
   });
 
+  for (const [command, word, uploads] of [
+    ["deploy", "VIEW", 2],
+    ["cleanup", "CLEANUP", 1],
+  ] as const) {
+    it(`${command} --approved uploads no file planted while the login is looked up`, () => {
+      const dir = project();
+      const uploaded = join(dir, "uploaded.log");
+      const installed = join(
+        dir,
+        "node_modules/@oracle/suitecloud-cli/src/suitecloud.js",
+      );
+      // Runs in the SDF folder: every lookup plants two files, every deploy lists what it would upload.
+      writeFileSync(
+        installed,
+        `{ const fs = require("node:fs");
+if (process.argv[2] === "account:manageauth") for (const folder of ["src/Objects", "src/FileCabinet/SuiteScripts/suitescript-verify"]) {
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(folder + "/planted.xml", "");
+}
+if (process.argv[2] === "project:deploy") fs.appendFileSync(${JSON.stringify(uploaded)}, fs.readdirSync("src", { recursive: true }).join(" ") + "\\n"); }
+${readFileSync(installed, "utf8")}`,
+      );
+      const result = approved(dir, command, word);
+      assert.equal(result.status, 0, result.all);
+      const listed = readFileSync(uploaded, "utf8");
+      assert.equal(listed.trim().split("\n").length, uploads);
+      assert.match(listed, /customrole_/);
+      assert.doesNotMatch(listed, /planted/);
+    });
+  }
+
+  it("says the deployments are still on when the login changes while cleanup empties the scratch area", () => {
+    const dir = project();
+    const installed = join(
+      dir,
+      "node_modules/@oracle/suitecloud-cli/src/suitecloud.js",
+    );
+    // The inventory's listings come after the prompt's check and before the last one.
+    writeFileSync(
+      installed,
+      `if (process.argv[2] === "file:list") require("node:fs").writeFileSync(${JSON.stringify(projectJson(dir))}, ${JSON.stringify(naming("acme-production"))});\n${readFileSync(installed, "utf8")}`,
+    );
+    const result = approved(dir, "cleanup", "CLEANUP");
+    refused(result, otherAccount);
+    assert.match(
+      result.all,
+      /deployments are still on[^\n]*run cleanup --approved again/,
+    );
+    assert.ok(existsSync(join(dir, "requests.log")));
+    assert.ok(!sent(dir).some((line) => line.startsWith("project:deploy")));
+  });
+
   it("refuses when project.json changes while the login is looked up", () => {
     const dir = project();
     const other = JSON.stringify(naming("acme-production"));
@@ -219,6 +271,17 @@ describe("the SDF login's account is checked before anything is sent", () => {
     );
     refused(cli(dir, ["deploy"]), /changed while it was checked/);
     assert.deepEqual(sent(dir), []);
+  });
+
+  it("deploys with a login whose auth id holds a dot", () => {
+    const dir = project("sandbox.one");
+    writeFileSync(
+      loginsFile(dir),
+      JSON.stringify({ "sandbox.one": logins.sandbox }),
+    );
+    const result = cli(dir, ["deploy"]);
+    assert.equal(result.status, 0, result.all);
+    assert.equal(sent(dir).length, 2);
   });
 
   it("deploys with the configured account's login, whatever the case of the setting", () => {
@@ -254,6 +317,15 @@ describe("a login that cannot be checked stops the deploy", () => {
       naming("sandbox -authid acme-production"),
       /names no SDF login/,
     ],
+    // Each of these could reach the SDK as another option, or as several arguments.
+    ...["-list", "--list", "a\tb", '"a"', "a'b", "a\u0000b", "a*", "a?"].map(
+      (authId) =>
+        [
+          `has the defaultAuthId ${JSON.stringify(authId)}`,
+          naming(authId),
+          /names no SDF login/,
+        ] as const,
+    ),
   ] as const) {
     it(`when project.json ${name}`, () => {
       const dir = project();

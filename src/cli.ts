@@ -251,6 +251,7 @@ async function deployStep(
 ) {
   console.log(`
 Deploy ${label}`);
+  if (!(await sdfLoginPasses(config))) return 1;
   const { executionRoleIds } = buildSdfProject(config, snapshot, {
     deployed: true,
     rolesOnly,
@@ -358,6 +359,14 @@ async function cleanup(args: string[]): Promise<number> {
       );
     }
   }
+  if (!(await sdfLoginPasses(config))) {
+    if (approved) {
+      console.error(
+        "The deployments are still on: once this is fixed, run cleanup --approved again.",
+      );
+    }
+    return 1;
+  }
   const { executionRoleIds } = buildSdfProject(config, snapshot, {
     deployed: false,
   });
@@ -406,19 +415,27 @@ ${hint}`);
 }
 
 /**
- * One SDF deploy (or its dry run) of the generated project. The SDF login is
- * checked right before each one: a prompt or an earlier step may have taken a
- * while. When the SuiteCloud CLI fails for a known cause, says how to fix it.
+ * The SDF login check before each SDF deploy: a prompt or an earlier step may
+ * have taken a while. False, with the reason printed, so the caller can say
+ * what is already applied. Call it before the build, since it takes seconds: a
+ * file added to the generated folder meanwhile would be uploaded.
  */
-async function upload(config: Config, approved: boolean) {
+async function sdfLoginPasses(config: Config): Promise<boolean> {
   try {
     await requireSdfLogin(config);
+    return true;
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
-    // Reported as a failed step, so the caller says what is already applied.
     console.error(error.message);
-    return 1;
+    return false;
   }
+}
+
+/**
+ * One SDF deploy (or its dry run) of the generated project: call it right after
+ * the build. When the SuiteCloud CLI fails for a known cause, says how to fix it.
+ */
+async function upload(config: Config, approved: boolean) {
   const { output, status } = await suitecloud(process.cwd(), config, [
     "project:deploy",
     ...(approved ? [] : ["--dryrun"]),
@@ -512,8 +529,10 @@ const stopped = (why: string) =>
 /**
  * The auth id the SuiteCloud CLI would deploy with, which it reads from
  * `project.json` itself: it takes none as an argument to `project:deploy`.
- * Only the characters the CLI allows in one, since it splits the value on
- * spaces into arguments of its own.
+ * Only the characters the CLI lets a person type in one, and the dot that
+ * `account:manageauth --rename` also takes: the CLI splits the value on spaces
+ * into arguments of its own, a leading `-` reads as an option, and Java on
+ * Windows expands `*` and `?` into file names, one argument each.
  */
 function requireDefaultAuthId(config: Config): string {
   const project = readSdfProject(projectJsonFile(config));
@@ -523,9 +542,9 @@ function requireDefaultAuthId(config: Config): string {
     );
   }
   const authId = project.defaultAuthId;
-  if (typeof authId !== "string" || !/^\w[\w-]*$/.test(authId)) {
+  if (typeof authId !== "string" || !/^\w[\w.-]*$/.test(authId)) {
     throw stopped(
-      `${shownProjectJson(config)} names no SDF login to deploy with (it is missing, or its defaultAuthId is not an auth id). Run suitescript-verify setup-ci, which writes it.`,
+      `${shownProjectJson(config)} names no SDF login to deploy with (the file or its defaultAuthId is missing, or that id holds more than letters, digits, _, - and dots). Run suitescript-verify setup-ci, which writes it.`,
     );
   }
   return authId;

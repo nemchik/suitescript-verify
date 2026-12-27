@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.0.2](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v3.0.1...suitescript-verify-v3.0.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* check probe output whole and refuse a require that cannot be followed ([#186](https://github.com/nemchik/suitescript-verify/issues/186)) ([b63ad3f](https://github.com/nemchik/suitescript-verify/commit/b63ad3fd721ec48c3b22d4348c332ae16c1f8ed7))
+* say clearly what is wrong with a tag, a throw or a refused run ([#183](https://github.com/nemchik/suitescript-verify/issues/183)) ([ae3ab54](https://github.com/nemchik/suitescript-verify/commit/ae3ab54f8cfb4c74584b1c29ed5687a117243d67)), refs [#164](https://github.com/nemchik/suitescript-verify/issues/164)
+
 ## [3.0.1](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v3.0.0...suitescript-verify-v3.0.1) (2026-12-27)
 
 

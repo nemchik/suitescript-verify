@@ -23,6 +23,7 @@ import {
   timedOutMessage,
 } from "../src/run.ts";
 import { load } from "./fixtures/load.ts";
+import { installSuitecloud } from "./fixtures/suitecloud.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -99,11 +100,7 @@ if (failing === made) { process.stderr.write("deploy failed\\n"); process.exit(1
 function project(): Project {
   const dir = mkdtempSync(join(tmpdir(), "suitescript-verify-"));
   temps.push(dir);
-  write(
-    dir,
-    "node_modules/@oracle/suitecloud-cli/src/suitecloud.js",
-    fakeCli(dir),
-  );
+  installSuitecloud(dir, fakeCli(dir), account);
   const { privateKey } = generateKeyPairSync("ec", {
     namedCurve: "prime256v1",
   });

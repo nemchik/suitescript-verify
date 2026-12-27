@@ -14,6 +14,7 @@ import {
   suggestedResultsDir,
 } from "./config.ts";
 import {
+  type Check,
   formatChecks,
   inVerificationFolder,
   names,
@@ -105,9 +106,11 @@ async function doctor(args: string[]): Promise<number> {
   const checks = runChecks(project, config);
   // Every other step would read the wrong folder: report only the real problem.
   if (!inVerificationFolder(project, config)) {
+    const login = await sdfLoginStep(config);
+    checks.push(login);
     const selfCheck = await selfCheckStep(config);
     checks.push(selfCheck);
-    checks.push(...(await footprintChecks(config)));
+    checks.push(...(await footprintChecks(config, login.ok)));
   }
   console.log(formatChecks(checks));
   return config.problems.length === 0 && checks.every((c) => c.ok) ? 0 : 1;
@@ -148,8 +151,9 @@ async function initCommand(args: string[]): Promise<number> {
 
 function setupCommand(args: string[]): Promise<number> {
   return setup(process.cwd(), args, {
-    approval: (config) => {
+    approval: async (config) => {
       const snapshot = readSnapshot(config);
+      await requireSdfLogin(config);
       return {
         ...deployApproval(snapshot.probes, config.runnerId),
         deploy: async () => {
@@ -207,6 +211,7 @@ async function deploy(args: string[]): Promise<number> {
   const config = configure(args, true);
   const snapshot = readSnapshot(config);
   prepareDeploy(config, snapshot);
+  await requireSdfLogin(config);
   const approved = args.includes("--approved");
   const { included, table, word } = deployApproval(
     snapshot.probes,
@@ -246,14 +251,12 @@ async function deployStep(
 ) {
   console.log(`
 Deploy ${label}`);
+  if (!(await sdfLoginPasses(config))) return 1;
   const { executionRoleIds } = buildSdfProject(config, snapshot, {
     deployed: true,
     rolesOnly,
   });
-  const status = await runSuitecloud(config, [
-    "project:deploy",
-    ...(approved ? [] : ["--dryrun"]),
-  ]);
+  const status = await upload(config, approved);
   // Only a real deploy that succeeded put the roles in the account: a later deploy may retire only those (#140).
   if (approved && status === 0) {
     recordAppliedRoles(config.sdfDir, executionRoleIds);
@@ -325,12 +328,15 @@ async function emptyScratch(config: Config) {
 async function cleanup(args: string[]): Promise<number> {
   const config = configure(args, true);
   const snapshot = readSnapshot(config);
+  await requireSdfLogin(config);
   const approved = args.includes("--approved");
   if (approved) {
     await confirmWrite(
       "CLEANUP",
       "This empties the scratch area, then turns the runner's, the Suitelet host's and the RESTlet host's deployments off and the execution roles inactive",
     );
+    // The prompt may have waited: check again before the runner empties anything.
+    await requireSdfLogin(config);
   } else {
     console.log(
       "Dry run only. This empties the scratch area, then turns the runner's, the Suitelet host's and the RESTlet host's deployments off and the execution roles inactive in the sandbox, so ask the user for approval, then rerun with --approved.",
@@ -353,13 +359,18 @@ async function cleanup(args: string[]): Promise<number> {
       );
     }
   }
+  if (!(await sdfLoginPasses(config))) {
+    if (approved) {
+      console.error(
+        "The deployments are still on: once this is fixed, run cleanup --approved again.",
+      );
+    }
+    return 1;
+  }
   const { executionRoleIds } = buildSdfProject(config, snapshot, {
     deployed: false,
   });
-  const status = await runSuitecloud(config, [
-    "project:deploy",
-    ...(approved ? [] : ["--dryrun"]),
-  ]);
+  const status = await upload(config, approved);
   if (approved && status === 0) {
     recordAppliedRoles(config.sdfDir, executionRoleIds);
   }
@@ -403,9 +414,32 @@ ${hint}`);
   }
 }
 
-/** Runs the SuiteCloud CLI and, when it fails for a known cause, says how to fix it. */
-async function runSuitecloud(config: Config, args: string[]) {
-  const { output, status } = await suitecloud(process.cwd(), config, args);
+/**
+ * The SDF login check before each SDF deploy: a prompt or an earlier step may
+ * have taken a while. False, with the reason printed, so the caller can say
+ * what is already applied. Call it before the build, since it takes seconds: a
+ * file added to the generated folder meanwhile would be uploaded.
+ */
+async function sdfLoginPasses(config: Config): Promise<boolean> {
+  try {
+    await requireSdfLogin(config);
+    return true;
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    console.error(error.message);
+    return false;
+  }
+}
+
+/**
+ * One SDF deploy (or its dry run) of the generated project: call it right after
+ * the build. When the SuiteCloud CLI fails for a known cause, says how to fix it.
+ */
+async function upload(config: Config, approved: boolean) {
+  const { output, status } = await suitecloud(process.cwd(), config, [
+    "project:deploy",
+    ...(approved ? [] : ["--dryrun"]),
+  ]);
   if (status !== 0) printHints(output);
   return status;
 }
@@ -426,7 +460,7 @@ const CI_NOTES = [
   "Accept Oracle's SuiteCloud license yourself in the pipeline; this package never does.",
 ].join("\n");
 
-/** The SDF login the SuiteCloud CLI already holds under {@link AUTH_ID}, as `account:manageauth --info` shows it. */
+/** An SDF login the SuiteCloud CLI holds, as `account:manageauth --info` shows it. */
 interface SdfLogin {
   account: string;
   role: string;
@@ -463,6 +497,113 @@ function readSdfProject(file: string): Record<string, unknown> | undefined {
   }
 }
 
+/** Reads the SDF login stored under `authId`: `stored` is undefined when it cannot be read. Print none of `info`, which names the account. */
+async function readStoredSdfLogin(config: Config, authId: string) {
+  // Its output names the account: keep it off the screen, but intact to compare.
+  const info = await suitecloud(
+    process.cwd(),
+    config,
+    ["account:manageauth", "--info", authId],
+    { keepUnscrubbed: true },
+  );
+  const stored =
+    info.status === 0 ? parseSdfLogin(info.unscrubbed ?? "") : undefined;
+  return { info, stored };
+}
+
+const sameAccount = (a: string, b: string) =>
+  a.toUpperCase() === b.toUpperCase();
+
+const projectJsonFile = (config: Config) => join(config.sdfDir, "project.json");
+
+/** `project.json`'s path as messages show it. */
+const shownProjectJson = (config: Config) =>
+  relative(process.cwd(), projectJsonFile(config));
+
+/** The refusal to deploy with the SDF login `project.json` names. */
+const stopped = (why: string) =>
+  new UsageError(
+    `Stopped: ${why} ${guideSection("troubleshooting", `\`deploy\` or \`cleanup\` stops on the SDF login`)}`,
+  );
+
+/**
+ * The auth id the SuiteCloud CLI would deploy with, which it reads from
+ * `project.json` itself: it takes none as an argument to `project:deploy`.
+ * Only the characters the CLI lets a person type in one, and the dot that
+ * `account:manageauth --rename` also takes: the CLI splits the value on spaces
+ * into arguments of its own, a leading `-` reads as an option, and Java on
+ * Windows expands `*` and `?` into file names, one argument each.
+ */
+function requireDefaultAuthId(config: Config): string {
+  const project = readSdfProject(projectJsonFile(config));
+  if (!project) {
+    throw stopped(
+      `${shownProjectJson(config)}, which names the SDF login to deploy with, is not a JSON object. Fix it, or delete it, then run suitescript-verify setup-ci.`,
+    );
+  }
+  const authId = project.defaultAuthId;
+  if (typeof authId !== "string" || !/^\w[\w.-]*$/.test(authId)) {
+    throw stopped(
+      `${shownProjectJson(config)} names no SDF login to deploy with (the file or its defaultAuthId is missing, or that id holds more than letters, digits, _, - and dots). Run suitescript-verify setup-ci, which writes it.`,
+    );
+  }
+  return authId;
+}
+
+/**
+ * Refuses unless the SDF login `project.json` names, which is the one the
+ * SuiteCloud CLI uploads with, is for the configured sandbox account. Never
+ * prints the login's account, nor its auth id, which a person may have named
+ * after a company.
+ */
+async function requireSdfLogin(config: Config) {
+  const { account } = requireSandbox(config);
+  const authId = requireDefaultAuthId(config);
+  const { info, stored } = await readStoredSdfLogin(config, authId);
+  const login = `the SDF login that defaultAuthId in ${shownProjectJson(config)} names`;
+  const check = `To see which account it is for, the user runs npx suitecloud account:manageauth --info <defaultAuthId> in their own terminal, ${WITH_PASSKEY}.`;
+  if (!stored) {
+    if (info.status !== 0) printHints(info.output);
+    throw stopped(
+      `could not read which account ${login} is for. The SuiteCloud CLI's answer is not shown, since it can name the account. ${check} If the CLI does not hold that login, run suitescript-verify setup-ci.`,
+    );
+  }
+  if (!sameAccount(stored.account, account)) {
+    throw stopped(
+      `${login} is not for the account in ${names.account}. ${check} If the setting is right, run suitescript-verify setup-ci to use a login for it; setup-ci says what to do when the login it finds is the one for the other account.`,
+    );
+  }
+  // The lookup takes seconds: the SuiteCloud CLI reads the file again when it deploys.
+  if (requireDefaultAuthId(config) !== authId) {
+    throw stopped(
+      `${login} changed while it was checked. Run the command again.`,
+    );
+  }
+}
+
+/** `doctor`'s step for the SDF login's account. */
+async function sdfLoginStep(config: Config): Promise<Check> {
+  const name = "The SDF login is for the configured sandbox account";
+  const fail = (next: string): Check => ({
+    name,
+    next,
+    ok: false,
+    owner: "maintainer",
+  });
+  try {
+    requireSandbox(config);
+  } catch {
+    return fail("Fix the steps above first: this needs the account.");
+  }
+  try {
+    await requireSdfLogin(config);
+    return { name, ok: true };
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    return fail(error.message);
+  }
+}
+
 /** How each refusal names the login the SuiteCloud CLI already holds. */
 const HOLDS_SDF_LOGIN = `The SuiteCloud CLI already holds an SDF login (auth id ${AUTH_ID})`;
 
@@ -496,23 +637,15 @@ async function reuseOrRefuseStoredSdfLogin(
   config: Config,
   account: string,
 ): Promise<number> {
-  // Its output names the account: keep it off the screen, but intact to compare.
-  const info = await suitecloud(
-    process.cwd(),
-    config,
-    ["account:manageauth", "--info", AUTH_ID],
-    { keepUnscrubbed: true },
-  );
-  const stored =
-    info.status === 0 ? parseSdfLogin(info.unscrubbed ?? "") : undefined;
-  if (stored && stored.account.toUpperCase() !== account.toUpperCase()) {
+  const { info, stored } = await readStoredSdfLogin(config, AUTH_ID);
+  if (stored && !sameAccount(stored.account, account)) {
     // Never the other account's id: only that it differs.
     console.log(
       `\n${HOLDS_SDF_LOGIN} for a different account, role ${stored.role}. ${CHECK_SDF_LOGIN} ${REPLACE_SDF_LOGIN}`,
     );
     return 1;
   }
-  const file = join(config.sdfDir, "project.json");
+  const file = projectJsonFile(config);
   const projectJsonPath = relative(process.cwd(), file) || file;
   if (!stored) {
     const cannotRead = `\n${HOLDS_SDF_LOGIN}, and setup-ci could not read which account and role it is for.`;

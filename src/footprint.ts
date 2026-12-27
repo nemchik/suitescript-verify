@@ -238,9 +238,13 @@ const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
 /** The count line and the warnings `doctor` adds, whether or not the deployed runner passes its self-check. */
-export async function footprintChecks(config: Config): Promise<Check[]> {
+export async function footprintChecks(
+  config: Config,
+  /** Whether the SDF login is for the configured account: nothing is listed through another one. */
+  loginOk: boolean,
+): Promise<Check[]> {
   const checks: Check[] = [];
-  const stale = await staleProbeFiles(config);
+  const stale = loginOk ? await staleProbeFiles(config) : undefined;
   let warnings: string[] | undefined;
   let unread: string | undefined;
   let held: string[] | undefined;

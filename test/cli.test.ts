@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { installCliHint } from "./fixtures/hints.ts";
+import { installSuitecloud, useLogin } from "./fixtures/suitecloud.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const bin = join(
@@ -72,14 +73,9 @@ function fakeProject({ withCli = true } = {}) {
   temps.push(project);
   mkdirSync(join(project, "verification", "sdf"), { recursive: true });
   if (withCli) {
-    const dir = join(
-      project,
-      "node_modules",
-      "@oracle",
-      "suitecloud-cli",
-      "src",
-    );
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(project, "node_modules/@oracle/suitecloud-cli"), {
+      recursive: true,
+    });
     writeFileSync(
       join(
         project,
@@ -90,8 +86,8 @@ function fakeProject({ withCli = true } = {}) {
       ),
       '{"name":"@oracle/suitecloud-cli","version":"0.0.0"}',
     );
-    writeFileSync(
-      join(dir, "suitecloud.js"),
+    installSuitecloud(
+      project,
       `process.stdout.write([process.argv.includes("--dryrun") ? "PREVIEW SUMMARY" : "DEPLOY SUMMARY", "Account: Example Co", "Account ID: TSTDRV0000000", "Project: example", ""].join("\\n"));
       require("node:fs").writeFileSync(${JSON.stringify(join(project, "calls.json"))}, JSON.stringify({
         args: process.argv.slice(2),
@@ -100,23 +96,12 @@ function fakeProject({ withCli = true } = {}) {
         passkey: process.env.SUITECLOUD_CI_PASSKEY ?? null,
       }));`,
     );
-  }
+  } else useLogin(join(project, "verification", "sdf"));
   return project;
 }
 
-/** Replaces the fake SuiteCloud CLI's script, for a test that needs it to print something else. */
-const fakeCliScript = (project: string, script: string) =>
-  writeFileSync(
-    join(
-      project,
-      "node_modules",
-      "@oracle",
-      "suitecloud-cli",
-      "src",
-      "suitecloud.js",
-    ),
-    script,
-  );
+/** Installs the fake SuiteCloud CLI again (and its SDF login) with another script, for a test that needs it to print something else. */
+const fakeCliScript = installSuitecloud;
 
 const calls = (project: string) =>
   JSON.parse(readFileSync(join(project, "calls.json"), "utf8")) as {
@@ -233,7 +218,7 @@ describe("deploy", () => {
 
   it("moves the verification folder with --dir", () => {
     const project = fakeProject();
-    mkdirSync(join(project, "elsewhere", "sdf"), { recursive: true });
+    useLogin(join(project, "elsewhere", "sdf"));
     const result = cli(["deploy", "--dir", "elsewhere"], project);
     assert.equal(result.status, 0, result.stderr);
     assert.match(calls(project).cwd.replaceAll("\\", "/"), /elsewhere\/sdf$/);
@@ -347,7 +332,7 @@ describe("layered configuration", () => {
   it("falls back to the default SDF folder, then each layer overrides the last", () => {
     const project = fakeProject();
     for (const dir of ["one", "two", "three"]) {
-      mkdirSync(join(project, dir), { recursive: true });
+      useLogin(join(project, dir));
     }
     const cwdAfter = (env: Record<string, string> = {}) => {
       assert.equal(cli(["deploy"], project, env).status, 0);
@@ -374,7 +359,7 @@ describe("layered configuration", () => {
 
   it("moves the env files with --dir", () => {
     const project = fakeProject();
-    mkdirSync(join(project, "elsewhere", "custom"), { recursive: true });
+    useLogin(join(project, "elsewhere", "custom"));
     write(project, "elsewhere/.env", `${sdfKey}=elsewhere/custom\n`);
     write(project, "verification/.env", `${sdfKey}=nowhere\n`);
     const result = cli(["deploy", "--dir", "elsewhere"], project);
@@ -970,6 +955,7 @@ describe("a project nested in a subfolder of a repository", () => {
     );
     assert.equal(doctor.stdout.includes("not gitignored"), false);
 
+    useLogin(join(tools, "sdf"));
     const deploy = cli(["deploy", "--dir", "."], tools);
     assert.equal(deploy.status, 0, deploy.stderr);
     assert.ok(existsSync(join(tools, "sdf", "src", "manifest.xml")));

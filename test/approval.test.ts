@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { installSuitecloud } from "./fixtures/suitecloud.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 /**
@@ -76,11 +77,7 @@ if (first && fs.existsSync(during)) {
 function project(probes: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "suitescript-verify-approval-"));
   temps.push(dir);
-  write(
-    dir,
-    "node_modules/@oracle/suitecloud-cli/src/suitecloud.js",
-    fakeCli(dir),
-  );
+  installSuitecloud(dir, fakeCli(dir));
   mkdirSync(join(dir, "verification", "sdf"), { recursive: true });
   for (const [slug, text] of Object.entries(probes)) {
     write(dir, `verification/probes/${slug}.js`, text);

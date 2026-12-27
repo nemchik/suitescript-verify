@@ -15,6 +15,7 @@ import { delimiter, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { installCliHint } from "./fixtures/hints.ts";
+import { answerInfo } from "./fixtures/suitecloud.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -72,7 +73,7 @@ const deployed = JSON.stringify({
 /**
  * The fake SuiteCloud CLI: logs only the command it was given (never an
  * argument, which can hold the account) and acts as the real one does for
- * setup: account:setup:ci stores an SDF login and the project's default auth id,
+ * setup: account:setup:ci stores an SDF login (not in plain text) and the project's default auth id,
  * and a real deploy makes the fake NetSuite's runner answer its self-check,
  * with the build fingerprint the deploy baked into the generated runner.
  */
@@ -88,10 +89,16 @@ if (fails) {
 }
 if (command === "account:manageauth" && process.env.FAKE_SUITECLOUD_INFO) {
   console.log(process.env.FAKE_SUITECLOUD_INFO);
+  process.exit(0);
+}
+const credentials = path.join(os.homedir(), ".suitecloud-sdk", "credentials_ci.p12");
+if (fs.existsSync(credentials)) {
+  ${answerInfo('JSON.parse(Buffer.from(fs.readFileSync(credentials, "utf8"), "base64").toString())')}
 }
 if (command === "account:setup:ci") {
   fs.mkdirSync(path.join(os.homedir(), ".suitecloud-sdk"), { recursive: true });
-  fs.writeFileSync(path.join(os.homedir(), ".suitecloud-sdk", "credentials_ci.p12"), "x");
+  const given = (flag) => process.argv[process.argv.indexOf(flag) + 1];
+  fs.writeFileSync(credentials, Buffer.from(JSON.stringify({ [given("--authid")]: given("--account") })).toString("base64"));
   fs.writeFileSync("project.json", JSON.stringify({ defaultAuthId: "suitescript-verify" }));
 }
 if (command === "project:deploy" && !process.argv.includes("--dryrun") && fs.existsSync(path.join("src", "FileCabinet"))) {
@@ -128,6 +135,17 @@ const needsJava =
   process.platform === "win32" && !machineJava
     ? "needs Java 17 or 21 on Windows"
     : false;
+
+/** A first run's commands: the login is checked before the prompt, before each SDF deploy and by doctor. */
+const firstRunCommands = [
+  "account:setup:ci",
+  "account:manageauth",
+  "account:manageauth",
+  "project:deploy",
+  "account:manageauth",
+  "project:deploy",
+  "account:manageauth",
+];
 
 interface Project {
   dir: string;
@@ -289,11 +307,7 @@ describe("setup", () => {
       [...order].sort((a, b) => a - b),
     );
     // The deploy is the confirmed one, not a dry run, and no license was accepted.
-    assert.deepEqual(p.commands(), [
-      "account:setup:ci",
-      "project:deploy",
-      "project:deploy",
-    ]);
+    assert.deepEqual(p.commands(), firstRunCommands);
     const env = localEnv(p);
     assert.match(env, /^SUITESCRIPT_VERIFY_ACCOUNT=7654321_SB2$/m);
     assert.match(env, /^SUITESCRIPT_VERIFY_CLIENT_ID=typed-client-id$/m);
@@ -382,11 +396,8 @@ describe("setup", () => {
       );
     }
     assert.match(result.stdout, /All checks passed\./);
-    assert.deepEqual(p.commands(), [
-      "account:setup:ci",
-      "project:deploy",
-      "project:deploy",
-    ]);
+    // The rerun adds only doctor's check of the login.
+    assert.deepEqual(p.commands(), [...firstRunCommands, "account:manageauth"]);
     assert.equal(localEnv(p), before);
   });
 
@@ -403,13 +414,39 @@ describe("setup", () => {
       }),
     });
     assert.ok(existsSync(late), result.all);
-    assert.equal(p.commands().at(-1), "project:deploy");
+    assert.deepEqual(p.commands(), firstRunCommands);
     const uploaded = filesUnder(join(p.dir, "verification/sdf/src"));
     assert.ok(uploaded.some((file) => file.endsWith("restlet.js")));
     assert.equal(
       uploaded.some((file) => file.endsWith("late.js")),
       false,
     );
+  });
+
+  it("stops before asking for the word when project.json names a login for another account, and sends nothing", {
+    skip: !hasOpenssl ? "needs openssl" : needsJava,
+  }, () => {
+    const p = project();
+    // Another project's login: already stored, so setup skips registering one.
+    write(
+      p.home,
+      ".suitecloud-sdk/credentials_ci.p12",
+      Buffer.from('{"acme-production":"1111111"}').toString("base64"),
+    );
+    write(
+      p.dir,
+      "verification/sdf/project.json",
+      '{"defaultAuthId":"acme-production"}',
+    );
+    const result = cli(p, ["setup"], fakeTerminal(firstRun));
+    assert.equal(result.status, 1, result.all);
+    assert.match(result.stdout, /Step 6 of 8: [^\n]*already passes, skipped/);
+    assert.match(
+      result.stderr,
+      /not for the account in SUITESCRIPT_VERIFY_ACCOUNT/,
+    );
+    assert.doesNotMatch(result.all, /to deploy now|1111111|acme/);
+    assert.deepEqual(p.commands(), ["account:manageauth"]);
   });
 
   it("asks for the highest level among the writing probes instead of DEPLOY, and deploys on it alone", {
@@ -440,15 +477,11 @@ describe("setup", () => {
     assert.match(refused.stdout, /Type EDIT to deploy now/);
     assert.match(refused.stdout, /LIST_CUSTJOB/);
     assert.match(refused.stdout, /Skipped the deploy\./);
-    assert.deepEqual(wrong.commands(), ["account:setup:ci"]);
+    assert.ok(!wrong.commands().includes("project:deploy"));
     const right = project();
     write(right.dir, "verification/probes/edit-job.js", writer);
     cli(right, ["setup"], fakeTerminal(answers("EDIT")));
-    assert.deepEqual(right.commands(), [
-      "account:setup:ci",
-      "project:deploy",
-      "project:deploy",
-    ]);
+    assert.deepEqual(right.commands(), firstRunCommands);
   });
 
   it("keeps an existing value on Enter, replaces one typed anew, and goes on to doctor when the deploy is declined", {
@@ -489,7 +522,7 @@ describe("setup", () => {
     }
     // Declined: no deploy, and doctor still runs and says to deploy first.
     assert.match(result.stdout, /Skipped the deploy\./);
-    assert.deepEqual(p.commands(), ["account:setup:ci"]);
+    assert.ok(!p.commands().includes("project:deploy"));
     assert.match(result.stdout, /Step 8 of 8: doctor/);
     assert.match(result.stdout, /Deploy first/);
     assert.equal(result.status, 1);

@@ -15,6 +15,7 @@ import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { fakeAccount } from "./fixtures/fake-account.ts";
 import { fakeNetSuite, load } from "./fixtures/load.ts";
+import { installSuitecloud } from "./fixtures/suitecloud.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 /**
@@ -69,11 +70,7 @@ type Project = {
 function project(): Project {
   const dir = mkdtempSync(join(tmpdir(), "suitescript-verify-scratch-"));
   temps.push(dir);
-  write(
-    dir,
-    "node_modules/@oracle/suitecloud-cli/src/suitecloud.js",
-    fakeCli(dir),
-  );
+  installSuitecloud(dir, fakeCli(dir));
   const { privateKey } = generateKeyPairSync("ec", {
     namedCurve: "prime256v1",
   });

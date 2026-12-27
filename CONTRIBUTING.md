@@ -14,15 +14,16 @@ npm run format           # type-checks, then applies Biome's fixes
 
 Use `npm run test:local` while you work. Both commands run the same tests on the same build, and differ in how they run it:
 
-|                         | `npm run test:local`                                  | `npm test` (CI, and before a release)             |
-| ----------------------- | ----------------------------------------------------- | ------------------------------------------------- |
-| A test file             | One process, shared by every run of the command in it | One process                                       |
-| The built command       | A new thread of that process for each run             | A new process for each run, as a person starts it |
-| The fake SuiteCloud CLI | A new thread for each run                             | A new process for each run                        |
+|                             | `npm run test:local`                                  | `npm test` (CI, and before a release)             |
+| --------------------------- | ----------------------------------------------------- | ------------------------------------------------- |
+| A test file                 | One process, shared by every run of the command in it | One process                                       |
+| The built command           | A new thread of that process for each run             | A new process for each run, as a person starts it |
+| The fake SuiteCloud CLI     | A new thread for each run                             | A new process for each run                        |
+| `git`, outside a repository | Its exit code, without starting it                    | A new process                                     |
 
-Most of the time goes into starting processes, which is slow on Windows. A thread runs the same built file and keeps its own exit code, timers, globals and environment, but it is still a stand-in. An experiment that shared a process once hid a lost exit code and a timer left running, so CI starts the real command. `test/threads.test.ts` checks that a thread and a process give the same answers. When a test fails in only one of the two, trust `npm test`.
+Most of the time goes into starting processes, which is slow on Windows. A thread runs the same built file and keeps its own exit code, timers, globals and environment, but it is still a stand-in. An experiment that shared a process once hid a lost exit code and a timer left running, so CI starts the real command. `test/threads.test.ts` checks that a thread and a process agree on exit codes, timers, output and the environment. When a test fails in only one of the two, trust `npm test`.
 
-In a test, run the command through `runBin` in `test/fixtures/bin.ts` (or `cli` in `project.ts`), so that it works both ways. Start a real process only when the test needs one, such as output read while the command is still running. A test must leave the environment, the working folder and timers as it found them: `npm run test:local` fails one that does not (`test/fixtures/local.ts`).
+In a test, run the command through `runBin` in `test/fixtures/bin.ts` (or `cli` in `project.ts`), so that it works both ways. Start a real process only when the test needs one, such as output read while the command is still running. A test must leave the environment and the working folder as it found them, and no timer running: `npm run test:local` fails one that does not (`test/fixtures/local.ts`).
 
 Git hooks (lefthook) run Biome on staged files before each commit.
 

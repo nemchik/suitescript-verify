@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { type MessagePort, Worker, workerData } from "node:worker_threads";
+import type { RunResult } from "./bin.ts";
 import type { Request } from "./threads.ts";
 
 /**
@@ -58,28 +59,42 @@ async function run(
   return status;
 }
 
-for (;;) {
-  const [program] = (await once(port, "message")) as [Program];
+/** Runs the command, and the SuiteCloud CLI each time the command asks for it. */
+async function runCommand(program: Program): Promise<RunResult> {
   const output: Record<"stderr" | "stdout", Buffer[]> = {
     stderr: [],
     stdout: [],
   };
+  let suitecloudRuns = Promise.resolve();
   const status = await run(
     program,
     ["--import", spawnInThread],
     (stream, chunk) => output[stream].push(chunk),
     (command) =>
       // The command waits for the SuiteCloud CLI and does nothing meanwhile, so the two can take turns with the working folder.
-      command.on("message", async (suitecloud: Program) => {
-        await moveTo(suitecloud.cwd);
-        const code = await run(suitecloud, [], (stream, chunk) =>
-          command.postMessage({ chunk, stream }),
-        );
-        await moveTo(program.cwd);
-        command.postMessage({ code });
+      command.on("message", (suitecloud: Program) => {
+        suitecloudRuns = suitecloudRuns.then(async () => {
+          await moveTo(suitecloud.cwd);
+          const code = await run(suitecloud, [], (stream, chunk) =>
+            command.postMessage({ chunk, stream }),
+          );
+          await moveTo(program.cwd);
+          command.postMessage({ code });
+        });
       }),
   );
+  // One the command did not wait for must not go on into the next run.
+  await suitecloudRuns;
   const text = (stream: "stderr" | "stdout") =>
     Buffer.concat(output[stream]).toString("utf8");
-  ask({ result: { status, stderr: text("stderr"), stdout: text("stdout") } });
+  return { status, stderr: text("stderr"), stdout: text("stdout") };
+}
+
+for (;;) {
+  const [program] = (await once(port, "message")) as [Program];
+  try {
+    ask({ result: await runCommand(program) });
+  } catch (error) {
+    ask({ error });
+  }
 }

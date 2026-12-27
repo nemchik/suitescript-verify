@@ -137,6 +137,37 @@ describe("a run in a thread", () => {
     );
   });
 
+  it("fails as a process does when the SuiteCloud CLI cannot start, and the next run is not affected", () => {
+    const text = `import { spawn } from "node:child_process";
+      const child = spawn(process.execPath, [process.cwd() + "/suitecloud.js"], { cwd: "missing", stdio: ["inherit", "pipe", "pipe"] });
+      child.on("error", (error) => console.log(error.code));`;
+    assert.equal(both(text).stdout, "ENOENT\n");
+    assert.equal(both('console.log("next");').stdout, "next\n");
+  });
+
+  it("reports a run that cannot start, and the next run is not affected", () => {
+    const { entry, options } = program("");
+    const env = { NODE_OPTIONS: "--no-such-option" };
+    assert.throws(
+      () => runInThread(entry, [], { ...options, env }),
+      /no-such-option/,
+    );
+    assert.equal(both('console.log("next");').stdout, "next\n");
+  });
+
+  it("waits for a SuiteCloud CLI the command left running, which cannot reach the next run", () => {
+    const dir = tempFolder();
+    write(dir, "suitecloud.js", "setTimeout(() => {}, 300);");
+    const { entry, options } = program(
+      `import { spawn } from "node:child_process";
+      spawn(process.execPath, [process.cwd() + "/suitecloud.js"], { cwd: process.cwd(), env: {}, stdio: ["inherit", "pipe", "pipe"] });
+      setTimeout(() => process.exit(7), 50);`,
+      dir,
+    );
+    assert.equal(runInThread(entry, [], options).status, 7);
+    assert.equal(both('console.log("next");').stdout, "next\n");
+  });
+
   it("knows a git repository from any other folder", () => {
     const ask = `import { spawnSync } from "node:child_process";
       console.log(spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: process.cwd(), encoding: "utf8" }).status);`;

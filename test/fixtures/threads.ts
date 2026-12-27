@@ -5,6 +5,7 @@ import {
   Worker,
 } from "node:worker_threads";
 import type { RunOptions, RunResult } from "./bin.ts";
+import type { Program } from "./thread-starter.ts";
 
 /**
  * Runs a program in a thread of this process, to save the start of a process.
@@ -14,11 +15,13 @@ import type { RunOptions, RunResult } from "./bin.ts";
  * only once nothing is left running in it. The working folder and the home
  * folder belong to the whole process, and only its main thread can set them.
  * That thread, where the tests are, does so and then sleeps until the run has
- * ended, so nothing else runs while they differ.
+ * ended, so nothing else runs while they differ. One difference stays: on
+ * Windows the names in a thread's copy of the environment are case-sensitive.
  */
 
-/** What the starter asks of the sleeping thread: another working folder, or to wake up with the result. */
-export type Request = { cwd: string } | { result: RunResult };
+/** What the starter asks of the sleeping thread: another working folder, or to wake up with the result or with what went wrong. */
+export type Request =
+  { cwd: string } | { error: unknown } | { result: RunResult };
 
 /** A run that never ends fails its own test instead of holding up the rest. */
 const defaultLimitMs = 300_000;
@@ -75,19 +78,23 @@ export function runInThread(
   try {
     process.chdir(cwd);
     setHome(env);
-    port.postMessage({ args, cwd, entry, env: { ...env } });
+    const program: Program = { args, cwd, entry, env: { ...env } };
+    port.postMessage(program);
     for (;;) {
       const request = nextRequest(started, until);
       if (!request) {
-        // Ends the run too. The next one gets a new starter.
-        void thread.terminate();
-        started = undefined;
         throw new Error(`still running after ${limitMs} ms: ${args.join(" ")}`);
       }
       if ("result" in request) return request.result;
+      if ("error" in request) throw request.error;
       process.chdir(request.cwd);
       port.postMessage("moved");
     }
+  } catch (error) {
+    // Ends the run too. The next one gets a new starter, so it cannot get this one's answers.
+    void thread.terminate();
+    started = undefined;
+    throw error;
   } finally {
     process.chdir(before.cwd);
     setHome(before.env);

@@ -6,10 +6,10 @@ import { runInThread } from "./threads.ts";
 /**
  * Preloaded into each test file by `npm run test:local`: the file and every run
  * of the command in it share one process. A test that leaves the environment or
- * the working folder changed, or a timer running, fails here instead of
- * changing what a later test sees.
+ * the working folder changed fails here, and both are put back for the next one.
+ * A test that leaves a timer running fails too, so it shows where it came from.
  */
-runWith((entry, args, options) => runInThread(entry, args, options));
+runWith(runInThread);
 
 const state = () => ({ cwd: process.cwd(), env: { ...process.env } });
 const before = state();

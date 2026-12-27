@@ -86,43 +86,37 @@ export function readScratch(value: unknown): ScratchReports | undefined {
   return reports.cleanup || reports.sweep ? reports : undefined;
 }
 
-/** The reports with each reason withheld, for one that does not pass the output checks: the counts alone are safe to show. */
-export const withholdReasons = (
-  reports: ScratchReports | undefined,
-): ScratchReports | undefined =>
-  reports &&
-  Object.fromEntries(
-    Object.entries(reports).map(([step, report]) => [
-      step,
-      report.error === undefined
-        ? report
-        : {
-            ...report,
-            error: "the reason is withheld: it did not pass the output checks",
-          },
-    ]),
-  );
-
 /** What a failed step left behind, in words: the count when the host gave one. */
 const left = (report: ScratchReport) =>
   report.failed === undefined
     ? "some scratch items"
     : `${report.failed} scratch item(s)`;
 
-/** The warnings for a run whose cleanup or sweep failed (a step that went fine says nothing). */
-export function scratchWarnings(reports: ScratchReports | undefined) {
+/**
+ * The warnings for a run whose cleanup or sweep failed (a step that went fine
+ * says nothing). A refused run shows no text from the account, so its warnings
+ * give the count and withhold the reason.
+ */
+export function scratchWarnings(
+  reports: ScratchReports | undefined,
+  { refused = false } = {},
+) {
   const warnings: string[] = [];
+  const why = (reason: string) => {
+    if (refused) return " (the reason is withheld: the output was refused)";
+    return reason ? ` (${reason})` : "";
+  };
   const next =
     "The next write run's sweep removes anything old enough, and `cleanup` removes the rest.";
   const { cleanup, sweep } = reports ?? {};
   if (cleanup?.error !== undefined) {
     warnings.push(
-      `WARNING: the scratch cleanup after this run failed, so ${left(cleanup)} may still be in the sandbox${cleanup.error ? ` (${cleanup.error})` : ""}. ${next}`,
+      `WARNING: the scratch cleanup after this run failed, so ${left(cleanup)} may still be in the sandbox${why(cleanup.error)}. ${next}`,
     );
   }
   if (sweep?.error !== undefined) {
     warnings.push(
-      `WARNING: the scratch sweep before this run failed, so ${left(sweep)} from earlier runs may still be in the sandbox${sweep.error ? ` (${sweep.error})` : ""}. ${next}`,
+      `WARNING: the scratch sweep before this run failed, so ${left(sweep)} from earlier runs may still be in the sandbox${why(sweep.error)}. ${next}`,
     );
   }
   return warnings;

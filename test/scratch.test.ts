@@ -750,15 +750,22 @@ describe("the RESTlet host's scratch area", () => {
     assert.equal(refused.status, 1, refused.all);
     assert.match(refused.stderr, /not awaited at later/);
     warned(refused.stderr);
-    // Output that the CLI refuses still leaves the items behind.
+    // Output that the CLI refuses still leaves the items behind, but shows no text from the account.
     const unsafe = runWith("ask person@example.com");
     assert.equal(unsafe.status, 1, unsafe.all);
     assert.match(unsafe.stderr, /Refusing to print or record the output/);
-    assert.doesNotMatch(unsafe.all, /person@/);
-    warned(unsafe.stderr);
+    assert.doesNotMatch(unsafe.all, /person@|RCRD_IN_USE/);
+    for (const step of ["cleanup after", "sweep before"]) {
+      assert.match(
+        unsafe.stderr,
+        new RegExp(
+          `WARNING: the scratch ${step} this run failed, so 1 scratch item\\(s\\).*the reason is withheld`,
+        ),
+      );
+    }
   });
 
-  it("warns without the reason when the reason itself does not pass the output checks", () => {
+  it("warns without the reason when the reason itself is why the output is refused", () => {
     const p = project();
     write(p.dir, "verification/probes/one.js", probeSource([restlet]));
     for (const [error, leak] of [

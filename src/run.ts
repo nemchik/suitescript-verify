@@ -31,7 +31,7 @@ import {
 } from "./response.ts";
 import { resultsDraft } from "./results.ts";
 import { permissionSet, readLevels } from "./roles.ts";
-import { readScratch, scratchWarnings, withholdReasons } from "./scratch.ts";
+import { readScratch, scratchWarnings } from "./scratch.ts";
 import {
   type Creds,
   positionals,
@@ -109,19 +109,12 @@ function validateParams(probe: Probe, args: string[]): Record<string, string> {
   );
 }
 
-/**
- * The scratch warnings for an answer the output checks refused. The reports go
- * through the same checks on their own, and lose their reasons if they fail.
- */
-function refusedScratchNotes(text: string, known: KnownIds): string[] {
+/** The scratch warnings for an answer the output checks refused; none when it is not JSON. */
+function refusedScratchNotes(text: string): string[] {
   try {
-    const scratch = JSON.stringify(JSON.parse(text)?.scratch ?? null);
-    const checked = scrub(scratch, known);
-    return scratchWarnings(
-      checked.problems.length > 0
-        ? withholdReasons(readScratch(JSON.parse(scratch)))
-        : readScratch(JSON.parse(checked.text)),
-    );
+    return scratchWarnings(readScratch(JSON.parse(text)?.scratch), {
+      refused: true,
+    });
   } catch {
     return [];
   }
@@ -384,7 +377,7 @@ export async function runProbe(
     throw new UsageError(
       [
         `Refusing to print or record the output: ${scrubbed.problems.join("; ")}. Review it by hand.`,
-        ...refusedScratchNotes(text, known),
+        ...refusedScratchNotes(text),
       ].join("\n"),
     );
   }

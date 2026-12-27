@@ -597,12 +597,20 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     }
     return undefined;
   };
-  /** `<name>: <message>` for an error (a NetSuite error is not an Error), else the value's kind and value: `string "no"`, `object {"code":7}`, `null`. */
+  /**
+   * `<name>: <message>` for an error, else the value's kind and value:
+   * `string "no"`, `object {"code":7}`, `null`. A NetSuite error is not an
+   * Error, so anything with both a name and a message, at least one of them a
+   * string, is an error too.
+   */
   const describe = (e) => {
     if (e === null || e === undefined) return String(e);
+    const held = Object(e);
     if (
       e instanceof Error ||
-      (typeof e.name === "string" && typeof e.message === "string")
+      ("name" in held &&
+        "message" in held &&
+        (typeof e.name === "string" || typeof e.message === "string"))
     ) {
       return `${e.name}: ${e.message}`;
     }
@@ -622,7 +630,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     try {
       return `REJECTS: ${typeof e === "object" ? describe(e) : String(e)}`;
     } catch (_) {
-      return "REJECTS: (a value that cannot be shown)";
+      return `REJECTS: ${typeof e} (a value that cannot be shown)`;
     }
   };
   /** A script's usage entry. `exceeded: true` is added when the caught error's `name` is SSS_USAGE_LIMIT_EXCEEDED (never parsed from text: a NetSuite error is not an Error) or the after reading is 0. */

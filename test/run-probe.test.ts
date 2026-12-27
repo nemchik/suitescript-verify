@@ -2478,6 +2478,7 @@ describe("RESTlet probes that return a Promise", () => {
       ["plain words", "REJECTS: plain words"],
       [42, "REJECTS: 42"],
       [{ code: 7 }, 'REJECTS: object {"code":7}'],
+      [{ id: "a1", message: null, name: "MY_CODE" }, "REJECTS: MY_CODE: null"],
     ] as const) {
       const runner = runnerWith(() => Promise.reject(reason));
       assert.equal((await runner.post(asked)).result, expected);
@@ -2494,7 +2495,15 @@ describe("RESTlet probes that return a Promise", () => {
     [{ code: 7 }, 'THROWS: object {"code":7}'],
     [{ message: "no name" }, 'THROWS: object {"message":"no name"}'],
     [[1, "a"], 'THROWS: array [1,"a"]'],
+    [{ name: "x" }, 'THROWS: object {"name":"x"}'],
+    [
+      { message: null, name: null },
+      'THROWS: object {"message":null,"name":null}',
+    ],
     [{ message: "gone", name: "NOT_FOUND" }, "THROWS: NOT_FOUND: gone"],
+    // An error with one part missing stays an error: its ids and stack are not shown.
+    [{ id: "a1", message: null, name: "MY_CODE" }, "THROWS: MY_CODE: null"],
+    [{ message: "gone", name: null, stack: ["at"] }, "THROWS: null: gone"],
   ] as const;
 
   it("reports a thrown value that is not an error by its kind and value", () => {
@@ -2508,16 +2517,28 @@ describe("RESTlet probes that return a Promise", () => {
     }
   });
 
-  it("reports a thrown value that cannot be shown by its kind, never throwing", () => {
+  it("reports a thrown or rejected value that cannot be shown by its kind, never throwing", async () => {
     const loop: Record<string, unknown> = {};
     loop.self = loop;
-    const runner = runnerWith(() => {
-      throw loop;
-    });
-    assert.equal(
-      (runner.post(asked) as Answer).result,
-      "THROWS: object (a value that cannot be shown)",
-    );
+    const getter = {
+      get code() {
+        throw new Error("no");
+      },
+    };
+    for (const value of [loop, getter]) {
+      const throws = runnerWith(() => {
+        throw value;
+      });
+      assert.equal(
+        (throws.post(asked) as Answer).result,
+        "THROWS: object (a value that cannot be shown)",
+      );
+      const rejects = runnerWith(() => Promise.reject(value));
+      assert.equal(
+        (await rejects.post(asked)).result,
+        "REJECTS: object (a value that cannot be shown)",
+      );
+    }
   });
 
   it("puts a thrown value through the output checks: a configured id is replaced, an identifier or a record refused", () => {

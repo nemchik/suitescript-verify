@@ -92,20 +92,31 @@ const left = (report: ScratchReport) =>
     ? "some scratch items"
     : `${report.failed} scratch item(s)`;
 
-/** The warnings for a run whose cleanup or sweep failed (a step that went fine says nothing). */
-export function scratchWarnings(reports: ScratchReports | undefined) {
+/**
+ * The warnings for a run whose cleanup or sweep failed (a step that went fine
+ * says nothing). A refused run shows no text from the account, so its warnings
+ * give the count and withhold the reason.
+ */
+export function scratchWarnings(
+  reports: ScratchReports | undefined,
+  { refused = false } = {},
+) {
   const warnings: string[] = [];
+  const why = (reason: string) => {
+    if (refused) return " (the reason is withheld: the output was refused)";
+    return reason ? ` (${reason})` : "";
+  };
   const next =
     "The next write run's sweep removes anything old enough, and `cleanup` removes the rest.";
   const { cleanup, sweep } = reports ?? {};
   if (cleanup?.error !== undefined) {
     warnings.push(
-      `WARNING: the scratch cleanup after this run failed, so ${left(cleanup)} may still be in the sandbox${cleanup.error ? ` (${cleanup.error})` : ""}. ${next}`,
+      `WARNING: the scratch cleanup after this run failed, so ${left(cleanup)} may still be in the sandbox${why(cleanup.error)}. ${next}`,
     );
   }
   if (sweep?.error !== undefined) {
     warnings.push(
-      `WARNING: the scratch sweep before this run failed, so ${left(sweep)} from earlier runs may still be in the sandbox${sweep.error ? ` (${sweep.error})` : ""}. ${next}`,
+      `WARNING: the scratch sweep before this run failed, so ${left(sweep)} from earlier runs may still be in the sandbox${why(sweep.error)}. ${next}`,
     );
   }
   return warnings;

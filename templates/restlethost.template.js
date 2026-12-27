@@ -77,6 +77,7 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
     lostAwait,
     rejection,
     slotMismatch,
+    thrown,
     usageEntry,
   } = shared;
 
@@ -149,7 +150,7 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
           ? probe.run(checked.params, { scratch: area.context })
           : probe.run(checked.params);
       } catch (e) {
-        return answer(`THROWS: ${e.name}: ${e.message}`, e);
+        return answer(thrown(e), e);
       }
       // Only a probe that returns a thenable gets a promise back: a synchronous
       // probe keeps its synchronous answer.

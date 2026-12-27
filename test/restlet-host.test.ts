@@ -268,6 +268,15 @@ describe("the generated RESTlet host", () => {
     const rejected = await rejecting.post(body);
     assert.equal(rejected.result, "REJECTS: RangeError: late");
     assert.ok(rejected.usage);
+    for (const [value, expected] of [
+      [null, "THROWS: null"],
+      [{ code: 7 }, 'THROWS: object {"code":7}'],
+    ] as const) {
+      const odd = hostAs(p, () => {
+        throw value;
+      });
+      assert.equal(odd.post(body).result, expected);
+    }
     const lost = hostAs(p, () => ({ later: Promise.resolve(1) }));
     const answer = lost.post(body) as Record<string, unknown>;
     assert.match(String(answer.error), /not awaited at later/);

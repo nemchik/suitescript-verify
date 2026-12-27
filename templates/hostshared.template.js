@@ -4,8 +4,8 @@
  * checked for (a Promise that was never awaited, a rejection), a script's usage
  * entry, and the levels an execution role really holds, read with
  * `getPermission` (a custom record's by the name NetSuite stores it under, found
- * through `N/url`). The runner keeps its own copies of the first four helpers (it
- * is a separate script), and a test fails if they drift apart.
+ * through `N/url`). The runner is a separate script, so it keeps its own copy of
+ * each helper it needs too, and a test fails if the copies drift apart.
  *
  * @NApiVersion 2.1
  */
@@ -52,20 +52,40 @@ define(["N/runtime", "N/url"], (runtime, url) => {
     return undefined;
   };
 
-  /** What a rejection reports: `REJECTS: <name>: <message>` for an error, else the rejected value as text. */
+  /**
+   * `<name>: <message>` for an error, else the value's kind and value:
+   * `string "no"`, `object {"code":7}`, `null`. A NetSuite error is not an
+   * Error, so anything with both a name and a message, at least one of them a
+   * string, is an error too.
+   */
+  const describe = (e) => {
+    if (e === null || e === undefined) return String(e);
+    const held = Object(e);
+    if (
+      e instanceof Error ||
+      ("name" in held &&
+        "message" in held &&
+        (typeof e.name === "string" || typeof e.message === "string"))
+    ) {
+      return `${e.name}: ${e.message}`;
+    }
+    const kind = Array.isArray(e) ? "array" : typeof e;
+    return `${kind} ${["array", "object", "string"].includes(kind) ? JSON.stringify(e) : String(e)}`;
+  };
+  /** What a throw reports: `THROWS: ` and what was thrown. */
+  const thrown = (e) => {
+    try {
+      return `THROWS: ${describe(e)}`;
+    } catch (_) {
+      return `THROWS: ${typeof e} (a value that cannot be shown)`;
+    }
+  };
+  /** What a rejection reports: `REJECTS: ` and what a throw would report, but a string or other primitive as its plain text, as saved expected outputs hold it. */
   const rejection = (e) => {
     try {
-      if (
-        e !== null &&
-        typeof e === "object" &&
-        typeof e.name === "string" &&
-        typeof e.message === "string"
-      ) {
-        return `REJECTS: ${e.name}: ${e.message}`;
-      }
-      return `REJECTS: ${String(e)}`;
+      return `REJECTS: ${typeof e === "object" ? describe(e) : String(e)}`;
     } catch (_) {
-      return "REJECTS: (a value that cannot be shown)";
+      return `REJECTS: ${typeof e} (a value that cannot be shown)`;
     }
   };
   /** A script's usage entry. `exceeded: true` is added when the caught error's `name` is SSS_USAGE_LIMIT_EXCEEDED (never parsed from text: a NetSuite error is not an Error) or the after reading is 0. */
@@ -179,6 +199,7 @@ define(["N/runtime", "N/url"], (runtime, url) => {
     lostAwait,
     rejection,
     slotMismatch,
+    thrown,
     usageEntry,
   };
 });

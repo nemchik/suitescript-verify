@@ -166,6 +166,7 @@ export function cli(
   args: string[],
   env: Record<string, string> = {},
   cwd: string = p.dir,
+  timeout?: number,
 ) {
   const base: NodeJS.ProcessEnv = { ...process.env };
   delete base.SUITECLOUD_CLI_ACCEPT_LICENSE;
@@ -177,6 +178,8 @@ export function cli(
     encoding: "utf8",
     env: { ...base, ...p.env, ...env },
     input: "",
+    maxBuffer: 64 * 1024 * 1024,
+    timeout,
   });
   return {
     all: `${result.stdout}${result.stderr}`,

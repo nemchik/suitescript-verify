@@ -64,7 +64,8 @@ For an `own` response, the runner reports only headers that are safe to commit, 
 - **Credential-like values are redacted.** A probe header named `Authorization`, `Proxy-Authorization` or `Cookie`, or whose name contains `token`, `secret`, `session`, `password`, `auth`, `key`, `csrf`, `sign`, `hmac`, `credential`, `nonce` or `jwt` (in any case), is reported as `<redacted>`, and so is the file name in a `Content-Disposition` (`filename=<redacted>`, `filename*=<redacted>`). The name pattern is a backstop, not a guarantee: a probe never sets a header holding a real credential or customer value.
 - **Cookies are redacted.** Each `Set-Cookie` cookie the probe set becomes `<name>=<redacted>`, unless its name starts with `sv_`, which is reported whole: an `sv_` cookie never holds a real credential or customer value. A probe that needs to show a value writes it into the body or an `sv_` cookie.
 - **One lower-cased key per header.** The runner saw two or three casings of each name from `requestSuitelet` at NetSuite 2026.2; values that differ are kept as a list.
-- **NetSuite's HTML trailer is dropped.** The trailing `<!-- ... -->` comments of a `text/html` body, which name the host, the account and the user's email, are removed before the body is cut at 64 KB (65,536 characters), when the response carries `"truncated": true`.
+- **NetSuite's HTML trailer is dropped.** The trailing `<!-- ... -->` comments of a `text/html` body, which name the host, the account and the user's email, are removed.
+- **A long body is cut last.** The runner sends the whole body, `run` checks all of it, and only then cuts it at 64 KB (65,536 characters), when the response carries `"truncated": true`. So an identifier after the first 64 KB refuses the output too.
 - **The scrubber still applies**, as for any probe: a header, an `sv_` cookie or a body that names the account is refused, not printed.
 
 ## How the runner reaches the host

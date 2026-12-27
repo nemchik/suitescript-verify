@@ -94,6 +94,9 @@ export function clientAssertion(options: {
 /** The start of a word, also right after a JSON escape (`\n`, `\u0001`), whose last character would hide it: the text is often raw JSON. */
 const start = String.raw`(?:\b|(?<=\\(?:[bfnrt]|u[\da-fA-F]{4})))`;
 
+/** The `_` or `-` of an account number, as it is, URL-encoded any number of times or as a JSON escape. */
+const separator = String.raw`(?:[_-]|(?:%(?:25)*|\\+u00)(?:5f|2d))`;
+
 /** Each match is replaced whole. The order matters: an email can hold a host, and a host an account number. */
 const identifierPatterns: Array<[string, RegExp]> = [
   ["an email address", /(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+/g],
@@ -102,10 +105,22 @@ const identifierPatterns: Array<[string, RegExp]> = [
     "an account number",
     new RegExp(String.raw`${start}\d{5,8}[_-](?:SB|RP|TSTDRV)\w*\b`, "gi"),
   ],
-  ["an account number", new RegExp(String.raw`${start}TSTDRV\d+\b`, "gi")],
+  // Whatever is beside it (a letter, `_`, `%5F`): the ending is stricter, so few names with a date in them look like one.
+  [
+    "an account number",
+    new RegExp(
+      String.raw`\d{5,12}${separator}(?:(?:SB|RP)\d+|RP(?![a-z])|TSTDRV)`,
+      "gi",
+    ),
+  ],
+  ["an account number", /TSTDRV\d+/gi],
+  // Tried once for each run of word characters and hyphens, and only when two dots follow as in a JWT. Tried at each `eyJ`, it would read the rest of the run every time, which takes minutes on a long one.
   [
     "a JWT",
-    new RegExp(String.raw`${start}eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*`, "g"),
+    new RegExp(
+      String.raw`(?<![\w-])(?=[\w-]+\.[\w-]{10,}\.)[\w-]*?${start}eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*`,
+      "g",
+    ),
   ],
   ["a long hex token", new RegExp(String.raw`${start}[a-f0-9]{40,}\b`, "gi")],
   [
@@ -120,6 +135,9 @@ const identifierPatterns: Array<[string, RegExp]> = [
  * encoding changes them; the case is exact, because NLUserError is a real error.
  */
 const recordFields = /nluser|nlrole|_eml_nkey_/;
+
+/** The part of a scrubbed text a message shows. Never cut a text before it is scrubbed: a cut can split an identifier, or drop the field that gives a record away. */
+export const cutShown = (text: string) => text.slice(0, 1000);
 
 export interface KnownIds {
   account?: string;

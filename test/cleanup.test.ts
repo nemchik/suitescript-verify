@@ -136,6 +136,18 @@ describe("cleanup's emptying action", () => {
     }
   });
 
+  it("checks the whole of what the runner reports before cutting it", () => {
+    const error = `{"custbody_made_up":"99901","memo":"${"x".repeat(2000)}","nluser":"99902"}`;
+    for (const body of [{ error }, { emptyScratch: { error, failed: 1 } }]) {
+      const p = project();
+      p.script(token, { body, status: 200 });
+      const result = approvedCleanup(p);
+      assert.equal(result.status, 0, result.all);
+      assert.match(result.stdout, /withheld: .*serialised NetSuite record/);
+      assert.doesNotMatch(result.all, /9990|custbody_made_up/);
+    }
+  });
+
   it("exits non-zero only when the switch-off deploy itself fails", () => {
     const p = project();
     p.script(token, {

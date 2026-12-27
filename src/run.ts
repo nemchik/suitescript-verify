@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import type { Config } from "./config.ts";
 import {
   clientAssertion,
+  cutShown,
   type KnownIds,
   restletUrl,
   scrub,
@@ -25,6 +26,8 @@ import {
   tagProblems,
 } from "./probes.ts";
 import {
+  cutEarly,
+  cutResponse,
   ownResponse,
   responseDifferences,
   withOwnResponse,
@@ -320,6 +323,23 @@ export async function callSuiteql(
 }
 
 /**
+ * The runner's answer with the error of a failure already scrubbed: it is a
+ * message, never recorded, so its placeholders are enough, as for a failed call.
+ */
+const withScrubbedError = (text: string, known: KnownIds) => {
+  try {
+    const answer = JSON.parse(text);
+    if (answer.error && !("result" in answer || "response" in answer)) {
+      const error = scrub(String(answer.error), known).text;
+      return JSON.stringify({ ...answer, error });
+    }
+  } catch {
+    // Reported below as an answer that is not JSON.
+  }
+  return text;
+};
+
+/**
  * Runs one probe, by name from the fixed list in the probes folder, through
  * the deployed runner. Nothing from a request or an argument is ever run as
  * code: the runner only knows the probes generated into it by `deploy`.
@@ -372,14 +392,21 @@ export async function runProbe(
     throw new UsageError(timedOutMessage(probe));
   }
 
-  const scrubbed = scrub(withOwnResponse(text), known);
-  if (scrubbed.problems.length > 0) {
-    throw new UsageError(
+  const refusal = (why: string) =>
+    new UsageError(
       [
-        `Refusing to print or record the output: ${scrubbed.problems.join("; ")}. Review it by hand.`,
+        `Refusing to print or record the output: ${why}.`,
         ...refusedScratchNotes(text),
       ].join("\n"),
     );
+  const cut = cutEarly(text);
+  if (cut) throw refusal(cut);
+  const scrubbed = scrub(
+    withScrubbedError(withOwnResponse(text), known),
+    known,
+  );
+  if (scrubbed.problems.length > 0) {
+    throw refusal(`${scrubbed.problems.join("; ")}. Review it by hand`);
   }
   let body: {
     error?: string;
@@ -409,7 +436,7 @@ export async function runProbe(
     );
     throw new UsageError(
       [
-        `The runner reported an error: ${body.error}`,
+        `The runner reported an error: ${cutShown(String(body.error))}`,
         ...(refused
           ? [`Permissions read: ${JSON.stringify(sortKeys(refused))}`]
           : []),
@@ -428,7 +455,8 @@ export async function runProbe(
   if (levels) body.permissions = levels;
   else delete body.permissions;
   // A Suitelet probe that wrote its own response is reported as that response, not a result.
-  const own = "response" in body ? ownResponse(body.response) : undefined;
+  const whole = "response" in body ? ownResponse(body.response) : undefined;
+  const own = whole && cutResponse(whole);
   if (own) body.response = own;
   // Sorted as an expectation is written, so the printed output can be copied as one.
   console.log(JSON.stringify(sortKeys(body), null, 2));

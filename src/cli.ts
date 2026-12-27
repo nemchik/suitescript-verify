@@ -28,7 +28,8 @@ import {
 } from "./footprint.ts";
 import { guide, guideSection, guideUsage } from "./guide.ts";
 import { init } from "./init.ts";
-import { scrub } from "./netsuite.ts";
+import { cutShown, scrub } from "./netsuite.ts";
+import { cutEarly } from "./response.ts";
 import { callRunner, knownIds, runProbe } from "./run.ts";
 import { readReport } from "./scratch.ts";
 import {
@@ -309,17 +310,20 @@ async function emptyScratch(config: Config) {
   } catch (error) {
     throw failure((error as Error).message.replace(/\s+/g, " ").trim());
   }
-  const known = knownIds(creds);
+  const cut = cutEarly(text);
+  if (cut) throw failure(cut);
+  const shown = (error: unknown) =>
+    cutShown(scrub(String(error), knownIds(creds)).text);
   let answer: { emptyScratch?: unknown; error?: string };
   try {
     answer = JSON.parse(text);
   } catch {
     answer = {};
   }
-  if (answer.error) throw failure(scrub(String(answer.error), known).text);
+  if (answer.error) throw failure(shown(answer.error));
   const report = readReport(answer.emptyScratch);
   if (!report) throw failure("the runner has no emptying action");
-  if (report.error) throw failure(scrub(report.error, known).text);
+  if (report.error) throw failure(shown(report.error));
   console.log(
     `Emptied the scratch area: ${report.records ?? 0} record(s), ${report.files ?? 0} file(s) and ${report.folders ?? 0} folder(s) deleted.`,
   );

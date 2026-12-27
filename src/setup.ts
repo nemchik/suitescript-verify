@@ -18,13 +18,13 @@ import { ask, askHidden, flagValue, saveEnv, UsageError } from "./shared.ts";
 export interface SetupCommands {
   /** Loads the configuration again, refusing on a problem: each step can change it. */
   configure(): Config;
-  /** The writing-probe table to show, the word the person types to approve the deploy (the highest level among the writing probes, `VIEW` when none writes) and the real deploy of exactly that, for once they have. */
-  approval(config: Config): {
+  /** Refuses unless the SDF login is for the configured account, then gives the writing-probe table to show, the word the person types to approve the deploy (the highest level among the writing probes, `VIEW` when none writes) and the real deploy of exactly that, for once they have. */
+  approval(config: Config): Promise<{
     deploy(): Promise<number>;
     included: boolean;
     table: string;
     word: string;
-  };
+  }>;
   setupCi(): Promise<number>;
   doctor(): Promise<number>;
 }
@@ -241,7 +241,7 @@ export async function setup(
   if ((await selfCheckStep(config)).ok) skipped("deploy");
   else {
     console.log(`${heading("deploy")}:`);
-    const { deploy, included, table, word } = commands.approval(config);
+    const { deploy, included, table, word } = await commands.approval(config);
     if (included) console.log(`\n${table}`);
     const answer = await ask(
       `\nThis deploys to the sandbox and takes over the runner's role${included ? ", including the writing probes above" : ""}. Type ${word} to deploy now, or press Enter to skip: `,

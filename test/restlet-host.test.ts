@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { load } from "./fixtures/load.ts";
+import { installSuitecloud } from "./fixtures/suitecloud.ts";
 
 /**
  * RESTlet probes that declare a permission run runner -> slot -> RESTlet host.
@@ -65,11 +66,7 @@ type Project = {
 function project(): Project {
   const dir = mkdtempSync(join(tmpdir(), "suitescript-verify-rh-"));
   temps.push(dir);
-  write(
-    dir,
-    "node_modules/@oracle/suitecloud-cli/src/suitecloud.js",
-    fakeCli(dir),
-  );
+  installSuitecloud(dir, fakeCli(dir));
   const { privateKey } = generateKeyPairSync("ec", {
     namedCurve: "prime256v1",
   });

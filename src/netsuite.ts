@@ -105,11 +105,11 @@ const identifierPatterns: Array<[string, RegExp]> = [
     "an account number",
     new RegExp(String.raw`${start}\d{5,8}[_-](?:SB|RP|TSTDRV)\w*\b`, "gi"),
   ],
-  // Whatever is beside it (a letter, `_`, `%5F`): the ending is stricter, so a date in a file name is not one.
+  // Whatever is beside it (a letter, `_`, `%5F`): the ending is stricter, so few names with a date in them look like one.
   [
     "an account number",
     new RegExp(
-      String.raw`\d{5,12}${separator}(?:(?:SB|RP)(?:\d+|(?![a-z]))|TSTDRV)`,
+      String.raw`\d{5,12}${separator}(?:(?:SB|RP)\d+|RP(?![a-z])|TSTDRV)`,
       "gi",
     ),
   ],

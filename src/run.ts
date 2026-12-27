@@ -323,16 +323,21 @@ export async function callSuiteql(
   }
 }
 
-/** Whether a scrubbed answer is only a failure: it is shown as a message and never recorded, so the placeholders in it are enough, as for a failed call. */
-const onlyFailed = (scrubbed: string) => {
+/**
+ * The runner's answer with the error of a failure already scrubbed: it is a
+ * message, never recorded, so its placeholders are enough, as for a failed call.
+ */
+const withScrubbedError = (text: string, known: KnownIds) => {
   try {
-    const answer = JSON.parse(scrubbed);
-    return (
-      Boolean(answer.error) && !("result" in answer || "response" in answer)
-    );
+    const answer = JSON.parse(text);
+    if (answer.error && !("result" in answer || "response" in answer)) {
+      const error = scrub(String(answer.error), known).text;
+      return JSON.stringify({ ...answer, error });
+    }
   } catch {
-    return false;
+    // Reported below as an answer that is not JSON.
   }
+  return text;
 };
 
 /**
@@ -396,8 +401,11 @@ export async function runProbe(
       ].join("\n"),
     );
   if (cutEarly(text)) throw refusal(cutEarlyProblem);
-  const scrubbed = scrub(withOwnResponse(text), known);
-  if (scrubbed.problems.length > 0 && !onlyFailed(scrubbed.text)) {
+  const scrubbed = scrub(
+    withScrubbedError(withOwnResponse(text), known),
+    known,
+  );
+  if (scrubbed.problems.length > 0) {
     throw refusal(`${scrubbed.problems.join("; ")}. Review it by hand`);
   }
   let body: {

@@ -104,10 +104,29 @@ const keywordsBeforeRegex = new Set([
   "await",
 ]);
 
-/** Splits JavaScript into string literals and everything else, skipping comments. A template with `${` becomes one non-literal token. */
+/** Splits JavaScript into string literals and everything else, skipping comments. A template with `${` becomes a non-literal token, then each `${...}` as code in parentheses. */
 function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
   let i = 0;
+  /** For each open `${`, how many braces are open inside it. */
+  const templates: number[] = [];
+  /** Reads a template's text up to its end, or up to a `${`, whose code the main loop reads. */
+  const readTemplate = (resumed: boolean) => {
+    let value = "";
+    while (i < source.length && source[i] !== "`") {
+      if (source[i] === "$" && source[i + 1] === "{") {
+        if (!resumed) tokens.push({ kind: "other", text: "`" });
+        tokens.push({ kind: "other", text: "(" });
+        templates.push(0);
+        i += 2;
+        return;
+      }
+      if (source[i] === "\\") i++;
+      value += source[i++] ?? "";
+    }
+    i++;
+    if (!resumed) tokens.push({ kind: "string", value });
+  };
   const regexAllowed = () => {
     const prev = tokens.at(-1);
     if (!prev) return true;
@@ -127,9 +146,16 @@ function tokenize(source: string): Token[] {
     } else if (ch === "/" && next === "*") {
       const end = source.indexOf("*/", i + 2);
       i = end === -1 ? source.length : end + 2;
-    } else if (ch === '"' || ch === "'" || ch === "`") {
+    } else if (ch === "`") {
+      i++;
+      readTemplate(false);
+    } else if (ch === "}" && templates.at(-1) === 0) {
+      templates.pop();
+      tokens.push({ kind: "other", text: ")" });
+      i++;
+      readTemplate(true);
+    } else if (ch === '"' || ch === "'") {
       let value = "";
-      let dynamic = false;
       i++;
       while (i < source.length && source[i] !== ch) {
         if (source[i] === "\\") {
@@ -137,16 +163,11 @@ function tokenize(source: string): Token[] {
           i += 2;
           continue;
         }
-        if (ch === "`" && source[i] === "$" && source[i + 1] === "{") {
-          dynamic = true;
-        }
         value += source[i];
         i++;
       }
       i++;
-      tokens.push(
-        dynamic ? { kind: "other", text: "`" } : { kind: "string", value },
-      );
+      tokens.push({ kind: "string", value });
     } else if (ch === "/" && regexAllowed()) {
       let inClass = false;
       i++;
@@ -168,6 +189,9 @@ function tokenize(source: string): Token[] {
       while (/[\w.]/.test(source[i] ?? "")) i++;
       tokens.push({ kind: "other", text: "0" });
     } else {
+      const open = templates.length - 1;
+      if (open >= 0 && ch === "{") templates[open] = (templates[open] ?? 0) + 1;
+      if (open >= 0 && ch === "}") templates[open] = (templates[open] ?? 0) - 1;
       tokens.push({ kind: "other", text: ch });
       i++;
     }
@@ -190,7 +214,7 @@ const closes = new Set([")", "]", "}"]);
 /**
  * The modules a probe's `define` dependencies and `require` calls name. It reads
  * the source without running it, to catch a mistake: a probe written to hide
- * what it loads (through `globalThis`, `eval` or a `${...}` in a template) can.
+ * what it loads (through `globalThis` or `eval`, say) can.
  */
 export function probeImports(source: string): ProbeImports {
   const tokens = tokenize(source);
@@ -225,6 +249,7 @@ export function probeImports(source: string): ProbeImports {
   };
   /** Checks that the callback at `at` receives `require`, its parameter number `index`, under that name or not at all. */
   const readCallback = (at: number, index: number) => {
+    if (text(at) === "{") return;
     let i = text(at) === "async" ? at + 1 : at;
     if (text(i) === "function")
       while (i < tokens.length && text(i) !== "(") i++;
@@ -285,7 +310,7 @@ export function probeImports(source: string): ProbeImports {
           (t !== undefined && /^[A-Za-z_$]/.test(t) && text(at + 1) === "=");
         if (!callback) dynamic = true;
         // Without a dependency list the callback receives `require` first.
-        else if (t !== "{") readCallback(at, 0);
+        else readCallback(at, 0);
       }
     } else {
       const first = tokens[at];

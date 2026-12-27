@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import type { Check } from "./doctor.ts";
-import { cutShown, scriptNames, scrubIds } from "./netsuite.ts";
+import { cutShown, scriptNames, scrub, scrubIds } from "./netsuite.ts";
 import {
   isRunnable,
   isSuitelet,
@@ -159,21 +159,29 @@ export async function selfCheckStep(config: Config): Promise<Check> {
 
   if (cutEarly(text))
     return fail(`Redeploy: ${cutEarlyProblem}. ${redeployHow}`);
-  // Not scrub: the answer is the package's own, and a probe's name in it may hold a record's field name.
-  const scrubbed = scrubIds(text, knownIds(creds));
-  let answer: { selfCheck?: SelfCheck };
+  const known = knownIds(creds);
+  let answer: { selfCheck?: SelfCheck } = {};
   try {
-    answer = JSON.parse(scrubbed.text);
+    answer = JSON.parse(text);
+    const host = answer.selfCheck?.host;
+    // The host's own failure (often a whole page) is a message: its placeholders are enough, as for a failed call.
+    if (host?.error) host.error = scrub(String(host.error), known).text;
   } catch {
-    answer = {};
+    // Reported below as a runner with no self-check.
   }
-  const check = answer?.selfCheck;
-  // The host's own failure (often a whole page) is a message: its placeholders are enough, as for a failed call.
-  if (scrubbed.problems.length > 0 && check?.host?.error === undefined) {
+  // Not scrub: the rest is the package's own, and a probe's name in it may hold a record's field name.
+  const scrubbed = scrubIds(
+    answer?.selfCheck ? JSON.stringify(answer) : text,
+    known,
+  );
+  if (scrubbed.problems.length > 0) {
     return fail(
       `Refusing to print the runner's self-check: ${scrubbed.problems.join("; ")}. Review it by hand.`,
     );
   }
+  const check: SelfCheck | undefined = answer?.selfCheck
+    ? JSON.parse(scrubbed.text).selfCheck
+    : undefined;
   if (!check || typeof check !== "object") {
     return fail(
       `Redeploy: the deployed runner has no self-check (it answered ${scrubbed.text.slice(0, 200)}). ${redeployHow}`,

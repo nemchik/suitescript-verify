@@ -158,15 +158,17 @@ export function cutEarly(text: string): boolean {
   } catch {
     return false;
   }
-  const lasts = (value: unknown, length: number) =>
+  const hasLength = (value: unknown, length: number) =>
     typeof value === "string" && value.length === length;
   return (
     answer?.response?.truncated === true ||
     oldFailure.test(String(answer?.error)) ||
     oldFailure.test(String(answer?.selfCheck?.host?.error)) ||
-    lasts(answer?.scratch?.cleanup?.error, 500) ||
-    lasts(answer?.scratch?.sweep?.error, 500) ||
-    Object.values(answer?.permissions ?? {}).some((level) => lasts(level, 200))
+    hasLength(answer?.scratch?.cleanup?.error, 500) ||
+    hasLength(answer?.scratch?.sweep?.error, 500) ||
+    Object.values(answer?.permissions ?? {}).some((level) =>
+      hasLength(level, 200),
+    )
   );
 }
 

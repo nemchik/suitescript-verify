@@ -1018,6 +1018,7 @@ describe("run", () => {
         "report_20261227_rpt.csv",
         "export20261227-sbom.json",
         "item_12345_rpm",
+        "po12345-sb",
         "custbody_acme_10000",
         "%2020261227_final",
         "7654321",
@@ -3619,11 +3620,14 @@ describe("Suitelet probes", () => {
       });
 
       it("shows a long failure with its identifiers replaced, cut to a readable length", () => {
-        const page = `<html>Sign in at 7654321-sb2.app.netsuite.com${"x".repeat(5000)}</html>`;
+        const page = `<html>Sign in at\nsomeone@example.com 7654321-sb2.app.netsuite.com ${"x".repeat(5000)}</html>`;
         const result = runWith({ body: page, code: 200, headers: {} });
         assert.equal(result.status, 1, result.all);
         assert.match(result.stderr, /without its X-SSV-Mode header/);
-        assert.match(result.stderr, /Sign in at <a NetSuite host>x/);
+        assert.match(
+          result.stderr,
+          /Sign in at\n<an email address> <a NetSuite host> x/,
+        );
         assert.equal(result.all.includes("7654321"), false);
         assert.ok(result.stderr.length < 1500, String(result.stderr.length));
       });
@@ -5182,11 +5186,16 @@ describe("doctor calls the self-check", () => {
     };
     const page = "the Suitelet host answered HTTP 500: ";
     const long = failing(
-      `${page}7654321-sb2.app.netsuite.com ${"x".repeat(3000)}`,
+      `${page}\n7654321-sb2.app.netsuite.com ${"x".repeat(3000)}`,
     );
-    assert.match(long, /HTTP 500: <a NetSuite host> x/);
+    assert.match(long, /HTTP 500: \n<a NetSuite host> x/);
     assert.equal(long.includes("7654321"), false);
     assert.equal(long.includes("x".repeat(1000)), false);
+    const record = failing(
+      `${page}{"custbody_made_up":"99901","nluser":"99902"}`,
+    );
+    assert.match(record, /withheld: .*serialised NetSuite record/);
+    assert.doesNotMatch(record, /9990|custbody_made_up/);
     const cut = failing(`${page}${"x".repeat(500)}`);
     assert.match(cut, /Redeploy: an older runner cut a text/);
     assert.equal(cut.includes("xxx"), false);
@@ -5586,6 +5595,7 @@ describe("module allowlist", () => {
       probe(`const tools = { require }; tools.require("N/email");`),
       probe(`const [r] = [require]; r("N/email");`),
       probe(`helper(require);`),
+      probe(`return \`\${[require][0]("N/email")}\`;`),
       probe(`require.promise(["N/email"]);`),
       probe(`require?.("N/email");`),
       probe(`(0, require)("N/email");`),
@@ -5622,6 +5632,8 @@ describe("module allowlist", () => {
       `define(["N/record"], function () { return { run() {} }; });`,
       `define(["N/record"], factory);\nfunction factory(record) { return { run() {} }; }`,
       `define({ run() {} });`,
+      `define(["require"], { run() {} });`,
+      probe(`return \`\${1 ? \`these require a role\` : ""} require\`;`),
     ]) {
       const p = setup(body);
       const run = cli(p, ["run", "one"]);

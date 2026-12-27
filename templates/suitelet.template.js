@@ -231,7 +231,6 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
     }
   };
 
-  const cut = (text) => String(text).slice(0, 500);
   /** A reading `{ before, after }` as finite numbers (and `exceeded` only when exactly true), or undefined: a malformed one is dropped, never trusted. */
   const reading = (value) =>
     value &&
@@ -287,14 +286,14 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
     }
     if (status !== 200 || !sent || typeof sent !== "object") {
       return answer(response, {
-        error: `the RESTlet host answered HTTP ${status}: ${cut(text)}`,
+        error: `the RESTlet host answered HTTP ${status}: ${text}`,
         usage,
       });
     }
     const restletUsage = reading(sent.usage);
     if (sent.error) {
       return answer(response, {
-        error: `the RESTlet host refused: ${cut(sent.error)}`,
+        error: `the RESTlet host refused: ${sent.error}`,
         ...(sent.permissions ? { permissions: sent.permissions } : {}),
         ...(restletUsage ? { restletUsage } : {}),
         ...(sent.scratch ? { scratch: sent.scratch } : {}),

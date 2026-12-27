@@ -176,6 +176,8 @@ function tokenize(source: string): Token[] {
 }
 
 export interface ProbeImports {
+  /** `require` is used other than by calling it by that name, so what it loads is not in `modules`. */
+  aliased: boolean;
   /** A `define` dependency list or `require` call that names a module without a plain string. */
   dynamic: boolean;
   /** Every module named by a string literal, without repeats. */
@@ -185,42 +187,90 @@ export interface ProbeImports {
 const opens = new Set(["(", "[", "{"]);
 const closes = new Set([")", "]", "}"]);
 
-/** The modules a probe's `define` dependencies and `require` calls name. */
+/**
+ * The modules a probe's `define` dependencies and `require` calls name. It reads
+ * the source without running it, to catch a mistake: a probe written to hide
+ * what it loads (through `globalThis`, `eval` or a `${...}` in a template) can.
+ */
 export function probeImports(source: string): ProbeImports {
   const tokens = tokenize(source);
   const modules: string[] = [];
+  let aliased = false;
   let dynamic = false;
+  /** Where a callback receives `require` under its own name: the one use besides a call that hides nothing. */
+  const received = new Set<number>();
   const text = (i: number) => {
     const t = tokens[i];
     return t?.kind === "other" ? t.text : undefined;
   };
-  /** Reads a `[...]` list from its `[`: a string is a module, anything else is dynamic. */
-  const readList = (start: number) => {
-    let i = start + 1;
-    while (i < tokens.length && text(i) !== "]") {
-      // One element: it is a module only if it is a lone string before the next comma or the closing bracket.
-      const first = tokens[i];
+  /** The elements of a list from its opening bracket, each as its first token and its length, and where the list closes. */
+  const elements = (open: number) => {
+    const found: { at: number; length: number }[] = [];
+    let i = open + 1;
+    while (i < tokens.length && !closes.has(text(i) ?? "")) {
+      const at = i;
       let depth = 0;
-      let length = 0;
-      for (; i < tokens.length; i++, length++) {
-        const s = text(i);
-        if (s !== undefined && opens.has(s)) depth++;
-        else if (s !== undefined && closes.has(s)) {
+      for (; i < tokens.length; i++) {
+        const s = text(i) ?? "";
+        if (opens.has(s)) depth++;
+        else if (closes.has(s)) {
           if (depth === 0) break;
           depth--;
         } else if (s === "," && depth === 0) break;
       }
-      if (length === 1 && first?.kind === "string") modules.push(first.value);
-      else if (length > 0) dynamic = true;
+      found.push({ at, length: i - at });
       if (text(i) === ",") i++;
+    }
+    return { close: i, found };
+  };
+  /** Checks that the callback at `at` receives `require`, its parameter number `index`, under that name or not at all. */
+  const readCallback = (at: number, index: number) => {
+    let i = text(at) === "async" ? at + 1 : at;
+    if (text(i) === "function")
+      while (i < tokens.length && text(i) !== "(") i++;
+    let params = [{ at: i, length: 1 }];
+    if (text(i) === "(") params = elements(i).found;
+    else if (text(i + 1) !== "=" || text(i + 2) !== ">") {
+      aliased = true;
+      return;
+    }
+    const param = params[index];
+    if (param?.length === 1 && text(param.at) === "require") {
+      received.add(param.at);
+    } else if (param || params.some((p) => text(p.at) === ".")) aliased = true;
+  };
+  /** Reads a `[...]` list from its `[`: a lone string is a module, anything else is dynamic. The callback after it may receive `require`. */
+  const readList = (start: number) => {
+    const { close, found } = elements(start);
+    for (const [index, { at, length }] of found.entries()) {
+      const first = tokens[at];
+      if (length === 1 && first?.kind === "string") {
+        modules.push(first.value);
+        if (first.value === "require" && text(close + 1) === ",") {
+          readCallback(close + 2, index);
+        }
+      } else if (length > 0) dynamic = true;
     }
   };
   for (let i = 0; i < tokens.length; i++) {
     const name = text(i);
-    if ((name !== "define" && name !== "require") || text(i - 1) === ".") {
+    const before = text(i - 1);
+    if (
+      (name !== "define" && name !== "require") ||
+      (before === "." && text(i - 2) !== ".")
+    ) {
       continue;
     }
-    if (text(i + 1) !== "(") continue;
+    const next = text(i + 1);
+    if (next !== "(") {
+      const isKey = next === ":" && (before === "{" || before === ",");
+      const isTypeof =
+        before === "typeof" && next !== "." && next !== "[" && next !== "?";
+      if (name === "require" && !received.has(i) && !isKey && !isTypeof) {
+        aliased = true;
+      }
+      continue;
+    }
     let at = i + 2;
     if (name === "define") {
       if (tokens[at]?.kind === "string" && text(at + 1) === ",") at += 2;
@@ -234,16 +284,19 @@ export function probeImports(source: string): ProbeImports {
           t === "async" ||
           (t !== undefined && /^[A-Za-z_$]/.test(t) && text(at + 1) === "=");
         if (!callback) dynamic = true;
+        // Without a dependency list the callback receives `require` first.
+        else if (t !== "{") readCallback(at, 0);
       }
     } else {
       const first = tokens[at];
       if (text(at) === "[") readList(at);
       else if (first?.kind === "string" && text(at + 1) !== "+") {
         modules.push(first.value);
+        if (first.value === "require") aliased = true;
       } else dynamic = true;
     }
   }
-  return { dynamic, modules: [...new Set(modules)] };
+  return { aliased, dynamic, modules: [...new Set(modules)] };
 }
 
 /** A pre-filled new-issue link asking for a module to be classified. It carries the module name and the package version only; the package never sends it. */
@@ -263,7 +316,7 @@ const addTag = "add @writes (or a permission level above VIEW) to the probe";
 /** What stops a probe that does not write from using the modules it imports. */
 export function moduleProblems(
   slug: string,
-  { dynamic, modules }: ProbeImports,
+  { aliased, dynamic, modules }: ProbeImports,
 ): string[] {
   const problems: string[] = [];
   for (const name of modules) {
@@ -289,6 +342,11 @@ export function moduleProblems(
   if (dynamic) {
     problems.push(
       `${slug} names a module in define or require with a name that is not a literal string, so it cannot be checked. Write each module name as a string literal, or ${addTag}.`,
+    );
+  }
+  if (aliased) {
+    problems.push(
+      `${slug} uses require other than by calling it by that name (it is renamed, stored, passed on or used through a property), so what it loads cannot be checked. Call require("N/...") directly, naming the parameter that receives it require, or ${addTag}.`,
     );
   }
   return problems;

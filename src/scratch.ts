@@ -1,3 +1,4 @@
+import { cutShown } from "./netsuite.ts";
 import { maxTimeoutSeconds, type ProbePermission } from "./probes.ts";
 
 /**
@@ -53,6 +54,7 @@ const count = (value: unknown) =>
     ? value
     : undefined;
 
+/** One report, its `error` whole: the caller scrubs it before `cutShown`. */
 export const readReport = (value: unknown): ScratchReport | undefined => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined;
@@ -63,15 +65,14 @@ export const readReport = (value: unknown): ScratchReport | undefined => {
     const n = count(given[key]);
     if (n !== undefined) report[key] = n;
   }
-  if (typeof given.error === "string") report.error = given.error.slice(0, 500);
+  if (typeof given.error === "string") report.error = given.error;
   return report;
 };
 
 /**
  * The scratch report from the runner's answer, each report kept the way the
  * runner keeps it (the same rule as `hostScratch` in the runner template):
- * counts only as whole numbers, `error` as text cut short, anything else
- * dropped. Undefined when there is none.
+ * counts only as whole numbers, `error` as text, anything else dropped. Undefined when there is none.
  */
 export function readScratch(value: unknown): ScratchReports | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -95,7 +96,7 @@ const left = (report: ScratchReport) =>
 /**
  * The warnings for a run whose cleanup or sweep failed (a step that went fine
  * says nothing). A refused run shows no text from the account, so its warnings
- * give the count and withhold the reason.
+ * give the count and withhold the reason. The reports are already scrubbed.
  */
 export function scratchWarnings(
   reports: ScratchReports | undefined,
@@ -104,7 +105,7 @@ export function scratchWarnings(
   const warnings: string[] = [];
   const why = (reason: string) => {
     if (refused) return " (the reason is withheld: the output was refused)";
-    return reason ? ` (${reason})` : "";
+    return reason ? ` (${cutShown(reason)})` : "";
   };
   const next =
     "The next write run's sweep removes anything old enough, and `cleanup` removes the rest.";

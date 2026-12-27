@@ -18,7 +18,10 @@
  * status, headers (one lower-cased key per name: the platform's content
  * headers and every header the probe set, from the host's X-SSV-Headers, with
  * cookies but `sv_*`, credential-like values and file names redacted)
- * and body (NetSuite's trailing HTML comments dropped, cut at 64 KB).
+ * and body (NetSuite's trailing HTML comments dropped).
+ *
+ * It never cuts a text short: the CLI checks each one whole for identifiers
+ * and serialised records, then cuts what it shows.
  *
  * It refuses to run unless the account is a sandbox. A body with `selfCheck`
  * (never a probe name) asks for the self-check instead, which only reads. A
@@ -64,14 +67,12 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     scratchDeploymentId: "%%SCRATCH_DEPLOY_ID%%",
     scriptId: "%%SUITELET_SCRIPT_ID%%",
   };
-  const cut = (text) => String(text).slice(0, 500);
   /** The host's header naming how to read its answer: `wrapped` JSON, or the probe's `own` response. */
   const MARKER = "x-ssv-mode";
   /** The host's list of the probe's own headers, for an `own` answer. */
   const HEADERS = "x-ssv-headers";
   /** The host's own headers, never reported. */
   const RESERVED = /^x-ssv-/;
-  const BODY_LIMIT = 64 * 1024;
 
   /** The platform's headers that describe the content and stay the same from call to call: the only ones reported. */
   const PLATFORM_HEADERS = [
@@ -192,17 +193,10 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     return stripped ? body.replace(/\s+$/, "") : text;
   };
 
-  /** The probe's own response as the runner reports it: no marker, one key per header, only headers safe to commit, NetSuite's HTML trailer dropped, the body cut at 64 KB. */
+  /** The probe's own response as the runner reports it: no marker, one key per header, only headers safe to commit, NetSuite's HTML trailer dropped. */
   const ownResponse = (status, headers, raw) => {
     const shown = collapseHeaders(headers);
-    const text = stripTrailer(shown, raw);
-    const response = {
-      body: text.slice(0, BODY_LIMIT),
-      headers: shown,
-      status,
-    };
-    if (text.length > BODY_LIMIT) response.truncated = true;
-    return response;
+    return { body: stripTrailer(shown, raw), headers: shown, status };
   };
 
   /** The declared parameters from the body, or an error. Parameters are data, never evaluated. */
@@ -258,7 +252,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
         level.startsWith("UNREADABLE: ") ||
         level.startsWith("NOT CHECKED: ")
       ) {
-        levels[key] = level.slice(0, 200);
+        levels[key] = level;
       }
     }
     return Object.keys(levels).length > 0 ? levels : undefined;
@@ -266,8 +260,8 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
 
   /**
    * One report of the scratch area (`{ files, records, failed?, error? }`) as
-   * the host gave it: each count only as a whole number, `error` as text cut
-   * short, anything else dropped. The CLI applies the same rule (`readScratch`
+   * the host gave it: each count only as a whole number, `error` as text,
+   * anything else dropped. The CLI applies the same rule (`readScratch`
    * in `src/scratch.ts`).
    */
   const scratchReport = (value) => {
@@ -279,7 +273,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       const count = value[key];
       if (Number.isInteger(count) && count >= 0) report[key] = count;
     }
-    if (typeof value.error === "string") report.error = cut(value.error);
+    if (typeof value.error === "string") report.error = value.error;
     return report;
   };
 
@@ -414,13 +408,13 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     if (marker !== "wrapped") {
       return failWithUsage(
         status === 200
-          ? `the Suitelet host answered HTTP 200 without its X-SSV-Mode header (a followed redirect or a login page does this): ${cut(text)}`
-          : `the Suitelet host answered HTTP ${status}: ${cut(text)}`,
+          ? `the Suitelet host answered HTTP 200 without its X-SSV-Mode header (a followed redirect or a login page does this): ${text}`
+          : `the Suitelet host answered HTTP ${status}: ${text}`,
       );
     }
     if (status !== 200) {
       return failWithUsage(
-        `the Suitelet host answered HTTP ${status}: ${cut(text)}`,
+        `the Suitelet host answered HTTP ${status}: ${text}`,
       );
     }
     let answer;
@@ -430,13 +424,11 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       answer = undefined;
     }
     if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
-      return failWithUsage(
-        `the Suitelet host's answer was not JSON: ${cut(text)}`,
-      );
+      return failWithUsage(`the Suitelet host's answer was not JSON: ${text}`);
     }
     if (answer.error) {
       return failWithUsage(
-        `the Suitelet host refused: ${cut(answer.error)}`,
+        `the Suitelet host refused: ${answer.error}`,
         hostReading(answer.usage),
         hostReading(answer.restletUsage),
         hostScratch(answer.scratch),
@@ -505,17 +497,17 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     const text = reply && reply.body !== undefined ? String(reply.body) : "";
     if (status !== 200) {
       return {
-        error: `the Suitelet host answered HTTP ${status}: ${cut(text)}`,
+        error: `the Suitelet host answered HTTP ${status}: ${text}`,
       };
     }
     let answer;
     try {
       answer = JSON.parse(text);
     } catch (_) {
-      return { error: `the Suitelet host's answer was not JSON: ${cut(text)}` };
+      return { error: `the Suitelet host's answer was not JSON: ${text}` };
     }
     if (!answer || typeof answer.selfCheck !== "object" || !answer.selfCheck) {
-      return { error: `the Suitelet host has no self-check: ${cut(text)}` };
+      return { error: `the Suitelet host has no self-check: ${text}` };
     }
     return answer.selfCheck;
   };
@@ -546,11 +538,11 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     }
     if (status !== 200 || !answer || typeof answer !== "object") {
       return {
-        error: `the Suitelet host answered HTTP ${status}: ${cut(text)}`,
+        error: `the Suitelet host answered HTTP ${status}: ${text}`,
       };
     }
     if (answer.error) {
-      return { error: `the Suitelet host refused: ${cut(answer.error)}` };
+      return { error: `the Suitelet host refused: ${answer.error}` };
     }
     return { emptyScratch: answer.emptyScratch };
   };

@@ -140,6 +140,19 @@ describe("the Suitelet host forwards to the RESTlet host", () => {
     assert.equal(called, 0);
   });
 
+  it("passes on a long failure of the RESTlet host whole, for the CLI to check and cut", () => {
+    const p = project();
+    const source = deployed(p);
+    const long = "x".repeat(900);
+    for (const reply of [
+      { body: long, code: 500 },
+      { body: JSON.stringify({ error: long }), code: 200 },
+    ]) {
+      const answer = ask(source, slot(1), () => reply, asked);
+      assert.ok(answer.error.endsWith(`: ${long}`), answer.error);
+    }
+  });
+
   it("checks parameters before calling, and reports a failed call, a bad status and a refusal, never throwing", () => {
     const p = project();
     const source = deployed(p);

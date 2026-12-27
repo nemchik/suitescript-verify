@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { before, describe, it } from "node:test";
 import { moduleClasses } from "../src/modules.ts";
 import { listProbes, parseProbe } from "../src/probes.ts";
 import {
@@ -971,6 +971,62 @@ describe("run", () => {
         });
       }
     }
+  });
+
+  describe("an account number with something other than a space beside it", () => {
+    const glued = [
+      "acct7654321_SB2",
+      "x_7654321-sb2_y",
+      "%5F7654321_SB2%5F",
+      "a%5f7654321_RP",
+      "?q=%207654321_SB2",
+      "7654321%5FSB2",
+      "7654321%255fsb2",
+      "7654321%2DRP1",
+      String.raw`7654321\u005fSB2`,
+      "7654321_SB2suffix",
+      "x_TSTDRV7654321_y",
+      "%5FTSTDRV7654321",
+    ];
+    it("is refused in output and replaced in a failed call", () => {
+      const p = project();
+      withProbe(p);
+      const token = ok({})[0];
+      // One failed call shows every form; output is refused whole, so each form runs alone.
+      p.script(token, { body: { error: glued.join(" ") }, status: 400 });
+      const failed = cli(p, ["run", "one"]);
+      assert.equal(failed.status, 1, failed.all);
+      assert.equal(
+        failed.stderr.match(/<an account number>/g)?.length,
+        glued.length,
+        failed.stderr,
+      );
+      assert.equal(failed.all.includes("7654321"), false, failed.stderr);
+      for (const form of glued) {
+        p.script(...ok({ result: form, version: "2026.2" }));
+        const run = cli(p, ["run", "one"]);
+        assert.equal(run.status, 1, form);
+        assert.match(run.stderr, /it contains an account number\./, form);
+        assert.equal(run.all.includes("7654321"), false, form);
+      }
+    });
+
+    it("is not seen in a date, a file name or a plain number", () => {
+      const p = project();
+      withProbe(p);
+      const result = [
+        "report_20261227_rpt.csv",
+        "export20261227-sbom.json",
+        "item_12345_rpm",
+        "custbody_acme_10000",
+        "%2020261227_final",
+        "7654321",
+      ];
+      p.script(...ok({ result, version: "2026.2" }));
+      const run = cli(p, ["run", "one"]);
+      assert.equal(run.status, 0, run.all);
+      for (const text of result) assert.ok(run.stdout.includes(text), text);
+    });
   });
 
   describe("an identifier in a failed call's message", () => {
@@ -2928,6 +2984,54 @@ describe("Suitelet probes", () => {
       assert.match(result.stderr, /Refusing to print or record the output/);
     });
 
+    it("refuses an answer an older runner cut before it could be checked, and says to redeploy", () => {
+      const response = { body: "partial", headers: {}, status: 200 };
+      const cutText = "x".repeat(500);
+      for (const answer of [
+        { response: { ...response, truncated: true } },
+        { error: `the Suitelet host refused: ${cutText}` },
+        { error: `the Suitelet host answered HTTP 500: ${cutText}` },
+        { result: 1, scratch: { cleanup: { error: cutText, failed: 1 } } },
+        {
+          permissions: { LIST_CUSTJOB: `UNREADABLE: ${"x".repeat(188)}` },
+          result: 1,
+        },
+      ]) {
+        const p = project();
+        withProbe(p, suitelet, "page");
+        p.script(...ok({ probe: "page", ...answer, version: "1" }));
+        const result = cli(p, ["run", "page", "--draft"]);
+        assert.equal(result.status, 1, result.all);
+        assert.match(result.stderr, /older runner cut .*Redeploy/);
+        assert.doesNotMatch(result.all, /xxx|partial/);
+      }
+    });
+
+    it("still warns with the count when it refuses an answer an older runner cut after a failed scratch cleanup", () => {
+      const cleanup = { error: "x".repeat(500), failed: 2 };
+      const response = {
+        body: "partial",
+        headers: {},
+        status: 200,
+        truncated: true,
+      };
+      for (const answer of [
+        { result: 1, scratch: { cleanup } },
+        { response, scratch: { cleanup: { ...cleanup, error: "partial" } } },
+      ]) {
+        const p = project();
+        withProbe(p, suitelet, "page");
+        p.script(...ok({ probe: "page", ...answer, version: "1" }));
+        const result = cli(p, ["run", "page"]);
+        assert.equal(result.status, 1, result.all);
+        assert.match(
+          result.stderr,
+          /Refusing .* cut [\s\S]*WARNING: the scratch cleanup after this run failed, so 2 scratch item\(s\) .*the reason is withheld/,
+        );
+        assert.doesNotMatch(result.all, /xxx|partial/);
+      }
+    });
+
     it("compares status, body and every reported header with the expected output, by lower-cased name", () => {
       const p = project();
       withProbe(p, suitelet, "page");
@@ -3147,7 +3251,7 @@ describe("Suitelet probes", () => {
         }
       });
 
-      it("passes on the scratch report the host answered with, for a wrapped answer, an own one and a refused one, keeping only whole counts and a cut error", () => {
+      it("passes on the scratch report the host answered with, for a wrapped answer, an own one and a refused one, keeping only whole counts and the error", () => {
         const p = project();
         const report = {
           cleanup: { error: "x".repeat(900), failed: 2, files: 1, records: 3 },
@@ -3155,7 +3259,7 @@ describe("Suitelet probes", () => {
           sweep: { failed: -1, files: 0, records: 0, token: "dropped" },
         };
         const kept = {
-          cleanup: { error: "x".repeat(500), failed: 2, files: 1, records: 3 },
+          cleanup: { error: "x".repeat(900), failed: 2, files: 1, records: 3 },
           sweep: { files: 0, records: 0 },
         };
         const answers = [
@@ -3220,7 +3324,7 @@ describe("Suitelet probes", () => {
         );
       });
 
-      it("keeps what the probe's set holds, an entry at a time, and cuts a long reason", () => {
+      it("keeps what the probe's set holds, an entry at a time, and a long reason whole", () => {
         const p = project();
         const permissions = {
           ADMI_SOMETHING_ELSE: "FULL",
@@ -3246,7 +3350,7 @@ describe("Suitelet probes", () => {
             .permissions,
           {
             LIST_CUSTJOB: "VIEW",
-            LIST_EMPLOYEE: `UNREADABLE: ${"x".repeat(188)}`,
+            LIST_EMPLOYEE: `UNREADABLE: ${"x".repeat(300)}`,
           },
         );
       });
@@ -3404,7 +3508,7 @@ describe("Suitelet probes", () => {
       });
     });
 
-    it("reports a probe's own response as status, headers and body, cutting the body", () => {
+    it("reports a probe's own response as status, headers and the whole body", () => {
       const p = project();
       const big = "x".repeat(70 * 1024);
       const answers = [
@@ -3432,12 +3536,96 @@ describe("Suitelet probes", () => {
         usage: { RESTlet: { after: 5000, before: 5000 } },
         version: "2026.2",
       });
-      const cut = runner.post({ params: { id: "1" }, probe: "page" });
-      assert.deepEqual(cut.response, {
-        body: "x".repeat(64 * 1024),
-        headers: {},
-        status: 200,
-        truncated: true,
+      const long = runner.post({ params: { id: "1" }, probe: "page" });
+      assert.deepEqual(long.response, { body: big, headers: {}, status: 200 });
+    });
+
+    describe("leaves every cut to the CLI, which checks the whole text first", () => {
+      /** A record with invented values whose marker fields come after `length` characters. */
+      const recordAfter = (length: number) =>
+        `{"custbody_made_up":"99901","memo":"${"x".repeat(length)}","nluser":"99902"}`;
+      const wrapped = { "x-ssv-mode": "wrapped" };
+      const own = { "content-type": "text/plain", "x-ssv-mode": "own" };
+      const failedSweep = (error: string) => ({
+        scratch: { sweep: { error, failed: 1, files: 0, records: 0 } },
+      });
+      let p: Project;
+      let generated: string;
+      before(() => {
+        p = project();
+        withProbe(p, `${suitelet}\n * @permission LIST_CUSTJOB VIEW`, "page");
+        assert.equal(cli(p, ["deploy"]).status, 0);
+        generated = calls(p).runner.join("");
+      });
+      /** What `run page` prints for this answer of the Suitelet host, through the generated runner. */
+      const runWith = (reply: object) => {
+        const runner = load<Runner>(generated, sandbox, {
+          requestSuitelet: () => reply,
+        });
+        p.script(...ok(runner.post({ probe: "page" })));
+        return cli(p, ["run", "page"]);
+      };
+
+      for (const [where, reply] of Object.entries<object>({
+        "a failed call's page": { body: recordAfter(600), code: 500 },
+        "a refusal": {
+          body: JSON.stringify({ error: recordAfter(600) }),
+          code: 200,
+          headers: wrapped,
+        },
+        "a response body": {
+          body: recordAfter(70 * 1024),
+          code: 200,
+          headers: own,
+        },
+        "a scratch report": {
+          body: JSON.stringify({ result: 1, ...failedSweep(recordAfter(600)) }),
+          code: 200,
+          headers: wrapped,
+        },
+      })) {
+        it(`refuses a serialised record whose marker comes late in ${where}`, () => {
+          const result = runWith(reply);
+          assert.equal(result.status, 1, result.all);
+          assert.match(result.stderr, /serialised NetSuite record/);
+          assert.doesNotMatch(result.all, /9990|custbody_made_up/);
+        });
+      }
+
+      it("refuses an email address that the cut would split", () => {
+        const email = "someone@example.com";
+        const upTo = (length: number) => `${"x".repeat(length - 9)} ${email}`;
+        for (const reply of [
+          { body: upTo(64 * 1024), code: 200, headers: own },
+          {
+            body: JSON.stringify({ result: 1, ...failedSweep(upTo(500)) }),
+            code: 200,
+            headers: wrapped,
+          },
+          {
+            body: JSON.stringify({
+              permissions: { LIST_CUSTJOB: `UNREADABLE: ${upTo(188)}` },
+              result: 1,
+            }),
+            code: 200,
+            headers: wrapped,
+          },
+        ]) {
+          const result = runWith(reply);
+          assert.equal(result.status, 1, result.all);
+          assert.match(result.stderr, /Refusing .*an email address/);
+          assert.equal(result.all.includes("someone"), false);
+        }
+      });
+
+      it("shows a long failure with its identifiers replaced, cut to a readable length", () => {
+        const page = `<html>Sign in at 7654321-sb2.app.netsuite.com${"x".repeat(5000)}</html>`;
+        const result = runWith({ body: page, code: 200, headers: {} });
+        assert.equal(result.status, 1, result.all);
+        assert.match(result.stderr, /without its X-SSV-Mode header/);
+        assert.match(result.stderr, /Sign in at <a NetSuite host>x/);
+        assert.equal(result.all.includes("7654321"), false);
+        assert.ok(result.stderr.length < 1500, String(result.stderr.length));
       });
     });
 
@@ -3597,7 +3785,7 @@ describe("Suitelet probes", () => {
       });
     });
 
-    it("strips NetSuite's trailing comments from an own HTML body before cutting it, and nothing else", () => {
+    it("strips NetSuite's trailing comments from an own HTML body, and nothing else", () => {
       const p = project();
       const answers = [
         ["text/html; charset=UTF-8", `<p>hello</p>${trailer}`],
@@ -3616,7 +3804,7 @@ describe("Suitelet probes", () => {
           params: { id: "1" },
           probe: "page",
         });
-        return response as { body: string; truncated?: true };
+        return response as { body: string };
       });
       assert.deepEqual(bodies[0], {
         body: "<p>hello</p>",
@@ -3624,7 +3812,6 @@ describe("Suitelet probes", () => {
         status: 200,
       });
       assert.equal(bodies[1]?.body, "y".repeat(64 * 1024));
-      assert.equal(bodies[1]?.truncated, undefined);
       assert.equal(bodies[2]?.body, `<p>hello</p>${trailer}`);
       assert.equal(
         bodies[3]?.body,
@@ -4987,6 +5174,24 @@ describe("doctor calls the self-check", () => {
     assert.equal(out.includes("7654321"), false);
   });
 
+  it("shows why the host failed with its identifiers replaced, and not a text an older runner cut", () => {
+    const p = deployedProject();
+    const failing = (error: string) => {
+      p.script(...ok({ selfCheck: { ...healthy(p), host: { error } } }));
+      return doctor(p);
+    };
+    const page = "the Suitelet host answered HTTP 500: ";
+    const long = failing(
+      `${page}7654321-sb2.app.netsuite.com ${"x".repeat(3000)}`,
+    );
+    assert.match(long, /HTTP 500: <a NetSuite host> x/);
+    assert.equal(long.includes("7654321"), false);
+    assert.equal(long.includes("x".repeat(1000)), false);
+    const cut = failing(`${page}${"x".repeat(500)}`);
+    assert.match(cut, /Redeploy: an older runner cut a text/);
+    assert.equal(cut.includes("xxx"), false);
+  });
+
   it("calls nothing before the runner's settings pass", () => {
     const p = deployedProject();
     p.script(...ok({ selfCheck: healthy(p) }));
@@ -5367,6 +5572,60 @@ describe("module allowlist", () => {
     ]) {
       const p = setup(body);
       assert.match(refused(p).run, /not a literal/, body);
+    }
+  });
+
+  const probe = (body: string) =>
+    `define(["require"], (require) => ({ run() { ${body} } }));`;
+
+  it("refuses a require it cannot follow: renamed, stored, passed on or used through a property", () => {
+    for (const body of [
+      probe(`const r = require; r(["N/email"]);`),
+      probe(`let r; r = require; r("N/email");`),
+      probe(`const { load } = { load: require }; load("N/email");`),
+      probe(`const tools = { require }; tools.require("N/email");`),
+      probe(`const [r] = [require]; r("N/email");`),
+      probe(`helper(require);`),
+      probe(`require.promise(["N/email"]);`),
+      probe(`require?.("N/email");`),
+      probe(`(0, require)("N/email");`),
+      probe(`require("require")("N/email");`),
+      `define(["require"], (r) => ({ run() { r(["N/email"]); } }));`,
+      `define("one", ["N/record", "require"], function (record, load) { return { run() { load("N/email"); } }; });`,
+      `define(["require"], ({ call }) => ({ run() {} }));`,
+      `define(["require"], (...all) => ({ run() { all[0]("N/email"); } }));`,
+      `define(["require"], factory);`,
+      `define((r) => ({ run() { r("N/email"); } }));`,
+    ]) {
+      const p = setup(body);
+      const run = cli(p, ["run", "one"]);
+      assert.equal(run.status, 1, body);
+      assert.match(run.stderr, /one uses require other than by calling/, body);
+      assert.match(run.stderr, /@writes/, body);
+      assert.deepEqual(p.requests(), []);
+    }
+    const p = setup(probe(`const r = require; r(["N/email"]);`));
+    assert.match(refused(p).deploy, /one uses require other than by calling/);
+  });
+
+  it("allows a require called by its own name, however the probe is written", () => {
+    for (const body of [
+      probe(`return typeof require === "function";`),
+      probe(`return { require: 1, typeof: typeof require };`),
+      probe(`return context.require; // const r = require`),
+      probe(`require(["N/query"], (query) => query); return {};`),
+      `define(["N/record", "require", "exports"], function (record, require, exports) { exports.run = () => require("N/query"); });`,
+      `define(["require"], async require => ({ run() { return require("N/query"); } }));`,
+      `define(["N/record", "require"], (record) => ({ run() {} }));`,
+      `define(["N/record", "require"], ({ Type }, require) => ({ run() {} }));`,
+      `define((require, exports, module) => { exports.run = () => require("N/query"); });`,
+      `define(["N/record"], function () { return { run() {} }; });`,
+      `define(["N/record"], factory);\nfunction factory(record) { return { run() {} }; }`,
+      `define({ run() {} });`,
+    ]) {
+      const p = setup(body);
+      const run = cli(p, ["run", "one"]);
+      assert.equal(run.status, 0, `${body}\n${run.all}`);
     }
   });
 

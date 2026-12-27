@@ -94,6 +94,9 @@ export function clientAssertion(options: {
 /** The start of a word, also right after a JSON escape (`\n`, `\u0001`), whose last character would hide it: the text is often raw JSON. */
 const start = String.raw`(?:\b|(?<=\\(?:[bfnrt]|u[\da-fA-F]{4})))`;
 
+/** The `_` or `-` of an account number, as it is, URL-encoded any number of times or as a JSON escape. */
+const separator = String.raw`(?:[_-]|(?:%(?:25)*|\\+u00)(?:5f|2d))`;
+
 /** Each match is replaced whole. The order matters: an email can hold a host, and a host an account number. */
 const identifierPatterns: Array<[string, RegExp]> = [
   ["an email address", /(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+/g],
@@ -102,7 +105,15 @@ const identifierPatterns: Array<[string, RegExp]> = [
     "an account number",
     new RegExp(String.raw`${start}\d{5,8}[_-](?:SB|RP|TSTDRV)\w*\b`, "gi"),
   ],
-  ["an account number", new RegExp(String.raw`${start}TSTDRV\d+\b`, "gi")],
+  // Whatever is beside it (a letter, `_`, `%5F`): the ending is stricter, so a date in a file name is not one.
+  [
+    "an account number",
+    new RegExp(
+      String.raw`\d{5,12}${separator}(?:(?:SB|RP)(?:\d+|(?![a-z]))|TSTDRV)`,
+      "gi",
+    ),
+  ],
+  ["an account number", /TSTDRV\d+/gi],
   [
     "a JWT",
     new RegExp(String.raw`${start}eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*`, "g"),
@@ -120,6 +131,9 @@ const identifierPatterns: Array<[string, RegExp]> = [
  * encoding changes them; the case is exact, because NLUserError is a real error.
  */
 const recordFields = /nluser|nlrole|_eml_nkey_/;
+
+/** The part of a scrubbed text a message shows. Never cut a text before it is scrubbed: a cut can split an identifier, or drop the field that gives a record away. */
+export const cutShown = (text: string) => text.slice(0, 1000);
 
 export interface KnownIds {
   account?: string;

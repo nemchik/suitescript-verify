@@ -5,10 +5,10 @@ import { differingPaths } from "./probes.ts";
  * The response a Suitelet probe wrote itself, as the runner reports it. The
  * runner already keeps only the headers safe to commit, collapses their
  * casings, redacts cookies and credential-like values, drops NetSuite's
- * HTML trailer and cuts the body inside the account; the CLI applies the same
+ * HTML trailer inside the account; the CLI applies the same
  * value rules again, so a runner from another version cannot leak a session
- * cookie, a credential-like header or the trailer's account and email, or
- * flood the output.
+ * cookie, a credential-like header or the trailer's account and email. Only the
+ * CLI cuts the body, once the whole of it has been scrubbed.
  */
 export interface OwnResponse {
   body: string;
@@ -18,7 +18,7 @@ export interface OwnResponse {
 }
 
 /** The longest body reported, in characters. */
-export const BODY_LIMIT = 64 * 1024;
+const BODY_LIMIT = 64 * 1024;
 
 /** The host's own headers (its X-SSV-Mode marker and X-SSV-Headers list), never reported. */
 const RESERVED = /^x-ssv-/;
@@ -105,7 +105,7 @@ const stripTrailer = (headers: Record<string, unknown>, text: string) => {
   return stripped ? body.trimEnd() : text;
 };
 
-/** The probe's own response with one key per header, cookies and credential-like values redacted, NetSuite's HTML trailer dropped and the body cut, or undefined when the value is not one. */
+/** The probe's own response with one key per header, cookies and credential-like values redacted, NetSuite's HTML trailer dropped, or undefined when the value is not one. */
 export function ownResponse(value: unknown): OwnResponse | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return undefined;
@@ -118,15 +118,56 @@ export function ownResponse(value: unknown): OwnResponse | undefined {
     headers,
     typeof raw.body === "string" ? raw.body : String(raw.body ?? ""),
   );
-  const response: OwnResponse = {
-    body: text.slice(0, BODY_LIMIT),
-    headers,
-    status: raw.status,
-  };
-  if (raw.truncated === true || text.length > BODY_LIMIT) {
-    response.truncated = true;
+  return { body: text, headers, status: raw.status };
+}
+
+/** The response with its body cut to the longest reported, for one already scrubbed. */
+export const cutResponse = (response: OwnResponse): OwnResponse =>
+  response.body.length > BODY_LIMIT
+    ? {
+        ...response,
+        body: response.body.slice(0, BODY_LIMIT),
+        truncated: true,
+      }
+    : response;
+
+/** What to say when `cutEarly` finds a cut. */
+export const cutEarlyProblem =
+  "an older runner cut a text before it could be checked for identifiers. Redeploy the runner, then run this again";
+
+/** A failure of the Suitelet host as a runner up to 3.0.1 reported it: its text is exactly the 500 characters that runner kept. */
+const oldFailure =
+  /^the Suitelet host(?: refused| has no self-check|'s answer was not JSON| answered HTTP [^:]*): [\s\S]{500}$/;
+
+/**
+ * Whether the runner's answer holds a text that a runner up to 3.0.1 cut: what
+ * the cut removed can no longer be checked, so the answer is not shown. The
+ * runner cuts nothing since. A whole text that happens to have the exact length
+ * is taken for a cut one.
+ */
+export function cutEarly(text: string): boolean {
+  let answer: {
+    error?: unknown;
+    permissions?: Record<string, unknown>;
+    response?: { truncated?: unknown };
+    scratch?: { cleanup?: { error?: unknown }; sweep?: { error?: unknown } };
+    selfCheck?: { host?: { error?: unknown } };
+  } | null;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    return false;
   }
-  return response;
+  const lasts = (value: unknown, length: number) =>
+    typeof value === "string" && value.length === length;
+  return (
+    answer?.response?.truncated === true ||
+    oldFailure.test(String(answer?.error)) ||
+    oldFailure.test(String(answer?.selfCheck?.host?.error)) ||
+    lasts(answer?.scratch?.cleanup?.error, 500) ||
+    lasts(answer?.scratch?.sweep?.error, 500) ||
+    Object.values(answer?.permissions ?? {}).some((level) => lasts(level, 200))
+  );
 }
 
 /**

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import type { Check } from "./doctor.ts";
-import { scriptNames, scrubIds } from "./netsuite.ts";
+import { cutShown, scriptNames, scrubIds } from "./netsuite.ts";
 import {
   isRunnable,
   isSuitelet,
@@ -11,6 +11,7 @@ import {
   type ProbePermission,
   permissionLevels,
 } from "./probes.ts";
+import { cutEarly, cutEarlyProblem } from "./response.ts";
 import { runnerRolePermissions } from "./roles.ts";
 import { callRunner, knownIds } from "./run.ts";
 import { buildFingerprint } from "./sdf.ts";
@@ -98,7 +99,7 @@ function redeployReasons(
   const host = check.host ?? { error: "no answer" };
   if (host.error !== undefined) {
     reasons.push(
-      `the Suitelet host does not answer its self-check (${host.error})`,
+      `the Suitelet host does not answer its self-check (${cutShown(String(host.error))})`,
     );
   } else if (
     host.sandbox !== true ||
@@ -156,13 +157,10 @@ export async function selfCheckStep(config: Config): Promise<Check> {
     );
   }
 
+  if (cutEarly(text))
+    return fail(`Redeploy: ${cutEarlyProblem}. ${redeployHow}`);
   // Not scrub: the answer is the package's own, and a probe's name in it may hold a record's field name.
   const scrubbed = scrubIds(text, knownIds(creds));
-  if (scrubbed.problems.length > 0) {
-    return fail(
-      `Refusing to print the runner's self-check: ${scrubbed.problems.join("; ")}. Review it by hand.`,
-    );
-  }
   let answer: { selfCheck?: SelfCheck };
   try {
     answer = JSON.parse(scrubbed.text);
@@ -170,6 +168,12 @@ export async function selfCheckStep(config: Config): Promise<Check> {
     answer = {};
   }
   const check = answer?.selfCheck;
+  // The host's own failure (often a whole page) is a message: its placeholders are enough, as for a failed call.
+  if (scrubbed.problems.length > 0 && check?.host?.error === undefined) {
+    return fail(
+      `Refusing to print the runner's self-check: ${scrubbed.problems.join("; ")}. Review it by hand.`,
+    );
+  }
   if (!check || typeof check !== "object") {
     return fail(
       `Redeploy: the deployed runner has no self-check (it answered ${scrubbed.text.slice(0, 200)}). ${redeployHow}`,

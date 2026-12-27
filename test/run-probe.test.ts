@@ -2546,6 +2546,7 @@ describe("RESTlet probes that return a Promise", () => {
     assert.deepEqual(answer, {
       error:
         "the result holds a Promise that was not awaited at page.items[1].cursor",
+      usage: { RESTlet: { after: 5000, before: 5000 } },
     });
   });
 
@@ -2785,7 +2786,7 @@ describe("the run sequence", () => {
     );
   });
 
-  it("gives the runner no module that reads or writes the account", () => {
+  it("gives the runner no record, file or search module", () => {
     const modules = (file: string) => {
       const [, list = ""] = /^define\(\[([^\]]*)\]/m.exec(source(file)) ?? [];
       return [...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
@@ -4401,6 +4402,7 @@ describe("Suitelet probes", () => {
           assert.deepEqual(written(run.seen), {
             error:
               "the result holds a Promise that was not awaited at page.items[1].cursor",
+            usage: { after: 5000, before: 5000 },
           });
         }
       });

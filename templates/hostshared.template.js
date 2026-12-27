@@ -232,9 +232,10 @@ define(["N/runtime", "N/url"], (runtime, url) => {
 
   /**
    * Runs one probe and answers. `entry` is the probe's line in the script's
-   * table: its module, its declared parameters, the text of its permission
-   * set, the keys of that set and whether it writes. `sent` is the parameters
-   * as the request gave them. The script adds, in `host`:
+   * table: its module and its declared parameters, then in a script host the
+   * text of its permission set, the keys of that set and whether it writes.
+   * `sent` is the parameters as the request gave them. The script adds, in
+   * `script`:
    * - `answer(body)`: answers with `{ error }` or the probe's result;
    * - `scriptType`: what the result names;
    * - `scratch`: the scratch area's module, when it runs writing probes;
@@ -248,21 +249,22 @@ define(["N/runtime", "N/url"], (runtime, url) => {
    *   permission. Without it the role's levels are always checked.
    *
    * A synchronous probe is answered synchronously. For one that returns a
-   * thenable this returns a Promise, which rejects only if answering fails.
+   * thenable this returns a Promise, which rejects only if reporting on the
+   * settled probe fails.
    */
-  const runProbe = (name, entry, sent, host) => {
-    const { answer } = host;
+  const runProbe = (name, entry, sent, script) => {
+    const { answer } = script;
     const [probe, declared, set, keys, writes] = entry;
-    const { error, params } = checkParams(sent, declared, host.expected);
+    const { error, params } = checkParams(sent, declared, script.expected);
     if (error) return answer({ error });
-    const levels = host.noRole ? undefined : levelsFor(keys);
+    const levels = script.noRole ? undefined : levelsFor(keys);
     const refusal = levels && levelRefusal(set, levels);
     if (refusal) return answer(refusal);
     let area;
     let sweep;
     if (writes) {
       try {
-        area = host.scratch.open();
+        area = script.scratch.open();
         sweep = area.sweep();
       } catch (e) {
         return answer({
@@ -270,15 +272,18 @@ define(["N/runtime", "N/url"], (runtime, url) => {
         });
       }
     }
-    const own = host.context ? host.context(params) : undefined;
+    const own = script.context ? script.context(params) : undefined;
     const context = area ? { ...own, scratch: area.context } : own;
     // Usage is information only: this script's units just before the probe's
     // run() and just after it (once a returned Promise settles). Reads cost nothing.
     const before = runtime.getCurrentScript().getRemainingUsage();
     const settle = (result, failed, caught) => {
+      let lost;
       let usage;
       let report;
       try {
+        // First, since it reads the result's getters: what one spends or saves still counts and is still cleaned up.
+        lost = findLostAwait(result);
         usage = usageEntry(
           before,
           runtime.getCurrentScript().getRemainingUsage(),
@@ -289,7 +294,6 @@ define(["N/runtime", "N/url"], (runtime, url) => {
         report = area ? { scratch: { cleanup: area.cleanup(), sweep } } : {};
       }
       const answerWith = (value) => {
-        const lost = findLostAwait(value);
         if (lost !== undefined) {
           return answer({
             error: `the result holds a Promise that was not awaited at ${lost}`,
@@ -302,13 +306,13 @@ define(["N/runtime", "N/url"], (runtime, url) => {
           probe: name,
           result: value,
           ...report,
-          scriptType: host.scriptType,
+          scriptType: script.scriptType,
           usage,
           version: String(runtime.version),
         });
       };
-      return host.conclude
-        ? host.conclude(result, { answerWith, failed, levels, report, usage })
+      return script.conclude
+        ? script.conclude(result, { answerWith, failed, levels, report, usage })
         : answerWith(result);
     };
     let result;

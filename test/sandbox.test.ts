@@ -73,6 +73,13 @@ const cleaned = {
 describe("a probe goes through every generated script and back", () => {
   const p = project();
   probe(p, "plain", [restlet], "return 'in the runner';");
+  // A getter runs when the result is first read, after `run()` returned.
+  const lazy =
+    "let read; return { get late() { if (!read) { read = true; " +
+    saves +
+    " } return 1; } };";
+  probe(p, "lazy", [restlet, "@writes", view], lazy, savesWith);
+  probe(p, "lazypage", [suitelet, "@writes", view], lazy, savesWith);
   probe(p, "drops", [restlet], "return { later: Promise.resolve(1) };");
   probe(p, "seen", [restlet, view, "@param id ^[0-9]+$"], "return params;");
   probe(p, "mail", [restlet, "@writes", view], `${saves} return "sent";`, [
@@ -365,6 +372,21 @@ describe("a probe goes through every generated script and back", () => {
     });
   });
 
+  it("counts and cleans up what a result's getter spends and saves, in both hosts", () => {
+    for (const [slug, script, after] of [
+      ["lazy", "RESTlet host", 4924],
+      ["lazypage", "Suitelet", 924],
+    ] as const) {
+      const result = cli(p, ["run", slug]);
+      assert.equal(result.status, 0, result.all);
+      const answer = answered(p);
+      assert.deepEqual(answer.result, { late: 1 });
+      assert.equal(answer.usage[script].after, after);
+      assert.deepEqual(answer.scratch, cleaned);
+      assert.deepEqual(p.scratch(), ["readme.txt"]);
+    }
+  });
+
   it("brings back the runner's units beside a Promise that was not awaited", () => {
     const result = cli(p, ["run", "drops"]);
     assert.equal(result.status, 1, result.all);
@@ -399,7 +421,15 @@ describe("a probe goes through every generated script and back", () => {
         host: {
           build,
           packageVersion,
-          probes: ["own", "page", "spent", "twice", "unawaited", "waits"],
+          probes: [
+            "lazypage",
+            "own",
+            "page",
+            "spent",
+            "twice",
+            "unawaited",
+            "waits",
+          ],
           sandbox: true,
         },
         packageVersion,
@@ -411,6 +441,8 @@ describe("a probe goes through every generated script and back", () => {
           "drained",
           "drops",
           "forgets",
+          "lazy",
+          "lazypage",
           "mail",
           "own",
           "page",

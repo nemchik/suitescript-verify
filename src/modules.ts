@@ -240,6 +240,9 @@ function tokenize(source: string): Tokens {
     if (/\s/.test(ch)) {
       if (lineEnd.test(ch)) startsLine = true;
       i++;
+    } else if (source.startsWith("...", i)) {
+      // Before a number: the last dot is not the start of one.
+      for (const end = i + 3; i < end; i++) other(".");
     } else if (ch === "/" && next === "/") {
       while (i < source.length && !lineEnd.test(source[i] ?? "")) i++;
     } else if (ch === "/" && next === "*") {

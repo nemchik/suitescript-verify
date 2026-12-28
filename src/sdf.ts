@@ -34,9 +34,12 @@ import {
   probesByHost,
   read,
   tagProblems,
+  withTagCase,
 } from "./probes.ts";
 import {
+  deployedSet,
   type ExecutionRole,
+  executionRole,
   executionRoleNamePrefix,
   permissionSet,
   permissionSetKey,
@@ -596,8 +599,8 @@ const deployProblems = (probe: Probe) => [
  * The probes a deploy or cleanup writes, with their slots. What is wrong with one
  * stops a deploy, but not cleanup, which has to switch everything off: it leaves
  * out each probe that a deploy refuses, and all of them when together they
- * declare too many sets of permissions. The roles that were applied for them are
- * then written inactive as retired ones.
+ * declare too many sets of permissions. Their roles are written inactive all the
+ * same, as retired ones or as `rolesLeftOut` finds them.
  */
 function planProbes(runnerId: string, all: Probe[], deployed: boolean) {
   const planned = (probes: Probe[]) => ({
@@ -626,10 +629,41 @@ function planProbes(runnerId: string, all: Probe[], deployed: boolean) {
   return planned(runnable);
 }
 
+/**
+ * The roles of the probes that cleanup leaves out, which no record here may
+ * hold (a fresh checkout has none). Only one that is in the account is written,
+ * inactive: any other was never deployed, and writing it would create it or
+ * could make the deploy fail. `unsure` are the probes whose role is not known
+ * to be covered, since their permissions cannot be read or the account could
+ * not be listed.
+ */
+function rolesLeftOut(
+  runnerId: string,
+  { appliedRoles, asDeployed }: DeploySnapshot,
+  current: Map<string, ExecutionRole>,
+  inAccount: Set<string> | undefined,
+) {
+  const roles = new Map<string, ExecutionRole>();
+  const unsure: string[] = [];
+  for (const probe of asDeployed) {
+    const set = deployedSet(probe, runnerId);
+    const role = set && executionRole(runnerId, set);
+    // An unknown tag may be a misspelled `@permission` or `@writes`.
+    if (!role || probe.unknownTags.length > 0) unsure.push(probe.slug);
+    if (!role || current.has(role.id) || appliedRoles.has(role.id)) continue;
+    if (inAccount?.has(role.id)) roles.set(role.id, role);
+    else if (!inAccount && !unsure.includes(probe.slug))
+      unsure.push(probe.slug);
+  }
+  return { roles, unsure };
+}
+
 /** Everything the SDF project of a deploy or cleanup is generated from, read once. */
 export interface DeploySnapshot {
   /** The applied execution roles' objects, by role id: one no slot uses any more is retired. */
   appliedRoles: Map<string, string>;
+  /** The probes with their tags in the right case: what their roles are worked out from in cleanup. */
+  asDeployed: Probe[];
   probes: Probe[];
   replacedRunners: { id: string; legacy: boolean }[];
 }
@@ -648,11 +682,15 @@ export const readDeploySnapshot = ({
 }: Pick<
   Config,
   "extraTags" | "probesDir" | "roleId" | "runnerId" | "sdfDir"
->): DeploySnapshot => ({
-  appliedRoles: appliedRoleObjects(sdfDir, roleId),
-  probes: listProbes(probesDir, extraTags),
-  replacedRunners: otherRunners(join(sdfDir, "src", "Objects"), runnerId),
-});
+>): DeploySnapshot => {
+  const probes = listProbes(probesDir, extraTags);
+  return {
+    appliedRoles: appliedRoleObjects(sdfDir, roleId),
+    asDeployed: probes.map((probe) => withTagCase(probe, extraTags)),
+    probes,
+    replacedRunners: otherRunners(join(sdfDir, "src", "Objects"), runnerId),
+  };
+};
 
 /** The files every SDF project of the runner has: package, config, manifest and the runner's role object. */
 function writeProjectBasics(sdfDir: string, roleId: string, runnerId: string) {
@@ -796,18 +834,33 @@ function writeFileCabinet(
 export function buildSdfProject(
   { roleId, runnerId, sdfDir }: Pick<Config, "roleId" | "runnerId" | "sdfDir">,
   snapshot: DeploySnapshot,
-  { deployed, rolesOnly = false }: { deployed: boolean; rolesOnly?: boolean },
+  {
+    deployed,
+    inAccount,
+    rolesOnly = false,
+  }: {
+    deployed: boolean;
+    /** The execution roles that are in the account, for cleanup; undefined when it could not be listed. */
+    inAccount?: Set<string>;
+    rolesOnly?: boolean;
+  },
 ): {
   /** The current execution roles' ids: what a successful real deploy or cleanup of this project applies. */
   executionRoleIds: string[];
   files: string[];
   /** The slugs of the probes that run in each host. */
   slugs: Record<ProbeHost, string[]>;
+  /** In cleanup, the slugs of the probes whose role is not known to be written inactive. */
+  unsure: string[];
 } {
   const { plan, probes } = planProbes(runnerId, snapshot.probes, deployed);
   const current = new Map<string, ExecutionRole>(
     plan.slots.map(({ role }) => [role.id, role]),
   );
+  const { roles, unsure } = deployed
+    ? { roles: [], unsure: [] }
+    : rolesLeftOut(runnerId, snapshot, current, inAccount);
+  for (const [id, role] of roles) current.set(id, role);
   const src = join(sdfDir, "src");
   const objects = join(src, "Objects");
   const folder = join(
@@ -845,6 +898,7 @@ export function buildSdfProject(
     executionRoleIds: [...current.keys()],
     files: [] as string[],
     slugs: byHost((key) => hosted[key].map((probe) => probe.slug)),
+    unsure,
   };
   if (rolesOnly) {
     writeRolesOnlyProject(sdfDir, roleId, runnerId, current);

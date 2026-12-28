@@ -201,6 +201,26 @@ const parseTagCase = (block: string) => [
   ),
 ];
 
+/**
+ * A probe as it reads with the package's own tags in the right case, which is
+ * how it was last deployed if only their case has changed since.
+ */
+export const withTagCase = (
+  { slug, source }: Pick<Probe, "slug" | "source">,
+  extraTags: readonly string[] = [],
+) =>
+  parseProbe(
+    slug,
+    source.replace(/^\s*\/\*\*[\s\S]*?\*\//, (block) =>
+      packageTags.reduce(
+        (text, tag) =>
+          text.replace(new RegExp(`@${tag}(?![\\w-])`, "gi"), `@${tag}`),
+        block,
+      ),
+    ),
+    extraTags,
+  );
+
 /** The package's own tags, and the ordinary NetSuite and JSDoc ones it lets through. */
 const builtinTags = new Set(
   [

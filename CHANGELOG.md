@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.2.0](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v3.1.0...suitescript-verify-v3.2.0) (2026-12-28)
+
+
+### Features
+
+* run User Event probes on the scratch record ([#202](https://github.com/nemchik/suitescript-verify/issues/202)) ([c9c51dd](https://github.com/nemchik/suitescript-verify/commit/c9c51dd4d27550cd4fe598ff7c500bfcabb9cf86))
+
+
+### Bug Fixes
+
+* name a Promise that never settles, and add the sandbox answers to the guide ([#204](https://github.com/nemchik/suitescript-verify/issues/204)) ([7f0d186](https://github.com/nemchik/suitescript-verify/commit/7f0d18628d524f2815e9188ad39526df72bd6541))
+
 ## [3.1.0](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v3.0.3...suitescript-verify-v3.1.0) (2026-12-28)
 
 

@@ -60,6 +60,15 @@ export function permissionSet(
   return [...held.values()].sort(byKey);
 }
 
+/** The set a probe was deployed with, whatever a deploy refuses it for now; undefined when its `@permission` tags cannot be read. */
+export const deployedSet = (
+  probe: Probe,
+  runnerId: string,
+): ProbePermission[] | undefined =>
+  probe.permissionProblems.length > 0
+    ? undefined
+    : permissionSet(probe, runnerId);
+
 /** What a role can hold of a permission when read back: no level, or one of NetSuite's. */
 export const heldLevels: readonly string[] = ["NONE", ...permissionLevels];
 

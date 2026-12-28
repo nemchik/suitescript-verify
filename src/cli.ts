@@ -31,6 +31,7 @@ import { hostKeys, hosts } from "./hosts.ts";
 import { init } from "./init.ts";
 import { cutShown, scrub } from "./netsuite.ts";
 import { cutEarly } from "./response.ts";
+import { executionRoleNamePrefix } from "./roles.ts";
 import { callRunner, knownIds, runProbe } from "./run.ts";
 import { readReport } from "./scratch.ts";
 import {
@@ -366,6 +367,41 @@ async function emptyScratch(config: Config) {
 /** What an approved cleanup does, as its prompt and its dry run say it. */
 const cleanupDoes = `empties the scratch area, then turns ${listed(hostKeys.map((key) => `the ${hosts[key].name}'s`))} deployments off and the execution roles inactive`;
 
+/**
+ * Warns of the execution roles that a cleanup did not write inactive, and what
+ * to check in NetSuite: those the account lists beyond the `written` ones, or,
+ * when it could not be listed (`listed` is undefined), any there may be.
+ */
+function warnRolesLeft(
+  { runnerId }: Config,
+  approved: boolean,
+  listed: string[] | undefined,
+  written: Set<string>,
+  unsure: string[],
+) {
+  const left = listed?.filter((id) => !written.has(id));
+  if (left?.length === 0) return;
+  const which = left
+    ? `cleanup does not know what ${left.join(", ")} ${left.length === 1 ? "holds" : "hold"}, so it ${approved ? "did" : "would"} not switch ${left.length === 1 ? "that role" : "those roles"} off, and ${left.length === 1 ? "it" : "each"} may still be active.`
+    : "the execution roles in the sandbox could not be listed, so one that cleanup does not know of may still be active.";
+  const from = left
+    ? ` ${left.length === 1 ? "It" : "Each"} can be from a probe that was changed or deleted${runnerId.length < 20 ? "" : ", or from another runner id that starts with the same 20 characters"}.`
+    : "";
+  const probes =
+    unsure.length > 0
+      ? ` Probes whose roles it cannot be sure of: ${unsure.join(", ")}.`
+      : "";
+  // A role's name holds the first 22 characters of a runner id, which can be 24 long.
+  const named = runnerId.slice(0, 22);
+  const same =
+    runnerId.length < 22
+      ? ""
+      : " The name cannot tell this runner from another runner id with the same 22 characters: if the sandbox has one, leave the role alone unless you know whose it is.";
+  console.error(
+    `WARNING: ${which}${from}${probes} In NetSuite, open Setup > Users/Roles > Manage Roles, and look for ${left ? (left.length === 1 ? "it" : "each of them") : "any that is still active"}. Tick Inactive only on a role named "${executionRoleNamePrefix}<8 characters> ${named}", and leave any other role alone.${same}`,
+  );
+}
+
 async function cleanup(args: string[]): Promise<number> {
   const config = configure(args, true);
   const snapshot = readSnapshot(config);
@@ -406,8 +442,9 @@ async function cleanup(args: string[]): Promise<number> {
     );
     return 1;
   }
-  const { executionRoleIds } = buildSdfProject(config, snapshot, {
+  const { executionRoleIds, unsure } = buildSdfProject(config, snapshot, {
     deployed: false,
+    inAccount: found && new Set(found.executionRoles),
   });
   const status = await upload(
     config,
@@ -417,6 +454,13 @@ async function cleanup(args: string[]): Promise<number> {
   if (approved && status === 0) {
     recordAppliedRoles(config.sdfDir, executionRoleIds);
   }
+  warnRolesLeft(
+    config,
+    approved,
+    found?.executionRoles,
+    new Set([...executionRoleIds, ...snapshot.appliedRoles.keys()]),
+    unsure,
+  );
   return status;
 }
 

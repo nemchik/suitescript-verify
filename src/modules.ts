@@ -88,35 +88,96 @@ const amdBuiltins = new Set(["require", "exports", "module"]);
 type Token =
   { kind: "string"; value: string } | { kind: "other"; text: string };
 
+/** The words an expression follows, so a slash after one starts a regular expression. */
 const keywordsBeforeRegex = new Set([
   "return",
   "typeof",
   "case",
   "in",
-  "of",
+  "instanceof",
   "delete",
   "void",
   "throw",
   "new",
   "else",
   "do",
-  "yield",
-  "await",
+  "default",
+  "extends",
 ]);
 
-/** Splits JavaScript into string literals and everything else, skipping comments. A template with `${` becomes a non-literal token, then each `${...}` as code in parentheses. */
-function tokenize(source: string): Token[] {
+/** The words that are a name in one place and a keyword in another, or end a statement without a semicolon. */
+const unclearWords = new Set([
+  "of",
+  "yield",
+  "await",
+  "break",
+  "continue",
+  "debugger",
+]);
+
+/** The words whose parentheses a statement follows, not an operator. */
+const statementHeads = new Set(["if", "while", "for", "with"]);
+
+const wordAt = /[$_\p{ID_Start}](?:[$\p{ID_Continue}]|\u200c|\u200d)*/uy;
+/** A number that starts with a digit or a dot. An old octal one (`017`) has no fraction, so a dot after it reads a property. */
+const numberAt =
+  /0[box][\da-f_]+n?|0[0-7]+(?!\d)|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:e[+-]?[\d_]+)?n?/iy;
+/** What ends a line comment and a regular expression. A quoted string may hold the last two. */
+const lineEnd = /[\n\r\u2028\u2029]/;
+
+interface Tokens {
+  tokens: Token[];
+  /** The first line that cannot be read for certain, so that what comes after it may have been misread. */
+  unclearLine?: number;
+}
+
+/**
+ * Splits JavaScript into string literals and everything else, skipping comments.
+ * A template with `${` becomes a non-literal token, then each `${...}` as code in
+ * parentheses. A slash that is a division in one reading and starts a regular
+ * expression in the other can hide the code after it, so where the tokens before
+ * it do not settle that, the line is reported instead of guessed at. A slash that
+ * starts a line is one of those: it may start a statement, since a line end can
+ * stand for a semicolon. So is text that no valid script holds, since only a
+ * misreading leads to it.
+ */
+function tokenize(source: string): Tokens {
   const tokens: Token[] = [];
   let i = 0;
+  let unclearAt: number | undefined;
+  const unclear = (at: number) => {
+    unclearAt ??= at;
+  };
+  /** Whether only white space and comments come before this place on its line. */
+  let startsLine = true;
   /** For each open `${`, how many braces are open inside it. */
   const templates: number[] = [];
+  /** Where each open parenthesis is, and for each closed one, where it opened. */
+  const open: number[] = [];
+  const opened = new Map<number, number>();
+  /** The `++` and `--` tokens that start a line, so they cannot belong to the value before them. */
+  const prefixes = new Set<number>();
+  const push = (token: Token) => {
+    if (token.kind === "other" && token.text === "(") open.push(tokens.length);
+    if (token.kind === "other" && token.text === ")") {
+      opened.set(tokens.length, open.pop() ?? -1);
+    }
+    tokens.push(token);
+    startsLine = false;
+  };
+  const other = (text: string) => push({ kind: "other", text });
+  const textAt = (at: number) => {
+    const token = tokens[at];
+    return token?.kind === "other" ? token.text : undefined;
+  };
   /** Reads a template's text up to its end, or up to a `${`, whose code the main loop reads. */
   const readTemplate = (resumed: boolean) => {
+    const start = i;
     let value = "";
     while (i < source.length && source[i] !== "`") {
       if (source[i] === "$" && source[i + 1] === "{") {
-        if (!resumed) tokens.push({ kind: "other", text: "`" });
-        tokens.push({ kind: "other", text: "(" });
+        if (!resumed) other("`");
+        other("(");
         templates.push(0);
         i += 2;
         return;
@@ -124,34 +185,84 @@ function tokenize(source: string): Token[] {
       if (source[i] === "\\") i++;
       value += source[i++] ?? "";
     }
+    if (i >= source.length) unclear(start);
     i++;
-    if (!resumed) tokens.push({ kind: "string", value });
+    if (!resumed) push({ kind: "string", value });
   };
-  const regexAllowed = () => {
-    const prev = tokens.at(-1);
-    if (!prev) return true;
-    if (prev.kind === "string") return false;
-    if (/^[A-Za-z_$]/.test(prev.text)) {
-      return keywordsBeforeRegex.has(prev.text);
+  /** Whether the word at a token is a property's name, not a keyword. */
+  const isProperty = (at: number) =>
+    textAt(at - 1) === "#" ||
+    (textAt(at - 1) === "." && textAt(at - 2) !== ".");
+  /** What the slash after a token is. */
+  const slashAfter = (at: number): "division" | "regex" | "unclear" => {
+    const token = tokens[at];
+    if (!token) return "regex";
+    if (token.kind === "string") return "division";
+    const { text } = token;
+    if (/^[$_\p{ID_Start}]/u.test(text)) {
+      if (isProperty(at)) return "division";
+      if (unclearWords.has(text)) return "unclear";
+      return keywordsBeforeRegex.has(text) ? "regex" : "division";
     }
-    return !")]}".includes(prev.text);
+    if (text === ")") {
+      let head = (opened.get(at) ?? -1) - 1;
+      if (textAt(head) === "await" && textAt(head - 1) === "for") head--;
+      return statementHeads.has(textAt(head) ?? "") && !isProperty(head)
+        ? "regex"
+        : "division";
+    }
+    if (text === "}") return "unclear";
+    // After a value on their line these end it. Before one, what follows is not settled here.
+    if (text === "++" || text === "--") {
+      return !prefixes.has(at) && slashAfter(at - 1) === "division"
+        ? "division"
+        : "unclear";
+    }
+    return text === "]" || text === "0" || text === "/re/"
+      ? "division"
+      : "regex";
   };
+  /** What a slash here is, after the last token. */
+  const slashHere = () => {
+    const slash = slashAfter(tokens.length - 1);
+    return slash === "division" && startsLine ? "unclear" : slash;
+  };
+  // A first line for a shell is a comment with a syntax of its own.
+  if (source.startsWith("#!")) unclear(0);
   while (i < source.length) {
+    const start = i;
     const ch = source[i] ?? "";
     const next = source[i + 1];
+    wordAt.lastIndex = i;
+    const word = wordAt.exec(source)?.[0];
+    numberAt.lastIndex = i;
+    const number = numberAt.exec(source)?.[0];
     if (/\s/.test(ch)) {
+      if (lineEnd.test(ch)) startsLine = true;
       i++;
+    } else if (source.startsWith("...", i)) {
+      // Before a number: the last dot is not the start of one.
+      for (const end = i + 3; i < end; i++) other(".");
     } else if (ch === "/" && next === "/") {
-      while (i < source.length && source[i] !== "\n") i++;
+      while (i < source.length && !lineEnd.test(source[i] ?? "")) i++;
     } else if (ch === "/" && next === "*") {
       const end = source.indexOf("*/", i + 2);
+      if (end === -1) unclear(start);
       i = end === -1 ? source.length : end + 2;
+      if (lineEnd.test(source.slice(start, i))) startsLine = true;
+    } else if (
+      // Each starts a comment in a script, by an old rule for HTML pages.
+      source.startsWith("<!--", i) ||
+      (startsLine && source.startsWith("-->", i))
+    ) {
+      unclear(start);
+      i += 3;
     } else if (ch === "`") {
       i++;
       readTemplate(false);
     } else if (ch === "}" && templates.at(-1) === 0) {
       templates.pop();
-      tokens.push({ kind: "other", text: ")" });
+      other(")");
       i++;
       readTemplate(true);
     } else if (ch === '"' || ch === "'") {
@@ -160,54 +271,76 @@ function tokenize(source: string): Token[] {
       while (i < source.length && source[i] !== ch) {
         if (source[i] === "\\") {
           value += source[i + 1] ?? "";
-          i += 2;
+          i += source.startsWith("\r\n", i + 1) ? 3 : 2;
           continue;
         }
+        if (source[i] === "\n" || source[i] === "\r") break;
         value += source[i];
         i++;
       }
+      if (source[i] !== ch) unclear(start);
       i++;
-      tokens.push({ kind: "string", value });
-    } else if (ch === "/" && regexAllowed()) {
+      push({ kind: "string", value });
+    } else if (ch === "/" && slashHere() !== "division") {
+      if (slashHere() === "unclear") unclear(start);
       let inClass = false;
       i++;
       while (i < source.length && (inClass || source[i] !== "/")) {
         if (source[i] === "\\") i++;
         else if (source[i] === "[") inClass = true;
         else if (source[i] === "]") inClass = false;
-        else if (source[i] === "\n") break;
+        if (lineEnd.test(source[i] ?? "")) break;
         i++;
       }
+      if (source[i] !== "/") unclear(start);
       i++;
       while (/[A-Za-z]/.test(source[i] ?? "")) i++;
-      tokens.push({ kind: "other", text: "/re/" });
-    } else if (/[A-Za-z_$]/.test(ch)) {
-      let word = "";
-      while (/[\w$]/.test(source[i] ?? "")) word += source[i++];
-      tokens.push({ kind: "other", text: word });
-    } else if (/[0-9]/.test(ch)) {
-      while (/[\w.]/.test(source[i] ?? "")) i++;
-      tokens.push({ kind: "other", text: "0" });
+      other("/re/");
+    } else if (word !== undefined) {
+      i += word.length;
+      other(word);
+    } else if (number !== undefined) {
+      i += number.length;
+      other("0");
+    } else if ((ch === "+" || ch === "-") && next === ch) {
+      if (startsLine) prefixes.add(tokens.length);
+      other(ch + ch);
+      i += 2;
     } else {
-      const open = templates.length - 1;
-      if (open >= 0 && ch === "{") templates[open] = (templates[open] ?? 0) + 1;
-      if (open >= 0 && ch === "}") templates[open] = (templates[open] ?? 0) - 1;
-      tokens.push({ kind: "other", text: ch });
+      // A name can be spelled with an escape, which this does not read.
+      if (ch === "\\") unclear(start);
+      const depth = templates.length - 1;
+      if (depth >= 0 && ch === "{")
+        templates[depth] = (templates[depth] ?? 0) + 1;
+      if (depth >= 0 && ch === "}")
+        templates[depth] = (templates[depth] ?? 0) - 1;
+      other(ch);
       i++;
     }
   }
-  return tokens;
+  return {
+    tokens,
+    ...(unclearAt === undefined
+      ? {}
+      : {
+          unclearLine: source
+            .slice(0, unclearAt)
+            .split(/\r\n|[\n\r\u2028\u2029]/).length,
+        }),
+  };
 }
 
 export interface ProbeImports {
-  /** `require` is used other than by calling it by that name, so what it loads is not in `modules`. */
-  aliased: boolean;
+  /** `define` or `require` when it is used other than by calling it by that name, so what it loads is not in `modules`. */
+  aliased?: "define" | "require";
   /** A `define` dependency list or `require` call that names a module without a plain string. */
   dynamic: boolean;
   /** `require` is handed to a callback that is not written inline, so what it calls `require` is not known. */
   handedOn: boolean;
   /** Every module named by a string literal, without repeats. */
   modules: string[];
+  /** The first line that cannot be read for certain, so the rest may be wrong. */
+  unclearLine?: number;
 }
 
 const opens = new Set(["(", "[", "{"]);
@@ -219,9 +352,9 @@ const closes = new Set([")", "]", "}"]);
  * what it loads (through `globalThis` or `eval`, say) can.
  */
 export function probeImports(source: string): ProbeImports {
-  const tokens = tokenize(source);
+  const { tokens, unclearLine } = tokenize(source);
   const modules: string[] = [];
-  let aliased = false;
+  let aliased: ProbeImports["aliased"];
   let dynamic = false;
   let handedOn = false;
   /** Where a callback receives `require` under its own name: the one use besides a call that hides nothing. */
@@ -250,6 +383,8 @@ export function probeImports(source: string): ProbeImports {
     }
     return { close: i, found };
   };
+  /** Whether an argument ends here: nothing may be done to the value before it. */
+  const endsArgument = (at: number) => text(at) === "," || text(at) === ")";
   /** Checks that the callback at `at` receives `require`, its parameter number `index`, under that name or not at all. */
   const readCallback = (at: number, index: number) => {
     let i = at;
@@ -264,10 +399,17 @@ export function probeImports(source: string): ProbeImports {
       }
       i++;
     }
-    if (text(i) === "{") return;
+    if (text(i) === "{") {
+      if (!endsArgument(elements(i).close + 1)) handedOn = true;
+      return;
+    }
     if (text(i) === "async") i++;
-    if (text(i) === "function")
+    if (text(i) === "function") {
       while (i < tokens.length && text(i) !== "(") i++;
+      // Not called there, which would give what it returns.
+      const body = elements(i).close + 1;
+      if (!endsArgument(elements(body).close + 1)) handedOn = true;
+    }
     let params = [{ at: i, length: 1 }];
     if (text(i) === "(") params = elements(i).found;
     else if (text(i + 1) !== "=" || text(i + 2) !== ">") {
@@ -277,11 +419,13 @@ export function probeImports(source: string): ProbeImports {
     const param = params[index];
     if (param?.length === 1 && text(param.at) === "require") {
       received.add(param.at);
-    } else if (param || params.some((p) => text(p.at) === ".")) aliased = true;
+    } else if (param || params.some((p) => text(p.at) === "."))
+      aliased = "require";
   };
   /** Reads a `[...]` list from its `[`: a lone string is a module, anything else is dynamic. The callback after it may receive `require`. */
   const readList = (start: number) => {
     const { close, found } = elements(start);
+    if (!endsArgument(close + 1)) dynamic = true;
     for (const [index, { at, length }] of found.entries()) {
       const first = tokens[at];
       if (length === 1 && first?.kind === "string") {
@@ -306,9 +450,9 @@ export function probeImports(source: string): ProbeImports {
       const isKey = next === ":" && (before === "{" || before === ",");
       const isTypeof =
         before === "typeof" && next !== "." && next !== "[" && next !== "?";
-      if (name === "require" && !received.has(i) && !isKey && !isTypeof) {
-        aliased = true;
-      }
+      // `define.amd` is how a module that also runs elsewhere asks for AMD.
+      const isAmd = name === "define" && next === "." && text(i + 2) === "amd";
+      if (!received.has(i) && !isKey && !isTypeof && !isAmd) aliased = name;
       continue;
     }
     let at = i + 2;
@@ -330,13 +474,19 @@ export function probeImports(source: string): ProbeImports {
     } else {
       const first = tokens[at];
       if (text(at) === "[") readList(at);
-      else if (first?.kind === "string" && text(at + 1) !== "+") {
+      else if (first?.kind === "string" && endsArgument(at + 1)) {
         modules.push(first.value);
-        if (first.value === "require") aliased = true;
+        if (first.value === "require") aliased = "require";
       } else dynamic = true;
     }
   }
-  return { aliased, dynamic, handedOn, modules: [...new Set(modules)] };
+  return {
+    ...(aliased === undefined ? {} : { aliased }),
+    dynamic,
+    handedOn,
+    modules: [...new Set(modules)],
+    ...(unclearLine === undefined ? {} : { unclearLine }),
+  };
 }
 
 /** A pre-filled new-issue link asking for a module to be classified. It carries the module name and the package version only; the package never sends it. */
@@ -353,12 +503,19 @@ const linkable = /^N\/[A-Za-z0-9/]{1,60}$/;
 
 const addTag = "add @writes (or a permission level above VIEW) to the probe";
 
+/** Why a probe that cannot be read for certain is refused, and what to write instead. */
+const unclearText = (line: number) =>
+  `cannot be read for certain at line ${line}, so what it loads cannot be checked. Usual causes are a slash right after a closing brace or at the start of a line, and a quote that is not closed: put the regular expression in a const, or the division on one line, in parentheses`;
+
 /** What stops a probe that does not write from using the modules it imports. */
 export function moduleProblems(
   slug: string,
-  { aliased, dynamic, handedOn, modules }: ProbeImports,
+  { aliased, dynamic, handedOn, modules, unclearLine }: ProbeImports,
 ): string[] {
   const problems: string[] = [];
+  if (unclearLine !== undefined) {
+    problems.push(`${slug} ${unclearText(unclearLine)}, or ${addTag}.`);
+  }
   for (const name of modules) {
     if (amdBuiltins.has(name)) continue;
     const kind = Object.hasOwn(moduleClasses, name)
@@ -391,7 +548,7 @@ export function moduleProblems(
   }
   if (aliased) {
     problems.push(
-      `${slug} uses require other than by calling it by that name (it is renamed, stored, passed on or used through a property), so what it loads cannot be checked. Call require("N/...") directly, naming the parameter that receives it require, or ${addTag}.`,
+      `${slug} uses ${aliased} other than by calling it by that name (it is renamed, stored, passed on or used through a property), so what it loads cannot be checked. Call ${aliased === "define" ? 'define(["N/..."], ...) directly' : 'require("N/...") directly, naming the parameter that receives it require'}, or ${addTag}.`,
     );
   }
   return problems;

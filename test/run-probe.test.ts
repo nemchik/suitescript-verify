@@ -5732,6 +5732,11 @@ describe("module allowlist", () => {
 
   it("refuses a require whose module name is not a literal", () => {
     for (const body of [
+      `define(["N/record"].concat("N/email"), () => ({ run() {} }));`,
+      `define("one", ["N/record"].concat("N/email"), () => ({ run() {} }));`,
+      `define([], () => ({ run() { return require(["N/record"].concat("N/email"), () => {}); } }));`,
+      `define([], () => ({ run() { return require("N/record".replace("record", "email")); } }));`,
+      `define([], () => ({ run() { return require("N/record" && "N/email"); } }));`,
       `define([], () => ({ run() { const n = "N/record"; return require(n); } }));`,
       `define([], () => ({ run() { return require("N/" + "record"); } }));`,
       `define([], () => ({ run() { return require(\`N/\${x}\`); } }));`,
@@ -5790,9 +5795,27 @@ describe("module allowlist", () => {
     assert.match(refused(p).deploy, /one uses require other than by calling/);
   });
 
+  it("refuses a define it cannot follow", () => {
+    for (const body of [
+      `define?.(["N/email"], () => ({ run() {} }));`,
+      `(define)(["N/email"], () => ({ run() {} }));`,
+      `(0, define)(["N/email"], () => ({ run() {} }));`,
+      `const d = define;\nd(["N/email"], () => ({ run() {} }));`,
+    ]) {
+      const p = setup(body);
+      const run = cli(p, ["run", "one"]);
+      assert.equal(run.status, 1, body);
+      assert.match(run.stderr, /one uses define other than by calling/, body);
+      assert.deepEqual(p.requests(), []);
+    }
+  });
+
   it("refuses to hand require to a callback that is not written inline, and says to write it inline", () => {
     for (const body of [
       `define(["require"], factory);`,
+      `define((function () { return ["N/email"]; })(), () => ({ run() {} }));`,
+      `define(function () { return ["N/email"]; }(), () => ({ run() {} }));`,
+      `define({ list: ["N/email"] }.list, () => ({ run() {} }));`,
       `define(["N/log", "require"], (factory));`,
       `define(["require"], makeFactory("N/email"));`,
       `define(["require"], (function () { return factory; })());`,
@@ -5815,6 +5838,9 @@ describe("module allowlist", () => {
       probe(`return { require: 1, typeof: typeof require };`),
       probe(`return context.require; // const r = require`),
       probe(`require(["N/query"], (query) => query); return {};`),
+      probe(`return [require("N/query",), require(["N/query",],)];`),
+      `define("one", ["N/record",], () => ({ run() {} }),);`,
+      `if (typeof define === "function" && define.amd) define([], () => ({ define: 1, run() {} }));`,
       `define(["N/record", "require", "exports"], function (record, require, exports) { exports.run = () => require("N/query"); });`,
       `define(["require"], async require => ({ run() { return require("N/query"); } }));`,
       `define(["N/record", "require"], (record) => ({ run() {} }));`,
@@ -5837,6 +5863,90 @@ describe("module allowlist", () => {
       const run = cli(p, ["run", "one"]);
       assert.equal(run.status, 0, `${body}\n${run.all}`);
     }
+  });
+
+  it("reads past regular expressions, divisions, comments and line ends to the module behind them", () => {
+    const load = 'require("N/email");';
+    const hidden = [
+      "if (x) /'/.test(x); LOAD //'",
+      "while (x) /`/.test(x); LOAD //`",
+      'for (const y of x) /"/.test(y); LOAD //"',
+      "if (x) /[/*]/.test(x); LOAD /* */",
+      "if ((x)) /'/.test(x); LOAD x = '';",
+      "const y = 1 / 2; LOAD 3 / 1;",
+      "let i = 1; i++ / 2; LOAD 3 / 1;",
+      "o.in / 2; LOAD 3 / 1;",
+      "1..\nin / 2; LOAD 3 / 1;",
+      "1.5. in / 2; LOAD 3 / 1;",
+      ".5.in / 2; LOAD 3 / 1;",
+      `x = {...5. in /"/}; LOAD //"`,
+      `x = [....5, .../"/.source]; LOAD //"`,
+      `x = a?.5:/"/; LOAD //"`,
+      "x = a?.in / 2; LOAD 3 / 1;",
+      "x = 1..toString() / 2; LOAD 3 / 1;",
+      "017.in / 2; LOAD 3 / 1;",
+      "o.if(x) / 2; LOAD 3 / 1;",
+      "é / 2; LOAD 3 / 1;",
+      "/a/ / 2; LOAD 3 / 1;",
+      `\`\${x}\` / 2; LOAD 3 / 1;`,
+      "// note\rLOAD",
+      "// note\u2028LOAD",
+    ].map((body) => probe(body.replace("LOAD", load)));
+    for (const body of hidden) {
+      const run = cli(setup(body), ["run", "one"]);
+      assert.equal(run.status, 1, body);
+      assert.match(run.stderr, /one imports N\/email, which can write/, body);
+      assert.doesNotMatch(run.stderr, /cannot be read for certain/, body);
+    }
+  });
+
+  it("refuses a probe whose text it cannot read for certain, and names the line", () => {
+    for (const body of [
+      "if (x) {}\n/'/.test(x);",
+      "const y = {} / 2;",
+      `let a\n/"/.test(b); require("N/email") //"`,
+      `var a, b\n/"/.test(b); require("N/email") //"`,
+      `x: for (;;) { break x\n/"/.test(b); require("N/email") //"\n}`,
+      `x: for (;;) { continue x /*\n*/ /"/.test(b); require("N/email") //"\n}`,
+      `a\n++/"/.lastIndex; require("N/email") //"`,
+      `a\n--/"/.lastIndex; require("N/email") //"`,
+      "yield / 2;",
+      "const y = 'a\nb';",
+      "const y = /a\n/;",
+      "const y = `a;",
+      "x = 1; /* a",
+      "x = 1; <!-- a",
+      "x = 1;\n/* a */ --> a",
+      'requ\\u0069re("N/email");',
+    ]) {
+      const p = setup(
+        `define(["require"], (require) => ({ run() {\n${body} } }));`,
+      );
+      const run = cli(p, ["run", "one"]);
+      assert.equal(run.status, 1, body);
+      assert.match(run.stderr, /cannot be read for certain at line \d+/, body);
+      assert.deepEqual(p.requests(), []);
+    }
+    const p = setup(probe("\nconst y = {} / 2;"));
+    assert.match(refused(p).deploy, /read for certain at line 7/);
+  });
+
+  it("allows ordinary regular expressions, divisions and strings", () => {
+    const p = setup(
+      probe(`
+      const half = (1 + 2) / 2 / [4][0] / half.of / 2;
+      const quoted = "a".replace(/["'\\\`]/g, "") + 'it\\'s' + "one \\\n two";
+      const found = [/[/]/, /\\//].map((one) => /'/.test(quoted) || one.test("/*"));
+      if (/^\\d+$/.test(quoted)) return /"/;
+      while (n --> 0) half / 3;
+      const more = 0x1f / 2 + 1e3 / 2 + 1_000 / 2 + .5 / 2 + 7n / 2n + 1.5.toFixed(1) / 2;
+      const text = \`\${half / 2} it's \${ { a: 1 }.a }\`;
+      switch (half) { case /a/: break; } // it's
+      return { found, text };
+    `),
+    );
+    const run = cli(p, ["run", "one"]);
+    assert.equal(run.status, 0, run.all);
   });
 
   it("does not apply to a probe that declares @writes or a level above VIEW", () => {

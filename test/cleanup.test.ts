@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { permissionKeys } from "../src/permissions.ts";
 import { fakeAccount, scratchFolder } from "./fixtures/fake-account.ts";
 import { load } from "./fixtures/load.ts";
 import {
@@ -286,6 +287,205 @@ describe("cleanup's objects", () => {
         o.includes("<isinactive>F</isinactive>"),
       ),
     );
+  });
+});
+
+describe("cleanup with a probe that deploy refuses", () => {
+  for (const [what, tag, modules] of [
+    ["a module it may not import", "", ["N/email"]],
+    ["an unknown tag", "@flavor x", []],
+    ["a bad @permission", "@permission NOPE VIEW", []],
+  ] as [string, string, string[]][]) {
+    it(`switches everything off: ${what}`, () => {
+      const p = project();
+      const put = (tags: string[], names?: string[]) =>
+        write(
+          p.dir,
+          "verification/probes/mail.js",
+          probeSource(["@scriptType Suitelet", ...tags], undefined, names),
+        );
+      put(["@permission LIST_CUSTJOB VIEW"]);
+      const deployed = approved(p, "deploy", "VIEW");
+      assert.equal(deployed.status, 0, deployed.all);
+      put(tag ? [tag] : [], modules);
+      assert.match(cli(p, ["deploy"]).stderr, /Fix the probe tags/);
+      const result = approvedCleanup(p);
+      assert.equal(result.status, 0, result.all);
+      const { files, objects } = calls(p);
+      assert.ok(objects.length > 2);
+      assert.doesNotMatch(objects.join(""), /<isdeployed>T</);
+      assert.ok(!files.some((name) => name.endsWith("mail.js")));
+      // The role it was deployed with, too.
+      const execution = objects.filter((o) => o.includes("<name>ssv exec "));
+      assert.ok(execution.length >= 2);
+      assert.ok(execution.every((o) => o.includes("<isinactive>T<")));
+    });
+  }
+
+  it("switches everything off with more sets of permissions than slots", () => {
+    const p = project();
+    for (const [index, key] of [...permissionKeys].slice(0, 40).entries()) {
+      write(
+        p.dir,
+        `verification/probes/set${index}.js`,
+        probeSource(["@scriptType Suitelet", `@permission ${key} VIEW`]),
+      );
+    }
+    assert.equal(cli(p, ["deploy"]).status, 1);
+    const result = approvedCleanup(p);
+    assert.equal(result.status, 0, result.all);
+    assert.doesNotMatch(calls(p).objects.join(""), /<isdeployed>T</);
+  });
+});
+
+describe("cleanup from a checkout that has no record of the deploy", () => {
+  const suitelet = "@scriptType Suitelet";
+  const custom = "@permission LIST_CUSTJOB VIEW";
+  const put = (p: Project, slug: string, tags: string[], names?: string[]) =>
+    write(
+      p.dir,
+      `verification/probes/${slug}.js`,
+      probeSource(tags, undefined, names),
+    );
+  /** A project whose probes were deployed, as a fresh checkout has it. */
+  const fresh = (...deployed: [string, string[]][]) => {
+    const p = project();
+    for (const [slug, tags] of deployed) put(p, slug, tags);
+    const result = approved(p, "deploy", "VIEW");
+    assert.equal(result.status, 0, result.all);
+    for (const name of ["src", "applied-roles.json"]) {
+      rmSync(join(p.dir, "verification/sdf", name), { recursive: true });
+    }
+    list(p);
+    return p;
+  };
+  /** Makes `object:list` answer with what is in the sandbox. */
+  const list = (p: Project) => {
+    const { roles, scripts } = p.account();
+    const ids = [...Object.keys(scripts), ...Object.keys(roles)];
+    write(p.dir, "objects.txt", ids.join("\n"));
+  };
+  const activeRoles = (p: Project) =>
+    Object.entries(p.account().roles)
+      .filter(([id, { active }]) => active && /_[0-9a-f]{8}$/.test(id))
+      .map(([id]) => id);
+  const isOff = (p: Project) =>
+    assert.ok(
+      Object.values(p.account().scripts).every(({ deployments }) =>
+        Object.values(deployments).every((one) => !one.deployed),
+      ),
+    );
+
+  for (const [what, tags, modules] of [
+    ["a module it may not import", [suitelet, custom], ["N/email"]],
+    ["@Timeout", [suitelet, custom, "@Timeout 5"]],
+    ["@ScriptType", ["@ScriptType Suitelet", custom]],
+    ["@Permission", [suitelet, "@Permission LIST_CUSTJOB VIEW"]],
+  ] as [string, string[], string[]?][]) {
+    it(`switches off the role of a probe with ${what}`, () => {
+      const p = fresh(["mail", [suitelet, custom]]);
+      assert.equal(activeRoles(p).length, 3);
+      put(p, "mail", tags, modules);
+      const result = approvedCleanup(p);
+      assert.equal(result.status, 0, result.all);
+      isOff(p);
+      assert.deepEqual(activeRoles(p), []);
+      assert.doesNotMatch(result.all, /WARNING/);
+      assert.ok(!calls(p).files.some((name) => name.endsWith("mail.js")));
+      // The next deploy knows the role, and leaves it off.
+      put(p, "mail", [suitelet]);
+      assert.equal(approved(p, "deploy", "VIEW").status, 0);
+      assert.equal(activeRoles(p).length, 2);
+    });
+  }
+
+  it("switches off the roles of probes that declare more sets than there are slots", () => {
+    const p = fresh(["mail", [suitelet, custom]]);
+    const before = Object.keys(p.account().roles);
+    for (const [index, key] of [...permissionKeys].slice(0, 40).entries()) {
+      put(p, `set${index}`, [suitelet, `@permission ${key} VIEW`]);
+    }
+    const result = approvedCleanup(p);
+    assert.equal(result.status, 0, result.all);
+    isOff(p);
+    assert.deepEqual(activeRoles(p), []);
+    // Without a role for any of the sets that were never deployed.
+    assert.deepEqual(Object.keys(p.account().roles), before);
+  });
+
+  it("creates no role for a refused probe that was never deployed", () => {
+    const p = fresh(["plain", [suitelet]]);
+    const before = Object.keys(p.account().roles);
+    put(p, "mail", [suitelet, custom], ["N/email"]);
+    assert.equal(approvedCleanup(p).status, 0);
+    assert.deepEqual(Object.keys(p.account().roles), before);
+  });
+
+  it("names the role it cannot cover and the probe whose permissions it cannot read", () => {
+    const p = fresh(["mail", [suitelet, custom]]);
+    put(p, "mail", [suitelet, "@permission NOPE VIEW"]);
+    const dry = cli(p, ["cleanup"]);
+    assert.equal(dry.status, 0, dry.all);
+    const result = approvedCleanup(p);
+    assert.equal(result.status, 0, result.all);
+    isOff(p);
+    const [left, ...more] = activeRoles(p);
+    assert.deepEqual(more, []);
+    for (const { all } of [dry, result]) {
+      assert.match(all, new RegExp(`WARNING: .*${left}.*may still be active`));
+      assert.match(all, /WARNING: .*cannot be sure of: mail\. .*Manage Roles/);
+    }
+  });
+
+  it("says to leave the roles of another runner id alone", () => {
+    const p = project();
+    const [ours, theirs] = ["abcdefghijklmnopqrst_a", "abcdefghijklmnopqrst_b"];
+    const as = (id: string) => ({ SUITESCRIPT_VERIFY_RUNNER_ID: id });
+    const forget = () => {
+      for (const name of ["src", "applied-roles.json"]) {
+        rmSync(join(p.dir, "verification/sdf", name), { recursive: true });
+      }
+    };
+    put(p, "mail", [suitelet, custom]);
+    for (const id of [ours, theirs]) {
+      const result = approved(p, "deploy", "VIEW", as(id));
+      assert.equal(result.status, 0, result.all);
+      forget();
+    }
+    list(p);
+    const result = approvedCleanup(p, as(ours));
+    assert.equal(result.status, 0, result.all);
+    const others = activeRoles(p);
+    assert.equal(others.length, 3);
+    for (const id of others) assert.match(result.all, new RegExp(id));
+    assert.match(
+      result.all,
+      /Tick Inactive only on a role named "ssv exec <8 characters> abcdefghijklmnopqrst_a", and leave any other role alone\./,
+    );
+    assert.match(result.all, /another runner id .* same 22 characters/);
+  });
+
+  it("names the probe when the account could not be listed", () => {
+    const p = fresh(["mail", [suitelet, custom]]);
+    put(p, "mail", [suitelet, "@permission NOPE VIEW"]);
+    const failed = approvedCleanup(p, { FAKE_FAIL_LIST: "object:list" });
+    assert.equal(failed.status, 0, failed.all);
+    isOff(p);
+    assert.match(
+      failed.all,
+      /WARNING: .*may still be active.*cannot be sure of: mail\. .*Manage Roles/,
+    );
+  });
+
+  it("creates no role it is not sure of when the account could not be listed", () => {
+    const p = fresh(["mail", [suitelet, custom]]);
+    const before = Object.keys(p.account().roles);
+    put(p, "late", [suitelet, "@permission LIST_ACCOUNT VIEW", "@Timeout 5"]);
+    const failed = approvedCleanup(p, { FAKE_FAIL_LIST: "object:list" });
+    assert.equal(failed.status, 0, failed.all);
+    isOff(p);
+    assert.deepEqual(Object.keys(p.account().roles), before);
+    assert.match(failed.all, /WARNING: .*cannot be sure of: late\. /);
   });
 });
 

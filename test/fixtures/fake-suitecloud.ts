@@ -15,6 +15,7 @@ import { deploySdf } from "./sandbox.ts";
  * SDF project in the working folder to the sandbox kept in `dir`. Every other
  * call than a listing goes to `calls.log`, and the last one to `calls.json`,
  * with the generated files it saw.
+ * FAKE_FAIL_LIST names the listing command that fails.
  * FAKE_FAIL_CALL is the number of the one that fails without reaching the
  * sandbox.
  */
@@ -25,6 +26,11 @@ export function suitecloud(dir: string) {
     existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "";
   if (command === "object:list" || command === "file:list") {
     appendFileSync(join(dir, "lists.log"), `${JSON.stringify(args)}\n`);
+    if (process.env.FAKE_FAIL_LIST === command) {
+      process.stderr.write("list failed\n");
+      process.exitCode = 1;
+      return;
+    }
     const folder = args[args.indexOf("--folder") + 1] ?? "";
     process.stdout.write(
       command === "object:list"

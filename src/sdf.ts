@@ -586,6 +586,46 @@ function removeFolder(path: string) {
   }
 }
 
+/** What stops a probe from being deployed. A tag in the wrong case (`@ScriptType`) may be why it is not runnable, so every probe is checked for that. */
+const deployProblems = (probe: Probe) => [
+  ...probe.caseProblems,
+  ...(isRunnable(probe) ? tagProblems(probe) : []),
+];
+
+/**
+ * The probes a deploy or cleanup writes, with their slots. What is wrong with one
+ * stops a deploy, but not cleanup, which has to switch everything off: it leaves
+ * out each probe that a deploy refuses, and all of them when together they
+ * declare too many sets of permissions. The roles that were applied for them are
+ * then written inactive as retired ones.
+ */
+function planProbes(runnerId: string, all: Probe[], deployed: boolean) {
+  const planned = (probes: Probe[]) => ({
+    plan: planSlots(runnerId, slotProbes(probes)),
+    probes,
+  });
+  const runnable = all.filter(isRunnable);
+  if (!deployed) {
+    try {
+      return planned(
+        runnable.filter((probe) => deployProblems(probe).length === 0),
+      );
+    } catch (error) {
+      if (!(error instanceof UsageError)) throw error;
+      return planned([]);
+    }
+  }
+  const bad = all.flatMap((probe) =>
+    deployProblems(probe).map((problem) => `- ${probe.slug}: ${problem}`),
+  );
+  if (bad.length > 0) {
+    throw new UsageError(
+      `Fix the probe tags before deploying:\n${bad.join("\n")}`,
+    );
+  }
+  return planned(runnable);
+}
+
 /** Everything the SDF project of a deploy or cleanup is generated from, read once. */
 export interface DeploySnapshot {
   /** The applied execution roles' objects, by role id: one no slot uses any more is retired. */
@@ -764,20 +804,7 @@ export function buildSdfProject(
   /** The slugs of the probes that run in each host. */
   slugs: Record<ProbeHost, string[]>;
 } {
-  const probes = snapshot.probes.filter(isRunnable);
-  // A tag in the wrong case (`@ScriptType`) may be why a probe is not runnable, so every probe is checked for it. Cleanup, which uploads nothing new, is not stopped by one.
-  const bad = snapshot.probes.flatMap((probe) =>
-    [
-      ...(deployed ? probe.caseProblems : []),
-      ...(isRunnable(probe) ? tagProblems(probe) : []),
-    ].map((problem) => `- ${probe.slug}: ${problem}`),
-  );
-  if (bad.length > 0) {
-    throw new UsageError(
-      `Fix the probe tags before deploying:\n${bad.join("\n")}`,
-    );
-  }
-  const plan = planSlots(runnerId, slotProbes(probes));
+  const { plan, probes } = planProbes(runnerId, snapshot.probes, deployed);
   const current = new Map<string, ExecutionRole>(
     plan.slots.map(({ role }) => [role.id, role]),
   );

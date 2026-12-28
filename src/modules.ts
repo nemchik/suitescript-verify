@@ -119,6 +119,9 @@ const unclearWords = new Set([
 const statementHeads = new Set(["if", "while", "for", "with"]);
 
 const wordAt = /[$_\p{ID_Start}](?:[$\p{ID_Continue}]|\u200c|\u200d)*/uy;
+/** A number that starts with a digit or a dot. An old octal one (`017`) has no fraction, so a dot after it reads a property. */
+const numberAt =
+  /0[box][\da-f_]+n?|0[0-7]+(?!\d)|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:e[+-]?[\d_]+)?n?/iy;
 /** What ends a line comment and a regular expression. A quoted string may hold the last two. */
 const lineEnd = /[\n\r\u2028\u2029]/;
 
@@ -133,8 +136,10 @@ interface Tokens {
  * A template with `${` becomes a non-literal token, then each `${...}` as code in
  * parentheses. A slash that is a division in one reading and starts a regular
  * expression in the other can hide the code after it, so where the tokens before
- * it do not settle that, the line is reported instead of guessed at. So is text
- * that no valid script holds, since only a misreading leads to it.
+ * it do not settle that, the line is reported instead of guessed at. A slash that
+ * starts a line is one of those: it may start a statement, since a line end can
+ * stand for a semicolon. So is text that no valid script holds, since only a
+ * misreading leads to it.
  */
 function tokenize(source: string): Tokens {
   const tokens: Token[] = [];
@@ -150,6 +155,8 @@ function tokenize(source: string): Tokens {
   /** Where each open parenthesis is, and for each closed one, where it opened. */
   const open: number[] = [];
   const opened = new Map<number, number>();
+  /** The `++` and `--` tokens that start a line, so they cannot belong to the value before them. */
+  const prefixes = new Set<number>();
   const push = (token: Token) => {
     if (token.kind === "other" && token.text === "(") open.push(tokens.length);
     if (token.kind === "other" && token.text === ")") {
@@ -205,20 +212,31 @@ function tokenize(source: string): Tokens {
         : "division";
     }
     if (text === "}") return "unclear";
-    // After a value these end it; before one, a regular expression makes no sense.
+    // After a value on their line these end it. Before one, what follows is not settled here.
     if (text === "++" || text === "--") {
-      return slashAfter(at - 1) === "division" ? "division" : "unclear";
+      return !prefixes.has(at) && slashAfter(at - 1) === "division"
+        ? "division"
+        : "unclear";
     }
     return text === "]" || text === "0" || text === "/re/"
       ? "division"
       : "regex";
   };
+  /** What a slash here is, after the last token. */
+  const slashHere = () => {
+    const slash = slashAfter(tokens.length - 1);
+    return slash === "division" && startsLine ? "unclear" : slash;
+  };
+  // A first line for a shell is a comment with a syntax of its own.
+  if (source.startsWith("#!")) unclear(0);
   while (i < source.length) {
     const start = i;
     const ch = source[i] ?? "";
     const next = source[i + 1];
     wordAt.lastIndex = i;
     const word = wordAt.exec(source)?.[0];
+    numberAt.lastIndex = i;
+    const number = numberAt.exec(source)?.[0];
     if (/\s/.test(ch)) {
       if (lineEnd.test(ch)) startsLine = true;
       i++;
@@ -260,8 +278,8 @@ function tokenize(source: string): Tokens {
       if (source[i] !== ch) unclear(start);
       i++;
       push({ kind: "string", value });
-    } else if (ch === "/" && slashAfter(tokens.length - 1) !== "division") {
-      if (slashAfter(tokens.length - 1) === "unclear") unclear(start);
+    } else if (ch === "/" && slashHere() !== "division") {
+      if (slashHere() === "unclear") unclear(start);
       let inClass = false;
       i++;
       while (i < source.length && (inClass || source[i] !== "/")) {
@@ -278,10 +296,11 @@ function tokenize(source: string): Tokens {
     } else if (word !== undefined) {
       i += word.length;
       other(word);
-    } else if (/[0-9]/.test(ch)) {
-      while (/[\w.]/.test(source[i] ?? "")) i++;
+    } else if (number !== undefined) {
+      i += number.length;
       other("0");
     } else if ((ch === "+" || ch === "-") && next === ch) {
+      if (startsLine) prefixes.add(tokens.length);
       other(ch + ch);
       i += 2;
     } else {
@@ -309,8 +328,8 @@ function tokenize(source: string): Tokens {
 }
 
 export interface ProbeImports {
-  /** `require` is used other than by calling it by that name, so what it loads is not in `modules`. */
-  aliased: boolean;
+  /** `define` or `require` when it is used other than by calling it by that name, so what it loads is not in `modules`. */
+  aliased?: "define" | "require";
   /** A `define` dependency list or `require` call that names a module without a plain string. */
   dynamic: boolean;
   /** `require` is handed to a callback that is not written inline, so what it calls `require` is not known. */
@@ -332,7 +351,7 @@ const closes = new Set([")", "]", "}"]);
 export function probeImports(source: string): ProbeImports {
   const { tokens, unclearLine } = tokenize(source);
   const modules: string[] = [];
-  let aliased = false;
+  let aliased: ProbeImports["aliased"];
   let dynamic = false;
   let handedOn = false;
   /** Where a callback receives `require` under its own name: the one use besides a call that hides nothing. */
@@ -361,6 +380,8 @@ export function probeImports(source: string): ProbeImports {
     }
     return { close: i, found };
   };
+  /** Whether an argument ends here: nothing may be done to the value before it. */
+  const endsArgument = (at: number) => text(at) === "," || text(at) === ")";
   /** Checks that the callback at `at` receives `require`, its parameter number `index`, under that name or not at all. */
   const readCallback = (at: number, index: number) => {
     let i = at;
@@ -375,10 +396,17 @@ export function probeImports(source: string): ProbeImports {
       }
       i++;
     }
-    if (text(i) === "{") return;
+    if (text(i) === "{") {
+      if (!endsArgument(elements(i).close + 1)) handedOn = true;
+      return;
+    }
     if (text(i) === "async") i++;
-    if (text(i) === "function")
+    if (text(i) === "function") {
       while (i < tokens.length && text(i) !== "(") i++;
+      // Not called there, which would give what it returns.
+      const body = elements(i).close + 1;
+      if (!endsArgument(elements(body).close + 1)) handedOn = true;
+    }
     let params = [{ at: i, length: 1 }];
     if (text(i) === "(") params = elements(i).found;
     else if (text(i + 1) !== "=" || text(i + 2) !== ">") {
@@ -388,11 +416,13 @@ export function probeImports(source: string): ProbeImports {
     const param = params[index];
     if (param?.length === 1 && text(param.at) === "require") {
       received.add(param.at);
-    } else if (param || params.some((p) => text(p.at) === ".")) aliased = true;
+    } else if (param || params.some((p) => text(p.at) === "."))
+      aliased = "require";
   };
   /** Reads a `[...]` list from its `[`: a lone string is a module, anything else is dynamic. The callback after it may receive `require`. */
   const readList = (start: number) => {
     const { close, found } = elements(start);
+    if (!endsArgument(close + 1)) dynamic = true;
     for (const [index, { at, length }] of found.entries()) {
       const first = tokens[at];
       if (length === 1 && first?.kind === "string") {
@@ -417,9 +447,9 @@ export function probeImports(source: string): ProbeImports {
       const isKey = next === ":" && (before === "{" || before === ",");
       const isTypeof =
         before === "typeof" && next !== "." && next !== "[" && next !== "?";
-      if (name === "require" && !received.has(i) && !isKey && !isTypeof) {
-        aliased = true;
-      }
+      // `define.amd` is how a module that also runs elsewhere asks for AMD.
+      const isAmd = name === "define" && next === "." && text(i + 2) === "amd";
+      if (!received.has(i) && !isKey && !isTypeof && !isAmd) aliased = name;
       continue;
     }
     let at = i + 2;
@@ -441,14 +471,14 @@ export function probeImports(source: string): ProbeImports {
     } else {
       const first = tokens[at];
       if (text(at) === "[") readList(at);
-      else if (first?.kind === "string" && text(at + 1) !== "+") {
+      else if (first?.kind === "string" && endsArgument(at + 1)) {
         modules.push(first.value);
-        if (first.value === "require") aliased = true;
+        if (first.value === "require") aliased = "require";
       } else dynamic = true;
     }
   }
   return {
-    aliased,
+    ...(aliased === undefined ? {} : { aliased }),
     dynamic,
     handedOn,
     modules: [...new Set(modules)],
@@ -472,7 +502,7 @@ const addTag = "add @writes (or a permission level above VIEW) to the probe";
 
 /** Why a probe that cannot be read for certain is refused, and what to write instead. */
 const unclearText = (line: number) =>
-  `cannot be read for certain at line ${line}, so what it loads cannot be checked. Usual causes are a regular expression or a division right after a closing brace, and a quote that is not closed: put the regular expression in a const, or the division in parentheses`;
+  `cannot be read for certain at line ${line}, so what it loads cannot be checked. Usual causes are a slash right after a closing brace or at the start of a line, and a quote that is not closed: put the regular expression in a const, or the division on one line, in parentheses`;
 
 /** What stops a probe that does not write from using the modules it imports. */
 export function moduleProblems(
@@ -515,7 +545,7 @@ export function moduleProblems(
   }
   if (aliased) {
     problems.push(
-      `${slug} uses require other than by calling it by that name (it is renamed, stored, passed on or used through a property), so what it loads cannot be checked. Call require("N/...") directly, naming the parameter that receives it require, or ${addTag}.`,
+      `${slug} uses ${aliased} other than by calling it by that name (it is renamed, stored, passed on or used through a property), so what it loads cannot be checked. Call ${aliased === "define" ? 'define(["N/..."], ...) directly' : 'require("N/...") directly, naming the parameter that receives it require'}, or ${addTag}.`,
     );
   }
   return problems;

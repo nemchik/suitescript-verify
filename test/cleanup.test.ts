@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { permissionKeys } from "../src/permissions.ts";
 import { fakeAccount, scratchFolder } from "./fixtures/fake-account.ts";
 import { load } from "./fixtures/load.ts";
 import {
@@ -286,6 +287,54 @@ describe("cleanup's objects", () => {
         o.includes("<isinactive>F</isinactive>"),
       ),
     );
+  });
+});
+
+describe("cleanup with a probe that deploy refuses", () => {
+  for (const [what, tag, modules] of [
+    ["a module it may not import", "", ["N/email"]],
+    ["an unknown tag", "@flavor x", []],
+    ["a bad @permission", "@permission NOPE VIEW", []],
+  ] as [string, string, string[]][]) {
+    it(`switches everything off: ${what}`, () => {
+      const p = project();
+      const put = (tags: string[], names?: string[]) =>
+        write(
+          p.dir,
+          "verification/probes/mail.js",
+          probeSource(["@scriptType Suitelet", ...tags], undefined, names),
+        );
+      put(["@permission LIST_CUSTJOB VIEW"]);
+      const deployed = approved(p, "deploy", "VIEW");
+      assert.equal(deployed.status, 0, deployed.all);
+      put(tag ? [tag] : [], modules);
+      assert.match(cli(p, ["deploy"]).stderr, /Fix the probe tags/);
+      const result = approvedCleanup(p);
+      assert.equal(result.status, 0, result.all);
+      const { files, objects } = calls(p);
+      assert.ok(objects.length > 2);
+      assert.doesNotMatch(objects.join(""), /<isdeployed>T</);
+      assert.ok(!files.some((name) => name.endsWith("mail.js")));
+      // The role it was deployed with, too.
+      const execution = objects.filter((o) => o.includes("<name>ssv exec "));
+      assert.ok(execution.length >= 2);
+      assert.ok(execution.every((o) => o.includes("<isinactive>T<")));
+    });
+  }
+
+  it("switches everything off with more sets of permissions than slots", () => {
+    const p = project();
+    for (const [index, key] of [...permissionKeys].slice(0, 40).entries()) {
+      write(
+        p.dir,
+        `verification/probes/set${index}.js`,
+        probeSource(["@scriptType Suitelet", `@permission ${key} VIEW`]),
+      );
+    }
+    assert.equal(cli(p, ["deploy"]).status, 1);
+    const result = approvedCleanup(p);
+    assert.equal(result.status, 0, result.all);
+    assert.doesNotMatch(calls(p).objects.join(""), /<isdeployed>T</);
   });
 });
 

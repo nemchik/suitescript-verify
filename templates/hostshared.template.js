@@ -1,11 +1,15 @@
 /**
- * The helpers both script hosts (the Suitelet host and the RESTlet host) share,
- * deployed as their own file the way `./scratch` is: what a probe's result is
- * checked for (a Promise that was never awaited, a rejection), a script's usage
- * entry, and the levels an execution role really holds, read with
- * `getPermission` (a custom record's by the name NetSuite stores it under, found
- * through `N/url`). The runner is a separate script, so it keeps its own copy of
- * each helper it needs too, and a test fails if the copies drift apart.
+ * The run sequence, written once: how the runner, the Suitelet host and the
+ * RESTlet host each check a probe's parameters and the role's levels, open the
+ * scratch area, run the probe, await it, read its units, clean up and report
+ * (`runProbe`). A script adds only its own context and how it answers. The
+ * helpers around it are here too, such as what a throw and a rejection report.
+ * Like the runner, it never cuts a text short.
+ *
+ * It is one deployed file that all three load, the way the hosts load
+ * `./scratch`. It takes only `N/runtime` and `N/url`, which only read, and
+ * never `./scratch` itself: a script that runs writing probes hands that in,
+ * so the runner still loads no record, file or search module.
  *
  * @NApiVersion 2.1
  */
@@ -23,9 +27,9 @@ define(["N/runtime", "N/url"], (runtime, url) => {
 
   /**
    * The path to the first Promise (any thenable) nested in a result, or
-   * undefined: the same check as the runner's (a copy: the two are deployed
-   * as separate scripts, and a test fails if they drift apart), since a nested Promise always
-   * serializes as `{}` and means a probe forgot to await. A path reads
+   * undefined. A nested Promise always serializes as `{}`, so it is never a
+   * meaningful value: it means a probe forgot to await. The result itself is
+   * not checked, since the caller has awaited it. A path reads
    * `page.items[1].cursor`; a cycle is visited once.
    */
   const findLostAwait = (value, path = "", seen = new Set()) => {
@@ -103,9 +107,18 @@ define(["N/runtime", "N/url"], (runtime, url) => {
       ? { after, before, exceeded: true }
       : { after, before };
   };
-  const lostAwait = (path) => {
-    return `the result holds a Promise that was not awaited at ${path}`;
-  };
+  /** A script's reading `{ before, after }` of another's units as finite numbers (and `exceeded` only when exactly true), or undefined: a malformed one is dropped, never trusted. */
+  const reading = (value) =>
+    value &&
+    typeof value === "object" &&
+    Number.isFinite(value.before) &&
+    Number.isFinite(value.after)
+      ? {
+          after: value.after,
+          before: value.before,
+          ...(value.exceeded === true ? { exceeded: true } : {}),
+        }
+      : undefined;
 
   /** The level the running role holds of a permission, by its name in `runtime.Permission`; a key it cannot read is reported, never thrown. */
   const heldLevel = (user, name) => {
@@ -172,8 +185,9 @@ define(["N/runtime", "N/url"], (runtime, url) => {
   /**
    * The refusal for a role that does not hold each permission of the probe's
    * set (`KEY:LEVEL,...`) at exactly the declared level, or undefined when it
-   * does. A key that was not checked is skipped. The slot name comes from the request, so both hosts check the role
-   * itself too: it must be the probe's execution role.
+   * does. A key that was not checked is skipped. The slot name comes from the
+   * request, so the role itself is checked too: it must be the probe's
+   * execution role.
    */
   const levelRefusal = (set, levels) => {
     const lacking = set
@@ -191,15 +205,151 @@ define(["N/runtime", "N/url"], (runtime, url) => {
     };
   };
 
-  return {
-    findLostAwait,
+  /** The declared parameters from what was sent, or an error naming what was `expected`. Parameters are data, never evaluated. */
+  const checkParams = (sent, declared, expected = "an object") => {
+    const given = sent === undefined ? {} : sent;
+    if (!given || typeof given !== "object" || Array.isArray(given)) {
+      return { error: `invalid params: expected ${expected}` };
+    }
+    const params = {};
+    for (const key of Object.keys(given)) {
+      if (!declared.some((param) => param.name === key)) {
+        return { error: `undeclared param: ${key}` };
+      }
+    }
+    for (const { name: key, pattern } of declared) {
+      const value = given[key];
+      if (typeof value !== "string") {
+        return { error: `missing or non-string param: ${key}` };
+      }
+      if (!new RegExp(`^(?:${pattern})$`, "u").test(value)) {
+        return { error: `param does not match its pattern: ${key}` };
+      }
+      params[key] = value;
+    }
+    return { params };
+  };
+
+  /**
+   * Runs one probe and answers. `entry` is the probe's line in the script's
+   * table: its module and its declared parameters, then in a script host the
+   * text of its permission set, the keys of that set and whether it writes.
+   * `sent` is the parameters as the request gave them. The script adds, in
+   * `script`:
+   * - `answer(body)`: answers with `{ error }` or the probe's result;
+   * - `scriptType`: what the result names;
+   * - `scratch`: the scratch area's module, when it runs writing probes;
+   * - `context(params)`: its own part of the probe's context;
+   * - `settled()`: called once the probe has settled, before its result is
+   *   read;
+   * - `conclude(result, run)`: answers for a settled probe when a result alone
+   *   does not decide the answer. `run` holds `failed` (it threw or
+   *   rejected), `levels`, `report` (the scratch report as an answer carries
+   *   it), `usage` and `answerWith(result)`, the answer without `conclude`;
+   * - `expected`: what a refusal calls the parameters;
+   * - `noRole: true`: only for the runner, whose probes declare no
+   *   permission. Without it the role's levels are always checked.
+   *
+   * A synchronous probe is answered synchronously. For one that returns a
+   * thenable this returns a Promise, which rejects only if reporting on the
+   * settled probe fails.
+   */
+  const runProbe = (name, entry, sent, script) => {
+    const { answer } = script;
+    const [probe, declared, set, keys, writes] = entry;
+    const { error, params } = checkParams(sent, declared, script.expected);
+    if (error) return answer({ error });
+    const levels = script.noRole ? undefined : levelsFor(keys);
+    const refusal = levels && levelRefusal(set, levels);
+    if (refusal) return answer(refusal);
+    let area;
+    let sweep;
+    if (writes) {
+      try {
+        area = script.scratch.open();
+        sweep = area.sweep();
+      } catch (e) {
+        return answer({
+          error: `the scratch area is not available: ${e?.name}: ${e?.message}`,
+        });
+      }
+    }
+    const own = script.context ? script.context(params) : undefined;
+    const context = area ? { ...own, scratch: area.context } : own;
+    // Usage is information only: this script's units just before the probe's
+    // run() and just after it (once a returned Promise settles). Reads cost nothing.
+    const before = runtime.getCurrentScript().getRemainingUsage();
+    const settle = (result, failed, caught) => {
+      let lostAt;
+      let usage;
+      let report;
+      try {
+        if (script.settled) script.settled();
+        // Before the units and the cleanup, since it reads the result's getters: what one spends or saves still counts and is still cleaned up.
+        try {
+          const at = findLostAwait(result);
+          lostAt = () => at;
+        } catch (e) {
+          // A result whose keys cannot be listed. It fails only an answer that would hold it.
+          lostAt = () => {
+            throw e;
+          };
+        }
+        usage = usageEntry(
+          before,
+          runtime.getCurrentScript().getRemainingUsage(),
+          caught,
+        );
+      } finally {
+        // Whatever happens, even a throw above, the run's scratch items go now: the probe has settled.
+        report = area ? { scratch: { cleanup: area.cleanup(), sweep } } : {};
+      }
+      const answerWith = (value) => {
+        const lost = lostAt();
+        if (lost !== undefined) {
+          return answer({
+            error: `the result holds a Promise that was not awaited at ${lost}`,
+            ...report,
+            usage,
+          });
+        }
+        return answer({
+          ...(levels ? { permissions: levels } : {}),
+          probe: name,
+          result: value,
+          ...report,
+          scriptType: script.scriptType,
+          usage,
+          version: String(runtime.version),
+        });
+      };
+      return script.conclude
+        ? script.conclude(result, { answerWith, failed, levels, report, usage })
+        : answerWith(result);
+    };
+    let result;
+    try {
+      // A probe with no context gets one argument.
+      result = context ? probe.run(params, context) : probe.run(params);
+    } catch (e) {
+      return settle(thrown(e), true, e);
+    }
+    if (!isThenable(result)) return settle(result, false);
+    return Promise.resolve(result).then(
+      (value) => settle(value, false),
+      (e) => settle(rejection(e), true, e),
+    );
+  };
+
+  // Frozen: a probe that loads this file gets the same object as the scripts, and could replace a check or the cleanup for them.
+  return Object.freeze({
+    checkParams,
     isThenable,
-    levelRefusal,
     levelsFor,
-    lostAwait,
-    rejection,
+    reading,
+    runProbe,
     slotMismatch,
     thrown,
     usageEntry,
-  };
+  });
 });

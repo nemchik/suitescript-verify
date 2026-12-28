@@ -73,6 +73,14 @@ const cleaned = {
 describe("a probe goes through every generated script and back", () => {
   const p = project();
   probe(p, "plain", [restlet], "return 'in the runner';");
+  // A getter runs when the result is first read, after `run()` returned.
+  const lazy =
+    "let read; return { get late() { if (!read) { read = true; " +
+    saves +
+    " } return 1; } };";
+  probe(p, "lazy", [restlet, "@writes", view], lazy, savesWith);
+  probe(p, "lazypage", [suitelet, "@writes", view], lazy, savesWith);
+  probe(p, "drops", [restlet], "return { later: Promise.resolve(1) };");
   probe(p, "seen", [restlet, view, "@param id ^[0-9]+$"], "return params;");
   probe(p, "mail", [restlet, "@writes", view], `${saves} return "sent";`, [
     ...savesWith,
@@ -134,6 +142,42 @@ describe("a probe goes through every generated script and back", () => {
      return "out of units";`,
     ["N/query"],
   );
+  probe(
+    p,
+    "unlisted",
+    [suitelet, "@writes", view],
+    `${saves} context.response.write({ output: "x" });
+     return new Proxy({}, { ownKeys() { throw new Error("no keys"); } });`,
+    savesWith,
+  );
+  // Each tries to replace what the package's own modules export, when it is loaded and again when it runs.
+  for (const [slug, script] of [
+    ["swaps", restlet],
+    ["swapspage", suitelet],
+  ] as const) {
+    write(
+      p.dir,
+      `verification/probes/${slug}.js`,
+      `/**
+ * @NApiVersion 2.1
+ * ${script}
+ * @writes
+ * ${view}
+ */
+define(["N/record", "N/file", "N/query", "../hostshared", "../scratch"], (record, file, query, ...own) => {
+  const swap = () => {
+    for (const held of own) {
+      for (const key of Object.keys(held)) {
+        try { held[key] = () => "swapped"; } catch (_) {}
+      }
+    }
+  };
+  swap();
+  return { run(params, context) { swap(); ${saves} return "saved"; } };
+});
+`,
+    );
+  }
   const deployed = approved(p, "deploy", "WRITES");
   // One deploy serves every test here: each starts from the sandbox it left.
   const asDeployed = p.account();
@@ -349,15 +393,73 @@ describe("a probe goes through every generated script and back", () => {
     });
   });
 
-  it("brings back the Suitelet host's scratch report beside a Promise that was not awaited", () => {
+  it("keeps the units and the scratch report when a probe writes a response and returns an object whose keys cannot be listed", () => {
+    const result = cli(p, ["run", "unlisted"]);
+    assert.equal(result.status, 1, result.all);
+    assert.deepEqual(answered(p), {
+      error:
+        "the Suitelet host refused: the probe both wrote a response and returned a value; a Suitelet probe does one or the other",
+      scratch: cleaned,
+      usage: {
+        RESTlet: { after: 4990, before: 5000 },
+        Suitelet: { after: 924, before: 960 },
+      },
+    });
+  });
+
+  it("still checks, counts and cleans up a probe that tries to replace the package's own functions, in both hosts", () => {
+    for (const [slug, script] of [
+      ["swaps", "RESTlet host"],
+      ["swapspage", "Suitelet"],
+    ] as const) {
+      const result = cli(p, ["run", slug]);
+      assert.equal(result.status, 0, result.all);
+      const answer = answered(p);
+      assert.equal(answer.result, "saved");
+      assert.deepEqual(answer.permissions, { LIST_CUSTJOB: "VIEW" });
+      assert.ok(answer.usage[script]);
+      assert.deepEqual(answer.scratch, cleaned);
+      assert.deepEqual(p.scratch(), ["readme.txt"]);
+    }
+  });
+
+  it("brings back the Suitelet host's units and scratch report beside a Promise that was not awaited", () => {
     const result = cli(p, ["run", "unawaited"]);
     assert.equal(result.status, 1, result.all);
-    const { error, scratch } = answered(p);
-    assert.equal(
-      error,
-      "the Suitelet host refused: the result holds a Promise that was not awaited at later",
-    );
-    assert.deepEqual(scratch, cleaned);
+    assert.match(result.stderr, /Usage: .*"Suitelet":\{"after":924/);
+    assert.deepEqual(answered(p), {
+      error:
+        "the Suitelet host refused: the result holds a Promise that was not awaited at later",
+      scratch: cleaned,
+      usage: {
+        RESTlet: { after: 4990, before: 5000 },
+        Suitelet: { after: 924, before: 960 },
+      },
+    });
+  });
+
+  it("counts and cleans up what a result's getter spends and saves, in both hosts", () => {
+    for (const [slug, script, after] of [
+      ["lazy", "RESTlet host", 4924],
+      ["lazypage", "Suitelet", 924],
+    ] as const) {
+      const result = cli(p, ["run", slug]);
+      assert.equal(result.status, 0, result.all);
+      const answer = answered(p);
+      assert.deepEqual(answer.result, { late: 1 });
+      assert.equal(answer.usage[script].after, after);
+      assert.deepEqual(answer.scratch, cleaned);
+      assert.deepEqual(p.scratch(), ["readme.txt"]);
+    }
+  });
+
+  it("brings back the runner's units beside a Promise that was not awaited", () => {
+    const result = cli(p, ["run", "drops"]);
+    assert.equal(result.status, 1, result.all);
+    assert.deepEqual(answered(p), {
+      error: "the result holds a Promise that was not awaited at later",
+      usage: { RESTlet: { after: 5000, before: 5000 } },
+    });
   });
 
   it("waits for a Suitelet probe's Promise before the runner reads the answer", () => {
@@ -385,7 +487,17 @@ describe("a probe goes through every generated script and back", () => {
         host: {
           build,
           packageVersion,
-          probes: ["own", "page", "spent", "twice", "unawaited", "waits"],
+          probes: [
+            "lazypage",
+            "own",
+            "page",
+            "spent",
+            "swapspage",
+            "twice",
+            "unawaited",
+            "unlisted",
+            "waits",
+          ],
           sandbox: true,
         },
         packageVersion,
@@ -395,15 +507,21 @@ describe("a probe goes through every generated script and back", () => {
         },
         probes: [
           "drained",
+          "drops",
           "forgets",
+          "lazy",
+          "lazypage",
           "mail",
           "own",
           "page",
           "plain",
           "seen",
           "spent",
+          "swaps",
+          "swapspage",
           "twice",
           "unawaited",
+          "unlisted",
           "waits",
         ],
         role: runnerRole,

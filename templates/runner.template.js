@@ -23,6 +23,11 @@
  * It never cuts a text short: the CLI checks each one whole for identifiers
  * and serialised records, then cuts what it shows.
  *
+ * A probe it runs itself goes through the sequence every script shares
+ * (`./hostshared`). It loads neither the scratch area nor any record, file or
+ * search module. Of the modules it loads only `N/https` can write, and it uses
+ * that only to call the Suitelet host.
+ *
  * It refuses to run unless the account is a sandbox. A body with `selfCheck`
  * (never a probe name) asks for the self-check instead, which only reads. A
  * body with `emptyScratch` (also never a probe name) is cleanup's reserved
@@ -32,10 +37,13 @@
  * @NApiVersion 2.1
  * @NScriptType Restlet
  */
-define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
+define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
   runtime,
   https /*PROBE_NAMES*/,
+  shared,
 ) => {
+  const { checkParams, levelsFor, reading, runProbe, usageEntry } = shared;
+
   /** Each probe the runner runs itself: its module and its parameters. A probe that writes or declares a permission is never here: it goes through its slot. */
   const probes = new Map([
     /*PROBE_ENTRIES*/
@@ -199,31 +207,6 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     return { body: stripTrailer(shown, raw), headers: shown, status };
   };
 
-  /** The declared parameters from the body, or an error. Parameters are data, never evaluated. */
-  const checkParams = (body, declared) => {
-    const sent = body.params === undefined ? {} : body.params;
-    if (!sent || typeof sent !== "object" || Array.isArray(sent)) {
-      return { error: "invalid params: expected an object" };
-    }
-    const params = {};
-    for (const key of Object.keys(sent)) {
-      if (!declared.some((param) => param.name === key)) {
-        return { error: `undeclared param: ${key}` };
-      }
-    }
-    for (const { name: key, pattern } of declared) {
-      const value = sent[key];
-      if (typeof value !== "string") {
-        return { error: `missing or non-string param: ${key}` };
-      }
-      if (!new RegExp(`^(?:${pattern})$`, "u").test(value)) {
-        return { error: `param does not match its pattern: ${key}` };
-      }
-      params[key] = value;
-    }
-    return { params };
-  };
-
   /** The USAGE header's name, lower-cased: the host's reading for an `own` answer. */
   const USAGE = "x-ssv-usage";
   /** The SCRATCH header's name, lower-cased: the scratch area's sweep and cleanup report for an `own` answer. */
@@ -316,19 +299,6 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     }
   };
 
-  /** A host's reading `{ before, after }` as finite numbers (and `exceeded` only when exactly true), or undefined: a malformed one is dropped, never trusted. */
-  const hostReading = (value) =>
-    value &&
-    typeof value === "object" &&
-    Number.isFinite(value.before) &&
-    Number.isFinite(value.after)
-      ? {
-          after: value.after,
-          before: value.before,
-          ...(value.exceeded === true ? { exceeded: true } : {}),
-        }
-      : undefined;
-
   /** The host's reading from its X-SSV-Usage header (an `own` answer), or undefined. */
   const headerUsage = (headers) => {
     const key = Object.keys(headers).find(
@@ -336,7 +306,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     );
     if (key === undefined) return undefined;
     try {
-      return hostReading(JSON.parse([].concat(headers[key])[0]));
+      return reading(JSON.parse([].concat(headers[key])[0]));
     } catch (_) {
       return undefined;
     }
@@ -367,22 +337,16 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       };
     }
     after = runtime.getCurrentScript().getRemainingUsage();
-    const usageOf = (reading, restletReading) => ({
-      ...(reading ? { Suitelet: reading } : {}),
-      ...(restletReading ? { "RESTlet host": restletReading } : {}),
+    const usageOf = (suitelet, restletHost) => ({
+      ...(suitelet ? { Suitelet: suitelet } : {}),
+      ...(restletHost ? { "RESTlet host": restletHost } : {}),
       RESTlet: usageEntry(before, after),
     });
-    const failWithUsage = (
-      error,
-      reading,
-      restletReading,
-      scratch,
-      refused,
-    ) => ({
+    const failWithUsage = (error, suitelet, restletHost, scratch, refused) => ({
       error,
       ...(refused ? { permissions: refused } : {}),
       ...(scratch ? { scratch } : {}),
-      usage: usageOf(reading, restletReading),
+      usage: usageOf(suitelet, restletHost),
     });
     const status = reply ? reply.code : undefined;
     const text = reply && reply.body !== undefined ? String(reply.body) : "";
@@ -429,8 +393,8 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     if (answer.error) {
       return failWithUsage(
         `the Suitelet host refused: ${answer.error}`,
-        hostReading(answer.usage),
-        hostReading(answer.restletUsage),
+        reading(answer.usage),
+        reading(answer.restletUsage),
         hostScratch(answer.scratch),
         // A refusal's levels stay whole: every key of the set the host checked.
         hostLevels(answer.permissions, setKeys),
@@ -444,10 +408,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
       result: answer.result,
       ...(scratch ? { scratch } : {}),
       scriptType,
-      usage: usageOf(
-        hostReading(answer.usage),
-        hostReading(answer.restletUsage),
-      ),
+      usage: usageOf(reading(answer.usage), reading(answer.restletUsage)),
       version: String(runtime.version),
     };
   };
@@ -464,20 +425,6 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     packageVersion: "%%PACKAGE_VERSION%%",
     permissions: "%%PERMISSIONS%%".split(",").filter(Boolean),
     probes: "%%PROBES%%".split(",").filter(Boolean),
-  };
-
-  /** The held level of a permission, by its name in `runtime.Permission`; a key it cannot read is reported, never thrown. */
-  const heldLevel = (user, name) => {
-    try {
-      const held = user.getPermission({ name });
-      const level = Object.keys(runtime.Permission).find(
-        (key) => runtime.Permission[key] === held,
-      );
-      return level === undefined ? String(held) : level;
-    } catch (e) {
-      const { message, name: kind } = e || {};
-      return `UNREADABLE: ${kind}: ${message}`;
-    }
   };
 
   /** The Suitelet host's answer to its own self-check, or the error the call met. */
@@ -547,119 +494,18 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
     return { emptyScratch: answer.emptyScratch };
   };
 
-  /** Whether a value is a thenable (has a `then` method), such as a Promise; a throwing getter is not one. */
-  const isThenable = (value) => {
-    if (value === null) return false;
-    if (typeof value !== "object" && typeof value !== "function") return false;
-    try {
-      return typeof value.then === "function";
-    } catch (_) {
-      return false;
-    }
-  };
-
-  /**
-   * The path to the first Promise (any thenable) nested in a result, or
-   * undefined. A nested Promise always serializes as `{}`, so it is never a
-   * meaningful value: it means a probe forgot to await. The result itself is
-   * not checked, since the caller has awaited it. A path reads `page.items[1].cursor`;
-   * a cycle is visited once. The Suitelet host keeps its own copy (separately
-   * deployed scripts); a test fails if the copies drift apart.
-   */
-  const findLostAwait = (value, path = "", seen = new Set()) => {
-    if (value === null || typeof value !== "object" || seen.has(value)) {
-      return undefined;
-    }
-    seen.add(value);
-    for (const key of Object.keys(value)) {
-      let child;
-      try {
-        child = value[key];
-      } catch (_) {
-        continue;
-      }
-      const at = Array.isArray(value)
-        ? `${path}[${key}]`
-        : path
-          ? `${path}.${key}`
-          : key;
-      if (isThenable(child)) return at;
-      const found = findLostAwait(child, at, seen);
-      if (found !== undefined) return found;
-    }
-    return undefined;
-  };
-  /**
-   * `<name>: <message>` for an error, else the value's kind and value:
-   * `string "no"`, `object {"code":7}`, `null`. A NetSuite error is not an
-   * Error, so anything with both a name and a message, at least one of them a
-   * string, is an error too.
-   */
-  const describe = (e) => {
-    if (e === null || e === undefined) return String(e);
-    const held = Object(e);
-    if (
-      e instanceof Error ||
-      ("name" in held &&
-        "message" in held &&
-        (typeof e.name === "string" || typeof e.message === "string"))
-    ) {
-      return `${e.name}: ${e.message}`;
-    }
-    const kind = Array.isArray(e) ? "array" : typeof e;
-    return `${kind} ${["array", "object", "string"].includes(kind) ? JSON.stringify(e) : String(e)}`;
-  };
-  /** What a throw reports: `THROWS: ` and what was thrown. */
-  const thrown = (e) => {
-    try {
-      return `THROWS: ${describe(e)}`;
-    } catch (_) {
-      return `THROWS: ${typeof e} (a value that cannot be shown)`;
-    }
-  };
-  /** What a rejection reports: `REJECTS: ` and what a throw would report, but a string or other primitive as its plain text, as saved expected outputs hold it. */
-  const rejection = (e) => {
-    try {
-      return `REJECTS: ${typeof e === "object" ? describe(e) : String(e)}`;
-    } catch (_) {
-      return `REJECTS: ${typeof e} (a value that cannot be shown)`;
-    }
-  };
-  /** A script's usage entry. `exceeded: true` is added when the caught error's `name` is SSS_USAGE_LIMIT_EXCEEDED (never parsed from text: a NetSuite error is not an Error) or the after reading is 0. */
-  const usageEntry = (before, after, caught) => {
-    let hit = false;
-    try {
-      hit =
-        caught !== null &&
-        typeof caught === "object" &&
-        caught.name === "SSS_USAGE_LIMIT_EXCEEDED";
-    } catch (_) {
-      hit = false;
-    }
-    return hit || after === 0
-      ? { after, before, exceeded: true }
-      : { after, before };
-  };
-  const lostAwait = (path) => {
-    return `the result holds a Promise that was not awaited at ${path}`;
-  };
-
   /** The reserved self-check: proves the deployment, its role and the host without running a probe. */
   const selfCheck = () => {
     if (runtime.envType !== runtime.EnvType.SANDBOX) {
       return { selfCheck: { sandbox: false } };
     }
     const user = runtime.getCurrentUser();
-    const permissions = {};
-    for (const name of deployment.permissions) {
-      permissions[name] = heldLevel(user, name);
-    }
     return {
       selfCheck: {
         build: deployment.build,
         host: hostSelfCheck(),
         packageVersion: deployment.packageVersion,
-        permissions,
+        permissions: levelsFor(deployment.permissions),
         probes: deployment.probes,
         role: String(user.roleId),
         sandbox: true,
@@ -684,9 +530,9 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
           known: [...probes.keys(), ...suitelets.keys()],
         };
       }
-      const checked = checkParams(body, entry ? entry[1] : suitelet.params);
-      if (checked.error) return { error: checked.error };
       if (!entry) {
+        const checked = checkParams(body.params, suitelet.params);
+        if (checked.error) return { error: checked.error };
         return viaSuitelet(
           name,
           checked.params,
@@ -704,34 +550,15 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/], (
             "refused: a probe that writes or declares a permission runs only through its execution role's slot, never directly in the runner",
         };
       }
-      // Usage is information only: the units this script has left just before
-      // the probe's run() and just after it (once a returned Promise settles).
-      // The read costs nothing.
-      const before = runtime.getCurrentScript().getRemainingUsage();
-      const answer = (result, caught) => {
-        const lost = findLostAwait(result);
-        if (lost !== undefined) return { error: lostAwait(lost) };
-        const after = runtime.getCurrentScript().getRemainingUsage();
-        return {
-          probe: name,
-          result,
-          scriptType: "RESTlet",
-          usage: { RESTlet: usageEntry(before, after, caught) },
-          version: String(runtime.version),
-        };
-      };
-      let result;
-      try {
-        result = entry[0].run(checked.params);
-      } catch (e) {
-        return answer(thrown(e), e);
-      }
-      // Only a probe that returns a thenable gets a promise back: a synchronous
-      // probe keeps its synchronous answer.
-      if (!isThenable(result)) return answer(result);
-      return Promise.resolve(result).then(answer, (e) =>
-        answer(rejection(e), e),
-      );
+      return runProbe(name, entry, body.params, {
+        // The runner reports each script's units under its name.
+        answer: (answer) =>
+          answer.usage
+            ? { ...answer, usage: { RESTlet: answer.usage } }
+            : answer,
+        noRole: true,
+        scriptType: "RESTlet",
+      });
     },
   };
 });

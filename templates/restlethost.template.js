@@ -21,10 +21,11 @@
  *
  * A writing probe (`@writes`, or a level above VIEW) gets
  * `context.scratch = { recordType, folderId, prefix }` as the second argument
- * of `run` from the scratch area (`./scratch`, shared with the Suitelet host):
- * the host sweeps old scratch items before the run and, once the probe has
- * settled (returned, thrown or rejected), deletes every scratch record and file
- * named with the run's prefix, before it answers, and reports both in `scratch`.
+ * of `run` from the scratch area (`./scratch`, shared with the Suitelet host).
+ *
+ * The run itself, from checking the parameters to the scratch cleanup, is the
+ * sequence every script shares (`./hostshared`). This file holds only the
+ * RESTlet host's list of probes and its check of the slot.
  *
  * @NApiVersion 2.1
  * @NScriptType Restlet
@@ -34,6 +35,8 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
   scratch,
   shared,
 ) => {
+  const { runProbe, slotMismatch } = shared;
+
   /** Each probe: its module, its parameters, the text of its permission set, the keys it declares and whether it writes. */
   const probes = new Map([
     /*PROBE_ENTRIES*/
@@ -43,44 +46,6 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
     /*SLOT_ENTRIES*/
   ]);
 
-  /** The declared parameters from the body, or an error. Parameters are data, never evaluated. */
-  const checkParams = (body, declared) => {
-    const sent = body.params === undefined ? {} : body.params;
-    if (!sent || typeof sent !== "object" || Array.isArray(sent)) {
-      return { error: "invalid params: expected an object" };
-    }
-    const params = {};
-    for (const key of Object.keys(sent)) {
-      if (!declared.some((param) => param.name === key)) {
-        return { error: `undeclared param: ${key}` };
-      }
-    }
-    for (const { name: key, pattern } of declared) {
-      const value = sent[key];
-      if (typeof value !== "string") {
-        return { error: `missing or non-string param: ${key}` };
-      }
-      if (!new RegExp(`^(?:${pattern})$`, "u").test(value)) {
-        return { error: `param does not match its pattern: ${key}` };
-      }
-      params[key] = value;
-    }
-    return { params };
-  };
-
-  // Shared with the other host: `./hostshared`.
-  const {
-    findLostAwait,
-    isThenable,
-    levelRefusal,
-    levelsFor,
-    lostAwait,
-    rejection,
-    slotMismatch,
-    thrown,
-    usageEntry,
-  } = shared;
-
   return {
     post(body) {
       if (runtime.envType !== runtime.EnvType.SANDBOX) {
@@ -89,75 +54,16 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
       const name = body && typeof body.probe === "string" ? body.probe : "";
       const entry = probes.get(name);
       if (!entry) return { error: "unknown probe", known: [...probes.keys()] };
-      const [probe, declared, set, keys, writing] = entry;
+      const [, , set] = entry;
       const slot = String(body.slot === undefined ? "" : body.slot);
       if (slots.get(slot.toLowerCase()) !== set) {
         return slotMismatch();
       }
-      const checked = checkParams(body, declared);
-      if (checked.error) return { error: checked.error };
-      const levels = levelsFor(keys);
-      const refusal = levelRefusal(set, levels);
-      if (refusal !== undefined) return refusal;
-      let area;
-      let swept;
-      if (writing) {
-        try {
-          area = scratch.open();
-          swept = area.sweep();
-        } catch (e) {
-          return {
-            error: `the scratch area is not available: ${e?.name}: ${e?.message}`,
-          };
-        }
-      }
-      // Usage is information only: this script's units just before the
-      // probe's run() and just after it (once a returned Promise settles).
-      const before = runtime.getCurrentScript().getRemainingUsage();
-      const answer = (result, caught) => {
-        let lost;
-        let usage;
-        let report;
-        try {
-          lost = findLostAwait(result);
-          usage = usageEntry(
-            before,
-            runtime.getCurrentScript().getRemainingUsage(),
-            caught,
-          );
-        } finally {
-          // Whatever happens, even a throw above, the run's scratch items go now: the probe has settled.
-          report = area
-            ? { scratch: { cleanup: area.cleanup(), sweep: swept } }
-            : {};
-        }
-        if (lost !== undefined) {
-          return { error: lostAwait(lost), ...report, usage };
-        }
-        return {
-          permissions: levels,
-          probe: name,
-          result,
-          ...report,
-          scriptType: "RESTlet",
-          usage,
-          version: String(runtime.version),
-        };
-      };
-      let result;
-      try {
-        result = area
-          ? probe.run(checked.params, { scratch: area.context })
-          : probe.run(checked.params);
-      } catch (e) {
-        return answer(thrown(e), e);
-      }
-      // Only a probe that returns a thenable gets a promise back: a synchronous
-      // probe keeps its synchronous answer.
-      if (!isThenable(result)) return answer(result);
-      return Promise.resolve(result).then(answer, (e) =>
-        answer(rejection(e), e),
-      );
+      return runProbe(name, entry, body.params, {
+        answer: (answer) => answer,
+        scratch,
+        scriptType: "RESTlet",
+      });
     },
   };
 });

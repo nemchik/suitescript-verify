@@ -22,10 +22,11 @@
  * just the scratch permissions; it is cleanup's reserved emptying action.
  *
  * A writing probe also gets `context.scratch = { recordType, folderId, prefix }`
- * from the scratch area (`./scratch`, shared with the RESTlet host): the host
- * sweeps old scratch items before the run and, once the probe has settled
- * (returned, thrown or rejected), deletes every scratch record and file named
- * with the run's prefix, before it answers, and reports both in `scratch`.
+ * from the scratch area (`./scratch`, shared with the RESTlet host): the
+ * sequence every script runs a probe through (`./hostshared`) sweeps old
+ * scratch items before the run and, once the probe has settled (returned,
+ * thrown or rejected), deletes every scratch record and file named with the
+ * run's prefix, before the host answers, and reports both in `scratch`.
  *
  * A probe gets `run(params, context)`: a request view of only the method and
  * its declared parameters, and a response that records every call and replays
@@ -99,34 +100,16 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
     response.write({ output: JSON.stringify(body) });
   };
 
-  /** The declared parameters, from the JSON the runner sent, or an error. Parameters are data, never evaluated. */
-  const checkParams = (text, declared) => {
-    let sent;
+  /** What a refusal calls the parameters, which reach this host as JSON text. */
+  const PARAMS = "a JSON object";
+  /** The parameters from the JSON the runner sent: undefined for none, null for text that is not JSON. */
+  const readParams = (text) => {
+    if (text === undefined || text === "") return undefined;
     try {
-      sent = text === undefined || text === "" ? {} : JSON.parse(text);
+      return JSON.parse(text);
     } catch (_) {
-      return { error: "invalid params: expected a JSON object" };
+      return null;
     }
-    if (!sent || typeof sent !== "object" || Array.isArray(sent)) {
-      return { error: "invalid params: expected a JSON object" };
-    }
-    const params = {};
-    for (const key of Object.keys(sent)) {
-      if (!declared.some((param) => param.name === key)) {
-        return { error: `undeclared param: ${key}` };
-      }
-    }
-    for (const { name: key, pattern } of declared) {
-      const value = sent[key];
-      if (typeof value !== "string") {
-        return { error: `missing or non-string param: ${key}` };
-      }
-      if (!new RegExp(`^(?:${pattern})$`, "u").test(value)) {
-        return { error: `param does not match its pattern: ${key}` };
-      }
-      params[key] = value;
-    }
-    return { params };
   };
 
   const headerName = (options) =>
@@ -210,14 +193,11 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
     return { calls, headers: list, response, seal };
   };
 
-  // Shared with the other host: `./hostshared`.
   const {
-    findLostAwait,
+    checkParams,
     isThenable,
-    levelRefusal,
-    levelsFor,
-    lostAwait,
-    rejection,
+    reading,
+    runProbe,
     slotMismatch,
     thrown,
     usageEntry,
@@ -230,19 +210,6 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
       return "";
     }
   };
-
-  /** A reading `{ before, after }` as finite numbers (and `exceeded` only when exactly true), or undefined: a malformed one is dropped, never trusted. */
-  const reading = (value) =>
-    value &&
-    typeof value === "object" &&
-    Number.isFinite(value.before) &&
-    Number.isFinite(value.after)
-      ? {
-          after: value.after,
-          before: value.before,
-          ...(value.exceeded === true ? { exceeded: true } : {}),
-        }
-      : undefined;
 
   /**
    * Forwards a RESTlet probe to the RESTlet host with `requestRestlet`, naming
@@ -312,6 +279,48 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
     });
   };
 
+  /** Answers with the probe's own response: the host's headers about the run, then the recorded calls, replayed in order. */
+  const answerOwn = (response, recorded, run) => {
+    response.setHeader({ name: MARKER, value: "own" });
+    response.setHeader({ name: USAGE, value: JSON.stringify(run.usage) });
+    if (run.report.scratch) {
+      response.setHeader({
+        name: SCRATCH,
+        value: JSON.stringify(run.report.scratch),
+      });
+    }
+    response.setHeader({
+      name: PERMISSIONS,
+      value: JSON.stringify(run.levels),
+    });
+    try {
+      // JSON with every non-ASCII character escaped, so it is a valid header value.
+      response.setHeader({
+        name: HEADERS,
+        value: JSON.stringify(recorded.headers()).replace(
+          /[\u007f-\uffff]/g,
+          (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+        ),
+      });
+    } catch (_) {
+      // The runner falls back to the platform's headers alone.
+    }
+    try {
+      for (const [method, options] of recorded.calls) {
+        response[method](options);
+      }
+    } catch (e) {
+      // A replayed call the real response refuses ends the replay. The host
+      // cannot take back what it already wrote, so it switches the marker to
+      // `wrapped` and appends the `THROWS` answer: with nothing written yet
+      // the runner reads a clean THROWS result, and after a write it reads
+      // the partial output plus the answer as a body that is not JSON, which
+      // it reports as an error, never as `own` output. The platform still
+      // takes a header set after a write (confirmed in a sandbox).
+      run.answerWith(thrown(e));
+    }
+  };
+
   /** What the deploy baked in: the package version, the build fingerprint (shared with the runner) and this host's probes. */
   const deployment = {
     build: "%%BUILD%%",
@@ -356,7 +365,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
         if (slots.get(slot) !== set) {
           return answer(response, slotMismatch());
         }
-        const checked = checkParams(sent.params, declared);
+        const checked = checkParams(readParams(sent.params), declared, PARAMS);
         if (checked.error) return answer(response, { error: checked.error });
         return forward(response, name, checked.params, slot);
       }
@@ -367,161 +376,48 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
           known: [...probes.keys()],
         });
       }
-      const [probe, declared, set, keys, writing] = entry;
+      const [, , set] = entry;
       if (slots.get(currentSlot()) !== set) {
         return answer(response, slotMismatch());
       }
-      const checked = checkParams(sent.params, declared);
-      if (checked.error) return answer(response, { error: checked.error });
-      // The slot name comes from the request, so the role itself is checked
-      // too, before anything is written: it must hold each permission of the
-      // set at exactly the level it declares.
-      const levels = levelsFor(keys);
-      const refusal = levelRefusal(set, levels);
-      if (refusal !== undefined) return answer(response, refusal);
-      let area;
-      let swept;
-      if (writing) {
-        try {
-          area = scratch.open();
-          swept = area.sweep();
-        } catch (e) {
-          return answer(response, {
-            error: `the scratch area is not available: ${e?.name}: ${e?.message}`,
-          });
-        }
-      }
       const recorded = recorder();
-      const view = Object.freeze({
-        method: request.method,
-        parameters: Object.freeze({ ...checked.params }),
-      });
-      // Usage is information only: this host's units just before the probe's
-      // run() and just after it (once a returned Promise settles). Reads cost nothing.
-      const before = runtime.getCurrentScript().getRemainingUsage();
-      let result;
-      let caught;
-      try {
-        result = probe.run(checked.params, {
-          request: view,
-          response: recorded.response,
-          ...(area ? { scratch: area.context } : {}),
-        });
-      } catch (e) {
-        result = thrown(e);
-        recorded.calls.length = 0;
-        caught = e;
-      }
-      const finish = (result) => {
-        let usage;
-        let scratchReport;
-        try {
-          recorded.seal();
-          usage = usageEntry(
-            before,
-            runtime.getCurrentScript().getRemainingUsage(),
-            caught,
-          );
-        } finally {
-          // Whatever happens, even a throw above, the run's scratch items go now: the probe has settled.
-          scratchReport = area
-            ? { cleanup: area.cleanup(), sweep: swept }
-            : undefined;
-        }
-        if (recorded.calls.length > 0 && result !== undefined) {
+      const answered = runProbe(name, entry, readParams(sent.params), {
+        answer: (body) => answer(response, body),
+        conclude: (result, run) => {
+          if (run.failed) recorded.calls.length = 0;
+          if (recorded.calls.length === 0) return run.answerWith(result);
+          if (result === undefined) return answerOwn(response, recorded, run);
           return answer(response, {
             error:
               "the probe both wrote a response and returned a value; a Suitelet probe does one or the other",
-            ...(scratchReport ? { scratch: scratchReport } : {}),
-            usage,
+            ...run.report,
+            usage: run.usage,
           });
-        }
-        const wrapped = (value) => {
-          const lost = findLostAwait(value);
-          return answer(
-            response,
-            lost === undefined
-              ? {
-                  permissions: levels,
-                  probe: name,
-                  result: value,
-                  ...(scratchReport ? { scratch: scratchReport } : {}),
-                  scriptType: "Suitelet",
-                  usage,
-                  version: String(runtime.version),
-                }
-              : {
-                  error: lostAwait(lost),
-                  ...(scratchReport ? { scratch: scratchReport } : {}),
-                },
-          );
-        };
-        if (recorded.calls.length === 0) return wrapped(result);
-        response.setHeader({ name: MARKER, value: "own" });
-        response.setHeader({ name: USAGE, value: JSON.stringify(usage) });
-        if (scratchReport) {
-          response.setHeader({
-            name: SCRATCH,
-            value: JSON.stringify(scratchReport),
-          });
-        }
-        response.setHeader({
-          name: PERMISSIONS,
-          value: JSON.stringify(levels),
-        });
+        },
+        context: (params) => ({
+          request: Object.freeze({
+            method: request.method,
+            parameters: Object.freeze({ ...params }),
+          }),
+          response: recorded.response,
+        }),
+        expected: PARAMS,
+        scratch,
+        scriptType: "Suitelet",
+        settled: recorded.seal,
+      });
+      if (!isThenable(answered)) return answered;
+      return answered.catch((e) => {
+        // Answering failed (a result that cannot be serialized, say). Never
+        // let it reject: that is an HTTP 500 page the runner cannot read.
         try {
-          // JSON with every non-ASCII character escaped, so it is a valid header value.
-          response.setHeader({
-            name: HEADERS,
-            value: JSON.stringify(recorded.headers()).replace(
-              /[\u007f-\uffff]/g,
-              (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
-            ),
+          answer(response, {
+            error: `the host could not answer after the probe settled: ${e?.name}: ${e?.message}`,
           });
         } catch (_) {
-          // The runner falls back to the platform's headers alone.
+          // Nothing more can be written.
         }
-        try {
-          for (const [method, options] of recorded.calls) {
-            response[method](options);
-          }
-        } catch (e) {
-          // A replayed call the real response refuses ends the replay. The host
-          // cannot take back what it already wrote, so it switches the marker to
-          // `wrapped` and appends the `THROWS` answer: with nothing written yet
-          // the runner reads a clean THROWS result, and after a write it reads
-          // the partial output plus the answer as a body that is not JSON, which
-          // it reports as an error, never as `own` output. The platform still
-          // takes a header set after a write (confirmed in a sandbox).
-          wrapped(thrown(e));
-        }
-      };
-      // A probe that returns a thenable is awaited and judged once it settles;
-      // a synchronous one keeps its synchronous answer.
-      if (isThenable(result)) {
-        return Promise.resolve(result)
-          .then(
-            (value) => finish(value),
-            (e) => {
-              recorded.calls.length = 0;
-              caught = e;
-              return finish(rejection(e));
-            },
-          )
-          .catch((e) => {
-            if (area) area.cleanup();
-            // Answering failed (a result that cannot be serialized, say). Never
-            // let it reject: that is an HTTP 500 page the runner cannot read.
-            try {
-              answer(response, {
-                error: `the host could not answer after the probe settled: ${e?.name}: ${e?.message}`,
-              });
-            } catch (_) {
-              // Nothing more can be written.
-            }
-          });
-      }
-      return finish(result);
+      });
     },
   };
 });

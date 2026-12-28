@@ -129,6 +129,10 @@ describe("a probe goes through every generated script and back", () => {
     savesWith,
   );
   probe(p, "waits", [suitelet], "return Promise.resolve('settled');");
+  const never = "return new Promise(() => {});";
+  probe(p, "stuck", [restlet], never);
+  probe(p, "stuckhosted", [restlet, view], never);
+  probe(p, "stuckpage", [suitelet], never);
   probe(
     p,
     "spent",
@@ -472,6 +476,31 @@ define(["N/record", "N/file", "N/query", "../hostshared", "../scratch"], (record
     assert.equal(printed(["waits"]).result, "settled");
   });
 
+  it("says that a Promise never settled when the Suitelet host's answer is empty, and blames no login page", () => {
+    const result = cli(p, ["run", "stuckpage"]);
+    assert.equal(result.status, 1, result.all);
+    assert.match(
+      result.stderr,
+      /the Suitelet host answered HTTP 200 with an empty body and no X-SSV-Mode header, as it does when a probe's Promise never settles$/m,
+    );
+    assert.doesNotMatch(result.all, /redirect|login/);
+    assert.deepEqual(answered(p).usage, {
+      RESTlet: { after: 4990, before: 5000 },
+    });
+  });
+
+  it("shows the error NetSuite gives for a RESTlet probe whose Promise never settles, in both scripts", () => {
+    for (const [slug, start] of [
+      ["stuck", "The runner call failed: HTTP 400"],
+      ["stuckhosted", "the RESTlet host answered HTTP 400: "],
+    ] as const) {
+      const result = cli(p, ["run", slug]);
+      assert.equal(result.status, 1, result.all);
+      assert.ok(result.stderr.includes(start), result.all);
+      assert.match(result.stderr, /UNEXPECTED_ERROR/);
+    }
+  });
+
   it("brings back everything both scripts report of themselves in the self-check", () => {
     const before = p.hops().length;
     const { stdout } = cli(p, ["doctor"]);
@@ -498,6 +527,7 @@ define(["N/record", "N/file", "N/query", "../hostshared", "../scratch"], (record
             "own",
             "page",
             "spent",
+            "stuckpage",
             "swapspage",
             "twice",
             "unawaited",
@@ -523,6 +553,9 @@ define(["N/record", "N/file", "N/query", "../hostshared", "../scratch"], (record
           "plain",
           "seen",
           "spent",
+          "stuck",
+          "stuckhosted",
+          "stuckpage",
           "swaps",
           "swapspage",
           "twice",

@@ -16,6 +16,12 @@
  *   scratch type and every file and subfolder of the scratch folder, however
  *   named, never the marker file or the folder itself.
  *
+ * For a User Event probe the Suitelet host also leaves a request in the folder
+ * (`area.request`), saves a record (`area.saveRecord`), loads it for
+ * `beforeLoad` (`area.loadRecord`) and reads the answer (`area.answer`). The
+ * User Event host finds that run from the record's name with `scratch.join`.
+ * Both files and the record carry the run's prefix, so `cleanup` deletes them.
+ *
  * The run id is the time in milliseconds in base 36 (8 characters) followed
  * by 8 random hex digits, so the age of an item can be read from its name.
  *
@@ -28,6 +34,8 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
   const MARKER_PATH = "%%SCRATCH_MARKER%%";
   /** The age is in the item's name: `ssv-<8 base-36 characters of the time><8 hex digits>-`. */
   const NAME = /^ssv-([0-9a-z]{8})[0-9a-f]{8}-/;
+  /** The name of the record a slot saves to run a User Event probe. */
+  const TRIGGER = /^(ssv-[0-9a-z]{8}[0-9a-f]{8}-)event$/;
   /** A scratch search returns at most this many items per pass; a pass repeats while it finds some. */
   const PASSES = 5;
   const DAY = 24 * 60 * 60 * 1000;
@@ -120,6 +128,44 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
   /** The scratch folder's id: the folder of the marker file the deploy put in it. */
   const folderOf = () => file.load({ id: MARKER_PATH }).folder;
 
+  /** One of a run's own files, by path: a load by path finds a file saved in the same request (seen at 2026.2). */
+  const runFile = (prefix, name) =>
+    file.load({
+      id: `${MARKER_PATH.slice(0, MARKER_PATH.lastIndexOf("/") + 1)}${prefix}${name}.json`,
+    });
+  const saveRunFile = (folder, prefix, name, value) =>
+    file
+      .create({
+        contents: JSON.stringify(value),
+        fileType: file.Type.PLAINTEXT,
+        folder,
+        name: `${prefix}${name}.json`,
+      })
+      .save();
+
+  /**
+   * The run a scratch record was saved for, by the record's name, as the User
+   * Event host needs it: the `request`, where to leave the `answer`, and the
+   * area for the probe. Undefined for a record that no run saved for this; it
+   * throws when that run's request is not there. The slot that opened the area
+   * sweeps and cleans it up, so here both do nothing.
+   */
+  const join = (recordName) => {
+    const prefix = TRIGGER.exec(recordName)?.[1];
+    if (prefix === undefined) return undefined;
+    const asked = runFile(prefix, "request");
+    const folderId = asked.folder;
+    return {
+      answer: (value) => {
+        saveRunFile(folderId, prefix, "answer", value);
+      },
+      cleanup: () => undefined,
+      context: Object.freeze({ folderId, prefix, recordType: RECORD_TYPE }),
+      request: JSON.parse(asked.getContents()),
+      sweep: () => undefined,
+    };
+  };
+
   const open = () => {
     const now = Date.now();
     const prefix = `${BASE}${runId(now)}-`;
@@ -155,7 +201,19 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
     const sweepSpares = (markerId) => (item) =>
       String(item.id) === markerId || spared(item);
     let finished;
+    /** The ids of the records this run saved, which a probe may have renamed. */
+    const saved = [];
     return {
+      /** What the User Event host answered, or undefined when it left nothing that can be read. */
+      answer() {
+        try {
+          const answer = JSON.parse(runFile(prefix, "answer").getContents());
+          if (answer.recordId) saved.push(String(answer.recordId));
+          return answer;
+        } catch (_) {
+          return undefined;
+        }
+      },
       /** Deletes the run's items, then returns what it did. Never throws; a second call returns the first call's report. */
       cleanup() {
         if (finished) return finished;
@@ -164,6 +222,14 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
         let files = 0;
         try {
           records = remove(RECORD_TYPE, filters(prefix), () => false, errors);
+          if (saved.length > 0) {
+            records += remove(
+              RECORD_TYPE,
+              [["internalid", "anyof", saved]],
+              (item) => item.name.startsWith(prefix),
+              errors,
+            );
+          }
           files = remove("file", inFolder(prefix), () => false, errors);
         } catch (e) {
           errors.push(`${e?.name}: ${e?.message}`);
@@ -209,6 +275,22 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
               records,
             };
       },
+      /** Loads a scratch record, which runs `beforeLoad`. */
+      loadRecord(id) {
+        record.load({ id, type: RECORD_TYPE });
+      },
+      /** Leaves the request for the User Event host. */
+      request(value) {
+        saveRunFile(folderId, prefix, "request", value);
+      },
+      /** Saves the record that runs a User Event probe, and returns its id. */
+      saveRecord() {
+        const made = record.create({ type: RECORD_TYPE });
+        made.setValue({ fieldId: "name", value: `${prefix}event` });
+        const id = made.save();
+        saved.push(String(id));
+        return id;
+      },
       /** Deletes scratch items older than the longest timeout plus the margin, read from the run's name or else the item's created date; never the marker file. Never throws; returns what it deleted. */
       sweep() {
         const errors = [];
@@ -239,5 +321,5 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
   };
 
   // Frozen: a probe that loads this file gets the same object as the hosts, and could replace the cleanup for them.
-  return Object.freeze({ open });
+  return Object.freeze({ join, open });
 });

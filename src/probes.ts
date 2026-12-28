@@ -39,6 +39,10 @@ export interface ProbePermission {
 export interface Probe {
   /** The package's own tags written in the wrong case, which would otherwise be ignored. */
   caseProblems: string[];
+  /** The event a User Event probe runs in: its `@event`. */
+  event?: UserEvent;
+  /** What is wrong with the probe's `@event` tag, or with a User Event probe that lacks a tag it needs. */
+  eventProblems: string[];
   /** The modules the probe's `define` dependencies and `require` calls name. */
   imports: ProbeImports;
   /** What is wrong with the probe's `@param` tags, if anything. */
@@ -59,6 +63,14 @@ export interface Probe {
   unknownTags: string[];
   writes: boolean;
 }
+
+/** The events of a User Event script. */
+export const userEvents = [
+  "beforeLoad",
+  "beforeSubmit",
+  "afterSubmit",
+] as const;
+export type UserEvent = (typeof userEvents)[number];
 
 /** A probe name is a lowercase slug: it ends up in a file name and the runner's fixed list. */
 export const isSlug = (name: string) => /^[a-z0-9][a-z0-9-]*$/.test(name);
@@ -134,6 +146,45 @@ function parseTimeout(
   return { timeoutProblems: [], timeoutSeconds: seconds };
 }
 
+/**
+ * The event of a User Event probe, which must name one and declare `@writes`:
+ * the host saves a scratch record to run it, so its role can write. On any other
+ * probe `@event` is a mistake, unless the project registered it as its own tag.
+ */
+function parseEvent(
+  block: string,
+  probe: Placement,
+  registered: boolean,
+): Pick<Probe, "event" | "eventProblems"> {
+  const values = [
+    ...block.matchAll(/^[ \t]*\*?[ \t]*@event\b[ \t]*(.*)$/gm),
+  ].map((match) => (match[1] ?? "").trim());
+  if (hostOf(probe) !== "user-event") {
+    return {
+      eventProblems:
+        values.length > 0 && !registered
+          ? ["@event is only for a User Event probe (@scriptType UserEvent)"]
+          : [],
+    };
+  }
+  const event = userEvents.find((name) => name === values[0]);
+  const eventProblems = [
+    ...(values.length > 1
+      ? ["@event is declared more than once: a probe runs in one event"]
+      : event === undefined
+        ? [
+            `@event "${values[0] ?? ""}" is not an event: a User Event probe needs @event beforeLoad, @event beforeSubmit or @event afterSubmit`,
+          ]
+        : []),
+    ...(probe.writes
+      ? []
+      : [
+          "a User Event probe must declare @writes, since a scratch record is saved to run it",
+        ]),
+  ];
+  return { ...(event ? { event } : {}), eventProblems };
+}
+
 /** The permission levels SDF knows, lowest first. */
 export const permissionLevels = ["VIEW", "CREATE", "EDIT", "FULL"] as const;
 
@@ -178,7 +229,14 @@ function parsePermissions(
 }
 
 /** The tags the package gives meaning to, as they must be written. */
-const packageTags = ["scriptType", "writes", "param", "permission", "timeout"];
+const packageTags = [
+  "scriptType",
+  "writes",
+  "param",
+  "permission",
+  "timeout",
+  "event",
+];
 
 /** The package's own tags read anywhere in a line; the others only count at its start. */
 const inlineTags = new Set(["scriptType", "writes"]);
@@ -265,21 +323,23 @@ export function parseProbe(
   );
   const scriptType = tags("scriptType")[0] ?? "";
   const permissions = parsePermissions(block);
+  const placement = {
+    permissions: permissions.permissions,
+    scriptType,
+    writes: tags("writes").length > 0,
+  };
   return {
     ...parseParams(block),
     caseProblems: parseTagCase(block),
+    ...parseEvent(block, placement, registered.has("event")),
     ...permissions,
-    ...parseTimeout(block, {
-      permissions: permissions.permissions,
-      scriptType,
-      writes: tags("writes").length > 0,
-    }),
+    ...parseTimeout(block, placement),
     imports: probeImports(source),
     scriptType,
     slug,
     source,
     unknownTags,
-    writes: tags("writes").length > 0,
+    writes: placement.writes,
   };
 }
 
@@ -300,7 +360,11 @@ export function listProbes(
 export const isRestletHosted = (probe: Placement) =>
   hostOf(probe) === "restlet-host";
 
-/** A probe that goes through a Suitelet host slot: a Suitelet probe, or a RESTlet probe that declares a permission or `@writes`. */
+/** A User Event probe: it runs in the User Event host, when its set's Suitelet slot saves a scratch record. */
+export const isEventProbe = (probe: Placement) =>
+  hostOf(probe) === "user-event";
+
+/** A probe that goes through a Suitelet host slot: a Suitelet or User Event probe, or a RESTlet probe that declares a permission or `@writes`. */
 export const needsSlot = (probe: Probe) =>
   isRunnable(probe) && hostOf(probe) !== "runner";
 
@@ -372,6 +436,7 @@ export const tagProblems = (probe: Probe) => [
   ...probe.paramProblems,
   ...probe.permissionProblems,
   ...probe.timeoutProblems,
+  ...probe.eventProblems,
   ...(doesNotWrite(probe) ? moduleProblems(probe.slug, probe.imports) : []),
   ...probe.unknownTags.map(
     (name) =>

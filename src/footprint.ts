@@ -3,10 +3,11 @@ import { join } from "node:path";
 import type { Config } from "./config.ts";
 import type { Check } from "./doctor.ts";
 import { hostKeys, hosts, runnerFolder, scriptNames } from "./hosts.ts";
-import { isRunnable, listProbes } from "./probes.ts";
+import { isRunnable, listProbes, probesByHost } from "./probes.ts";
 import { planSlots, runnerPrefix, runnerRolePermissions } from "./roles.ts";
 import { callSuiteql } from "./run.ts";
 import { scratchFolderName, scratchRecordId } from "./scratch.ts";
+import { type DeploySnapshot, optionalScripts } from "./sdf.ts";
 import { requireSandbox, suitecloud } from "./shared.ts";
 
 /**
@@ -139,6 +140,7 @@ export async function readFootprint(
     deployed: true,
     roleId: config.roleId,
     runnerId: config.runnerId,
+    scratchRecord: scratchRecordId(config.runnerId),
     slots: planSlots(config.runnerId, []).slots,
   };
   const deployments = found.flatMap((key) =>
@@ -164,6 +166,34 @@ export async function readFootprint(
     scratchFiles: filePaths(scratch),
     scratchRecord: ids.has(scratchRecordId(config.runnerId)),
     scripts,
+  };
+}
+
+/**
+ * The snapshot for a cleanup, naming each optional script that `cleanup` must
+ * switch off: one the listing found, whichever checkout deployed it, or that a
+ * deploy from here sent. With no scratch record type in the account there can
+ * be no deployment on it, and a project that names one would fail and leave the
+ * runner on. When nothing could be listed, a probe that needs the script counts.
+ */
+export function withScriptsFound(
+  config: Config,
+  snapshot: DeploySnapshot,
+  found: Footprint | undefined,
+): DeploySnapshot {
+  const hosted = probesByHost(snapshot.probes);
+  return {
+    ...snapshot,
+    sentScripts: new Set(
+      optionalScripts(config.runnerId)
+        .filter(({ id, key }) => {
+          const sent = snapshot.sentScripts.has(id);
+          return found
+            ? found.scripts.includes(id) || (sent && found.scratchRecord)
+            : sent || hosted[key].length > 0;
+        })
+        .map(({ id }) => id),
+    ),
   };
 }
 

@@ -47,6 +47,7 @@ const guideFiles = [
   "guide/probes.md",
   "guide/suitelet-probes.md",
   "guide/troubleshooting.md",
+  "guide/user-event-probes.md",
 ];
 
 /** No file of the guide passes this many lines: past it, the next split is due. */

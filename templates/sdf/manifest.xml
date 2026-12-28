@@ -5,5 +5,5 @@
     <features>
       <feature required="true">SERVERSIDESCRIPTING</feature>
     </features>
-  </dependencies>
+%%OBJECTS%%  </dependencies>
 </manifest>

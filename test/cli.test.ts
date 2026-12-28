@@ -922,7 +922,7 @@ describe("SUITESCRIPT_VERIFY_RUNNER_ID", () => {
       // 1.x cleanup cannot build this folder while it holds the 2.0 objects.
       assert.match(
         result.stderr,
-        /first delete customrole_\*\.xml, customscript_\*_rl\.xml, customscript_\*_sl\.xml and customscript_\*_rh\.xml from [^\n]*Objects[^\n]*Run suitescript-verify guide setup\. Find the section headed: Upgrading from 1\.x\./,
+        /first delete customrole_\*\.xml, customscript_\*_rl\.xml, customscript_\*_sl\.xml, customscript_\*_rh\.xml and customscript_\*_ue\.xml from [^\n]*Objects[^\n]*Run suitescript-verify guide setup\. Find the section headed: Upgrading from 1\.x\./,
       );
       assert.equal(
         cli([command], project).stderr.includes("still be deployed"),

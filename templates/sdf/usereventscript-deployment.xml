@@ -1,0 +1,9 @@
+    <scriptdeployment scriptid="%%DEPLOY_ID%%">
+      <allroles>F</allroles>
+      <audslctrole>%%AUDIENCE%%</audslctrole>
+      <executioncontext>SUITELET</executioncontext>
+      <isdeployed>%%DEPLOYED%%</isdeployed>
+      <loglevel>DEBUG</loglevel>
+      <recordtype>[%%RECORD_TYPE%%]</recordtype>
+      <status>RELEASED</status>
+    </scriptdeployment>

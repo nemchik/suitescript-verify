@@ -6,12 +6,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { deploySdf } from "./sandbox.ts";
+import { deploySdf, readAccount } from "./sandbox.ts";
 
 /**
  * The fake SuiteCloud CLI of a project in front of the fake sandbox (see
  * `project.ts`), as its own process: `object:list` and `file:list` answer from
- * the canned `objects.txt` and `files.json`, and `project:deploy` applies the
+ * the canned `objects.txt` (or, without one, what the sandbox holds) and
+ * `files.json`, and `project:deploy` applies the
  * SDF project in the working folder to the sandbox kept in `dir`. Every other
  * call than a listing goes to `calls.log`, and the last one to `calls.json`,
  * with the generated files it saw.
@@ -24,6 +25,14 @@ export function suitecloud(dir: string) {
   const [command] = args;
   const read = (name: string) =>
     existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "";
+  /** The scripts, record types and roles in the sandbox; the wording is this fake's own. */
+  const objectList = () => {
+    const { records, roles, scripts } = readAccount(dir);
+    return [scripts, records, roles]
+      .flatMap((held) => Object.keys(held))
+      .map((id) => `${id}\n`)
+      .join("");
+  };
   if (command === "object:list" || command === "file:list") {
     appendFileSync(join(dir, "lists.log"), `${JSON.stringify(args)}\n`);
     if (process.env.FAKE_FAIL_LIST === command) {
@@ -34,7 +43,7 @@ export function suitecloud(dir: string) {
     const folder = args[args.indexOf("--folder") + 1] ?? "";
     process.stdout.write(
       command === "object:list"
-        ? read("objects.txt")
+        ? read("objects.txt") || objectList()
         : (JSON.parse(read("files.json") || "{}")[folder] ?? ""),
     );
     return;

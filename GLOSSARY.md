@@ -23,6 +23,10 @@ The script host for Suitelet probes. It also receives a RESTlet probe that decla
 The script host for RESTlet probes that declare a permission or `@writes`. The runner never calls it: a slot of the Suitelet host does, so it runs under the execution role of the probe's set, and it refuses a probe unless that role holds the set's permissions.
 _Avoid_: Second runner
 
+**User Event host**:
+The script host for User Event probes: a User Event script on the scratch record type, deployed only when a project has such a probe. Nothing calls it: a slot of the Suitelet host saves a scratch record, and it runs with that slot's execution role.
+_Avoid_: Trigger script
+
 **Writing probe**:
 A probe that declares it may change the sandbox. The person accepts writing probes when they deploy.
 _Avoid_: Write test, unsafe probe

@@ -164,6 +164,8 @@ export const scratchRecordRoleIds = (
 export interface Slot {
   /** The deployment's script id. */
   deploymentId: string;
+  /** Whether a User Event probe goes through this slot: its role must be in that host's audience. */
+  event: boolean;
   /** The permission set text of the role the slot runs as (see `permissionSetKey`). */
   key: string;
   /** The slugs of the probes that go through this slot. */
@@ -186,25 +188,42 @@ export interface Slot {
 export function planSlots(
   runnerId: string,
   probes: (Pick<Probe, "permissions" | "slug" | "writes"> & {
+    event?: boolean;
     restlet?: boolean;
   })[],
 ): { slots: Slot[]; slotOf: Map<string, Slot> } {
   const sets = new Map<
     string,
-    { probes: string[]; restlet: boolean; set: ProbePermission[] }
+    {
+      event: boolean;
+      probes: string[];
+      restlet: boolean;
+      set: ProbePermission[];
+    }
   >([
-    ["", { probes: [], restlet: false, set: [] }],
+    ["", { event: false, probes: [], restlet: false, set: [] }],
     // The scratch-only set, always planned: cleanup empties the scratch area through it.
     [
       scratchSetKey(runnerId),
-      { probes: [], restlet: false, set: scratchPermissions(runnerId) },
+      {
+        event: false,
+        probes: [],
+        restlet: false,
+        set: scratchPermissions(runnerId),
+      },
     ],
   ]);
   for (const probe of probes) {
     const set = permissionSet(probe, runnerId);
     const key = permissionSetKey(set);
-    const known = sets.get(key) ?? { probes: [], restlet: false, set };
+    const known = sets.get(key) ?? {
+      event: false,
+      probes: [],
+      restlet: false,
+      set,
+    };
     known.probes.push(probe.slug);
+    known.event ||= probe.event === true;
     known.restlet ||= probe.restlet === true;
     sets.set(key, known);
   }
@@ -220,6 +239,7 @@ export function planSlots(
     const entry = key === undefined ? undefined : sets.get(key);
     return {
       deploymentId: slotDeploymentId(runnerId, index),
+      event: entry?.event ?? false,
       key: key ?? "",
       probes: entry?.probes ?? [],
       restlet: entry?.restlet ?? false,

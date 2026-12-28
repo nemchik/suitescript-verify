@@ -38,6 +38,7 @@ This README and the `guide/` folder ship with each version. The copy installed w
 - [Deploy](guide/deploy.md) (`suitescript-verify guide deploy`): put the runner in the sandbox, and clean up
 - [Probes](guide/probes.md) (`suitescript-verify guide probes`): write and run them, and what the guardrails do not stop
 - [Suitelet probes](guide/suitelet-probes.md) (`suitescript-verify guide suitelet-probes`): probes that run in the Suitelet host
+- [User Event probes](guide/user-event-probes.md) (`suitescript-verify guide user-event-probes`): probes that run in an event of a scratch record
 - [Troubleshooting](guide/troubleshooting.md) (`suitescript-verify guide troubleshooting`): by symptom, and adding a lesson
 
 ## License

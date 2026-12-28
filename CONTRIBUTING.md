@@ -31,12 +31,12 @@ Write features test-first through the CLI (`test/cli.test.ts`, against a fake Su
 
 ## Adding a script host
 
-`src/hosts.ts` has the one table of the scripts that probes run in: the runner and each script host. Cleanup, the inventory, the self-check, the results page and the `@timeout` rules read it, so none of them needs a change for a new host. Deploy reads it too, but generates each script from its own template (step 2), and it always writes every host: one that is deployed only when a probe needs it also needs a change there. The key is the host, not the script type: the runner and the RESTlet host are both RESTlets.
+`src/hosts.ts` has the one table of the scripts that probes run in: the runner and each script host. Cleanup, the inventory, the self-check, the results page and the `@timeout` rules read it, so none of them needs a change for a new host. Deploy reads it too, but generates each script from its own template (step 2). It always writes every host but an `optional` one, which it writes for the probes that need it, and switched off once it may be in the account and no probe needs it. The key is the host, not the script type: the runner and the RESTlet host are both RESTlets.
 
 1. Add a key to `hostKeys` and its entry to `hosts`. The order of the keys is the order that people see, in the files to upload and in the inventory. The id suffix follows [ADR 0003](docs/adr/0003-other-script-types-run-through-the-runner.md), and `runs` takes only probes that no other host takes.
 2. Add the script's template to `templates/`, and generate it in `generateScripts` (`src/sdf.ts`): add it to `scripts`, which does not compile without it. The build fingerprint and the files to upload take every script there. It runs a probe through `runProbe` in `hostshared.template.js`.
 3. For an SDF object type that no host has yet, add its deployment as `templates/sdf/<type>-deployment.xml`. A field that only this type has gets its placeholder in `deploymentObject` (`src/sdf.ts`) and its value in `Deployment`. A rule that must hold for every deployment (off in cleanup, never without an audience) goes in `deploymentObject`, not in the table.
-4. Say how a probe gets there: `runner.template.js` hands every probe that is not its own to a Suitelet host slot, which runs it or passes it on.
+4. Say how a probe gets there: `runner.template.js` hands every probe that is not its own to a Suitelet host slot, which runs it, passes it on, or saves the scratch record that runs it.
 5. Teach the fake sandbox (`test/fixtures/sandbox.ts`) the script type as NetSuite was seen to run it, and follow a probe through the host in `test/sandbox.test.ts`.
 6. Name the script type where text lists the ones that run: the help in `src/cli.ts`, the refusal in `src/run.ts`, `GLOSSARY.md` and the guide.
 

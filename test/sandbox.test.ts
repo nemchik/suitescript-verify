@@ -591,6 +591,11 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
   probe(edited, "one", [restlet, view]);
   probe(edited, "mail", [suitelet, "@writes"]);
   probe(edited, "bare", [suitelet]);
+  probe(edited, "event", [
+    "@scriptType UserEvent",
+    "@event afterSubmit",
+    "@writes",
+  ]);
   const generated = cli(edited, ["deploy"]);
   const untouched = edited.account();
   const exec = (p: Project) =>
@@ -657,6 +662,12 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
       `scriptid="customdeploy_${"x".repeat(30)}`,
       /script ID customdeploy_x+\w+ is too long/i,
     );
+    edit(
+      "usereventscript",
+      `<recordtype>[${recordType}]`,
+      "<recordtype>[customrecord_other]",
+      /names a record type the project lacks/,
+    );
     // An empty list is ignored with a warning.
     edit(
       "role",
@@ -706,6 +717,27 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
       (xml) => !xml.includes("<permission>"),
       /Invalid runasrole reference key/,
     );
+  });
+
+  it("keeps one deployment of a User Event script for a record type", () => {
+    const p = edited;
+    assert.equal(generated.status, 0, generated.all);
+    p.change((account) => Object.assign(account, untouched));
+    const id = "customscript_suitescript_verify_ue";
+    const file = join(objects(p), `${id}.xml`);
+    const xml = readFileSync(file, "utf8");
+    writeFileSync(
+      file,
+      xml.replace(/<scriptdeployment [\s\S]*<\/scriptdeployment>/, (one) =>
+        [one, one.replace("_ue", "_u2")].join("\n"),
+      ),
+    );
+    const result = byHand(p);
+    writeFileSync(file, xml);
+    assert.equal(result.status, 0, result.all);
+    assert.deepEqual(Object.keys(p.account().scripts[id]?.deployments ?? {}), [
+      "customdeploy_suitescript_verify_ue",
+    ]);
   });
 
   it("refuses a level its key does not take in the dry run, and in step 1, so the role never reaches the account", () => {

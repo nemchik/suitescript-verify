@@ -12,7 +12,7 @@ Record the method, the NetSuite version (for example `2026.2`; Help > About), an
 
 | Method                          | Use it for                                                        | Limits                                                                                                                                                                                                |
 | ------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The runner (a deployed RESTlet) | RESTlet and Suitelet behavior, reads and writes                   | Sandbox only; RESTlet and Suitelet probes only (a Suitelet probe runs in the Suitelet host, which the runner calls); a person approves every writing probe at deploy                                  |
+| The runner (a deployed RESTlet) | RESTlet, Suitelet and User Event behavior, reads and writes       | Sandbox only; RESTlet, Suitelet and User Event probes only (the last two run in script hosts, which the runner reaches); a person approves every writing probe at deploy                              |
 | Browser console                 | Client scripts                                                    | Runs in the browser's engine, so it says nothing about server-only behavior (`typeof performance` differs between the two)                                                                            |
 | Script debugger                 | Quick server checks (Customization > Scripting > Script Debugger) | Behaves differently from a deployed script in places (`util.nanoTime` throws there); confirm a surprising result with a deployed script                                                               |
 | A deployed script               | The authoritative server result                                   | Upload a script, create the Script record and a Deployment (status Testing, audience yourself) and call it; other script types can behave differently from a RESTlet, so test the type you care about |
@@ -40,7 +40,8 @@ Oracle's [SuiteScript 2.x Modules](https://docs.oracle.com/en/cloud/saas/netsuit
 | A write (`record.save`, `task.submit`, `email.send`)                                                            | A [writing probe](probes.md#permissions) (`@writes`, or a permission above `VIEW`), against the [scratch area](probes.md#the-scratch-area) first |
 | A redirect (`N/redirect`, `sendRedirect`)                                                                       | A deployed script, run by a person: a Suitelet probe [cannot redirect](suitelet-probes.md)                                                       |
 | `N/currentRecord`, `N/ui/dialog`, `N/ui/message`, `N/portlet`, or the client side of a module that runs on both | The browser console, or a deployed Client script for its entry points, run by a person                                                           |
-| The behavior of Map/Reduce, Scheduled, User Event or any other type besides RESTlet and Suitelet                | A deployed script of that type, run by a person (the runner has no host for these types yet)                                                     |
+| `beforeLoad`, `beforeSubmit` or `afterSubmit` of a User Event script                                            | A [User Event probe](user-event-probes.md), for a save from a Suitelet. A save from another context can skip the event                           |
+| The behavior of Map/Reduce, Scheduled or any other type besides RESTlet, Suitelet and User Event                | A deployed script of that type, run by a person (the runner has no host for these types yet)                                                     |
 
 ## Documenting a verification
 
@@ -52,7 +53,7 @@ Write one page per verification (lowercase, hyphens, for example `util-each.md`)
 - **NetSuite version:** 2026.2
 - **Account type:** sandbox
 - **Date:** YYYY-MM-DD
-- **Method:** browser console | script debugger | deployed <script type> | deployed RESTlet (the runner) | deployed RESTlet (the RESTlet host, called by the runner through the Suitelet host) | deployed Suitelet (the Suitelet host, called by the runner)
+- **Method:** browser console | script debugger | deployed <script type> | deployed RESTlet (the runner) | deployed RESTlet (the RESTlet host, called by the runner through the Suitelet host) | deployed Suitelet (the Suitelet host, called by the runner) | deployed User Event script (the User Event host, run by a scratch record that the Suitelet host saves)
 - **Probe:** the path to the probe, when there is one
 
 ## Test

@@ -25,6 +25,7 @@ import {
   footprintChecks,
   formatFootprint,
   readFootprint,
+  withScriptsFound,
 } from "./footprint.ts";
 import { guide, guideSection, guideUsage } from "./guide.ts";
 import { hostKeys, hosts } from "./hosts.ts";
@@ -39,6 +40,7 @@ import {
   type DeploySnapshot,
   readDeploySnapshot,
   recordAppliedRoles,
+  recordSentScripts,
 } from "./sdf.ts";
 import { selfCheckStep } from "./selfcheck.ts";
 import { setup } from "./setup.ts";
@@ -68,7 +70,7 @@ Commands:
                                        Save a setting in .env.local
   setup-ci                             Register the SDF login (account:setup:ci)
   deploy [--approved]                  Dry-run the runner deployment; --approved deploys, from your own terminal
-  run <probe> [--param name=value ...] [--draft]              Run one RESTlet or Suitelet probe through the runner; --draft writes a results page
+  run <probe> [--param name=value ...] [--draft]              Run one RESTlet, Suitelet or User Event probe through the runner; --draft writes a results page
   cleanup [--approved]                 List what the runner id left in the sandbox; --approved empties the scratch area, switches the deployments off and the execution roles inactive (dry run without it)
   ${guideUsage.padEnd(37)}Print the installed guide: the README, or the guide file of that name (for example guide troubleshooting); needs no setup
   version, --version                   Print the package version
@@ -284,10 +286,12 @@ async function deployStep(
   console.log(`
 Deploy ${label}`);
   if (!(await sdfLoginPasses(config))) return 1;
-  const { executionRoleIds } = buildSdfProject(config, snapshot, {
-    deployed: true,
-    rolesOnly,
-  });
+  const { executionRoleIds, optionalScripts } = buildSdfProject(
+    config,
+    snapshot,
+    { deployed: true, rolesOnly },
+  );
+  if (!rolesOnly) recordSentScripts(config.sdfDir, optionalScripts);
   const status = await upload(
     config,
     true,
@@ -442,10 +446,11 @@ async function cleanup(args: string[]): Promise<number> {
     );
     return 1;
   }
-  const { executionRoleIds, unsure } = buildSdfProject(config, snapshot, {
-    deployed: false,
-    inAccount: found && new Set(found.executionRoles),
-  });
+  const { executionRoleIds, unsure } = buildSdfProject(
+    config,
+    withScriptsFound(config, snapshot, found),
+    { deployed: false, inAccount: found && new Set(found.executionRoles) },
+  );
   const status = await upload(
     config,
     approved,

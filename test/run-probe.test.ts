@@ -435,7 +435,7 @@ describe("cleanup", () => {
     assert.equal(result.status, 0, result.all);
     assert.match(
       result.stdout,
-      /This empties the scratch area, then turns the runner's, the Suitelet host's and the RESTlet host's deployments off and the execution roles inactive\. Type CLEANUP to continue: /,
+      /This empties the scratch area, then turns the runner's, the Suitelet host's, the RESTlet host's and the User Event host's deployments off and the execution roles inactive\. Type CLEANUP to continue: /,
     );
     const call = calls(p);
     assert.deepEqual(call.args, ["project:deploy"]);
@@ -790,13 +790,13 @@ describe("run", () => {
     assert.deepEqual(p.requests(), []);
   });
 
-  it("refuses a probe that is not a RESTlet or Suitelet", () => {
+  it("refuses a probe of a script type that no host runs", () => {
     const p = project();
     withProbe(p, "@scriptType Client", "client");
     withProbe(p, "", "undeclared");
     p.script(...ok({ result: {}, version: "1" }));
     const client = cli(p, ["run", "client"]).stderr;
-    assert.match(client, /RESTlet and Suitelet probes/);
+    assert.match(client, /RESTlet, Suitelet and User Event probes/);
     assert.doesNotMatch(client, /docs\/verification/);
     assert.match(cli(p, ["run", "undeclared"]).stderr, /undeclared/);
     assert.deepEqual(p.requests(), []);

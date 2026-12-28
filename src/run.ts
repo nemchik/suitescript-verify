@@ -412,7 +412,7 @@ export async function runProbe(
   refuseTags(probe, probe.caseProblems);
   if (!isRunnable(probe)) {
     throw new UsageError(
-      `${probe.slug} needs a ${probe.scriptType || "(undeclared)"} script. The runner only runs RESTlet and Suitelet probes (declare @scriptType Restlet or @scriptType Suitelet); ask the user to run it by hand in a sandbox console.`,
+      `${probe.slug} needs a ${probe.scriptType || "(undeclared)"} script. The runner only runs RESTlet, Suitelet and User Event probes (declare @scriptType Restlet, @scriptType Suitelet or @scriptType UserEvent); ask the user to run it by hand in a sandbox console.`,
     );
   }
   const params = validateParams(probe, args);

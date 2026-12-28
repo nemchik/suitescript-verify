@@ -2,14 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import type { Check } from "./doctor.ts";
-import { cutShown, scriptNames, scrub, scrubIds } from "./netsuite.ts";
+import { hosts, scriptNames } from "./hosts.ts";
+import { cutShown, scrub, scrubIds } from "./netsuite.ts";
 import {
   isRunnable,
-  isSuitelet,
   listProbes,
   type Probe,
   type ProbePermission,
   permissionLevels,
+  probesByHost,
 } from "./probes.ts";
 import { cutEarly } from "./response.ts";
 import { runnerRolePermissions } from "./roles.ts";
@@ -18,8 +19,11 @@ import { buildFingerprint } from "./sdf.ts";
 import { type Creds, requireSandbox } from "./shared.ts";
 import { packageVersion } from "./version.ts";
 
-const name =
-  "The deployed runner passes its self-check (version, build, probes, Suitelet host and role)";
+/** The host the runner calls itself, and so the one its self-check asks: a probe in any other host goes through it. */
+const calledHost = "suitelet";
+const hostName = hosts[calledHost].name;
+
+const name = `The deployed runner passes its self-check (version, build, probes, ${hostName} and role)`;
 
 /** Permission levels from least to most; anything else (an unreadable permission) ranks below NONE. */
 const levels = ["NONE", ...permissionLevels];
@@ -62,7 +66,7 @@ function deployState(config: Config): "on" | "off" | "none" {
     config.sdfDir,
     "src",
     "Objects",
-    `${scriptNames(config.runnerId, "rl").scriptId}.xml`,
+    `${scriptNames(config.runnerId, "runner").scriptId}.xml`,
   );
   if (!existsSync(file)) return "none";
   const text = readFileSync(file, "utf8");
@@ -78,7 +82,7 @@ function redeployReasons(
   build: string,
 ): string[] {
   const slugs = probes.map((probe) => probe.slug);
-  const suitelets = probes.filter(isSuitelet).map((probe) => probe.slug);
+  const hosted = probesByHost(probes)[calledHost].map((probe) => probe.slug);
   const permkeys = wanted.map(({ permkey }) => permkey);
   const reasons: string[] = [];
   if (check.packageVersion !== packageVersion || check.build !== build) {
@@ -99,16 +103,16 @@ function redeployReasons(
   const host = check.host ?? { error: "no answer" };
   if (host.error !== undefined) {
     reasons.push(
-      `the Suitelet host does not answer its self-check (${cutShown(String(host.error))})`,
+      `the ${hostName} does not answer its self-check (${cutShown(String(host.error))})`,
     );
   } else if (
     host.sandbox !== true ||
     host.packageVersion !== packageVersion ||
     host.build !== build ||
-    !same(host.probes, suitelets)
+    !same(host.probes, hosted)
   ) {
     reasons.push(
-      `the Suitelet host is ${built(host.packageVersion, host.build)} with probes ${list(host.probes)}, this project has version ${packageVersion} build ${build} with ${list(suitelets)}`,
+      `the ${hostName} is ${built(host.packageVersion, host.build)} with probes ${list(host.probes)}, this project has version ${packageVersion} build ${build} with ${list(hosted)}`,
     );
   }
   return reasons;

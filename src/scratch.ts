@@ -1,5 +1,6 @@
+import { maxTimeoutSeconds } from "./hosts.ts";
 import { cutShown } from "./netsuite.ts";
-import { maxTimeoutSeconds, type ProbePermission } from "./probes.ts";
+import type { ProbePermission } from "./probes.ts";
 
 /**
  * The scratch area (ADR 0005): a custom record type and a File Cabinet folder

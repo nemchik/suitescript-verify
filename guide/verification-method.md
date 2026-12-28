@@ -52,7 +52,7 @@ Write one page per verification (lowercase, hyphens, for example `util-each.md`)
 - **NetSuite version:** 2026.2
 - **Account type:** sandbox
 - **Date:** YYYY-MM-DD
-- **Method:** browser console | script debugger | deployed <script type> | deployed RESTlet (the runner) | deployed Suitelet (the Suitelet host, called by the runner)
+- **Method:** browser console | script debugger | deployed <script type> | deployed RESTlet (the runner) | deployed RESTlet (the RESTlet host, called by the runner through the Suitelet host) | deployed Suitelet (the Suitelet host, called by the runner)
 - **Probe:** the path to the probe, when there is one
 
 ## Test

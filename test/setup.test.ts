@@ -14,13 +14,12 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { runBin } from "./fixtures/bin.ts";
 import { installCliHint } from "./fixtures/hints.ts";
-import { nodePath } from "./fixtures/node.ts";
 import { answerInfo } from "./fixtures/suitecloud.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
 const root = join(import.meta.dirname, "..");
-const bin = join(root, "dist", "bin", "suitescript-verify.js");
 const fakeNetsuite = `--import=${pathToFileURL(join(import.meta.dirname, "fixtures", "fake-netsuite.mjs")).href}`;
 const packageVersion = (
   JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
@@ -217,9 +216,8 @@ function cli(p: Project, args: string[], env: Record<string, string> = {}) {
     }
   }
   const script = join(p.dir, "fake-netsuite.json");
-  const result = spawnSync(nodePath, [bin, ...args], {
+  const result = runBin(args, {
     cwd: p.dir,
-    encoding: "utf8",
     env: {
       ...base,
       FAKE_NETSUITE_SCRIPT: script,
@@ -228,7 +226,6 @@ function cli(p: Project, args: string[], env: Record<string, string> = {}) {
       ...env,
       NODE_OPTIONS: [fakeNetsuite, env.NODE_OPTIONS].filter(Boolean).join(" "),
     },
-    input: "",
   });
   return {
     all: `${result.stdout}${result.stderr}`,

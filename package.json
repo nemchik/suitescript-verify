@@ -44,6 +44,8 @@
     "skills:update": "skills update --project --yes",
     "pretest": "npm run build",
     "test": "node --test test/*.test.ts",
+    "pretest:local": "npm run build",
+    "test:local": "node --test --import ./test/fixtures/local.ts test/*.test.ts",
     "typecheck": "tsc"
   },
   "devDependencies": {

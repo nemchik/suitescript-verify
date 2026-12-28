@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import {
   chmodSync,
@@ -15,17 +14,10 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { runBin } from "./fixtures/bin.ts";
 import { installCliHint, rerunCliHint } from "./fixtures/hints.ts";
-import { nodePath } from "./fixtures/node.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
 
-const bin = join(
-  import.meta.dirname,
-  "..",
-  "dist",
-  "bin",
-  "suitescript-verify.js",
-);
 /** Preloaded into every run, so a doctor whose settings pass calls a fake NetSuite, never a network. */
 const fakeNetsuite = `--import=${pathToFileURL(join(import.meta.dirname, "fixtures", "fake-netsuite.mjs")).href}`;
 const temps: string[] = [];
@@ -59,17 +51,7 @@ function cli(
       delete env[name];
     }
   }
-  const result = spawnSync(nodePath, [bin, ...args], {
-    cwd,
-    encoding: "utf8",
-    env,
-    input: "",
-  });
-  return {
-    status: result.status,
-    stderr: result.stderr,
-    stdout: result.stdout,
-  };
+  return runBin(args, { cwd, env });
 }
 
 const empty = () => {

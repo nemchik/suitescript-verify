@@ -584,9 +584,12 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
     );
   });
 
-  it("refuses a level its key does not take in step 1, so the role never reaches the account", () => {
+  it("refuses a level its key does not take in the dry run, and in step 1, so the role never reaches the account", () => {
     const p = project();
     probe(p, "one", [restlet, "@permission REPO_ANALYTICS VIEW"]);
+    const dry = cli(p, ["deploy"]);
+    assert.equal(dry.status, 1, dry.all);
+    assert.match(dry.stderr, /Invalid permlevel reference key VIEW/);
     const result = approved(p, "deploy", "VIEW");
     assert.equal(result.status, 1, result.all);
     assert.match(

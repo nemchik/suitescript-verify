@@ -272,7 +272,7 @@ ${readFileSync(installed, "utf8")}`,
     );
     const result = cli(dir, ["deploy"]);
     assert.equal(result.status, 0, result.all);
-    assert.equal(sent(dir).length, 2);
+    assert.equal(sent(dir).length, 1);
   });
 
   it("deploys with the configured account's login, whatever the case of the setting", () => {
@@ -281,11 +281,48 @@ ${readFileSync(installed, "utf8")}`,
       SUITESCRIPT_VERIFY_ACCOUNT: "1234567_sb1",
     });
     assert.equal(result.status, 0, result.all);
-    assert.deepEqual(sent(dir), [
-      "project:deploy --dryrun",
-      "project:deploy --dryrun",
-    ]);
+    assert.deepEqual(sent(dir), ["project:deploy --dryrun"]);
   });
+
+  const login = "account:manageauth";
+  const lists = ["object:list", "file:list", "file:list"];
+  for (const [command, word, dry, real] of [
+    [
+      "deploy",
+      "VIEW",
+      [login, "project:deploy"],
+      [login, login, "project:deploy", login, "project:deploy"],
+    ],
+    [
+      "cleanup",
+      "CLEANUP",
+      [login, ...lists, "project:deploy"],
+      [login, login, ...lists, login, "project:deploy"],
+    ],
+  ] as const) {
+    it(`looks the login up once in a ${command} dry run, and before each step of an approved one`, () => {
+      const dir = project();
+      const started = join(dir, "started.log");
+      const installed = join(
+        dir,
+        "node_modules/@oracle/suitecloud-cli/src/suitecloud.js",
+      );
+      writeFileSync(
+        installed,
+        `require("node:fs").appendFileSync(${JSON.stringify(started)}, process.argv[2] + "\\n");\n${readFileSync(installed, "utf8")}`,
+      );
+      const starts = () => {
+        const text = readFileSync(started, "utf8");
+        rmSync(started);
+        return text.trim().split("\n");
+      };
+      const result = cli(dir, [command]);
+      assert.equal(result.status, 0, result.all);
+      assert.deepEqual(starts(), dry);
+      assert.equal(approved(dir, command, word).status, 0);
+      assert.deepEqual(starts(), real);
+    });
+  }
 });
 
 describe("a login that cannot be checked stops the deploy", () => {

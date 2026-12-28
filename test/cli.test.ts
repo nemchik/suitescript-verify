@@ -13,6 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
+import { worksWithoutPowerShell } from "../src/shared.ts";
 import { bin, runBin, runInProcess } from "./fixtures/bin.ts";
 import { installCliHint } from "./fixtures/hints.ts";
 import { nodePath } from "./fixtures/node.ts";
@@ -45,6 +47,10 @@ function cli(
   delete env.SUITECLOUD_CLI_ACCEPT_LICENSE;
   for (const name of Object.keys(env)) {
     if (name.startsWith("SUITESCRIPT_VERIFY_")) delete env[name];
+    // Windows takes PATH and Path as one variable: the one given replaces it.
+    if ("PATH" in extraEnv || "Path" in extraEnv) {
+      if (/^path$/i.test(name)) delete env[name];
+    }
   }
   Object.assign(env, sandboxEnv, extraEnv);
   // With `node`, always a real process, started by that path.
@@ -204,6 +210,112 @@ describe("deploy", () => {
     assert.deepEqual(call.args, ["project:deploy", "--dryrun"]);
     assert.match(call.cwd.replaceAll("\\", "/"), /verification\/sdf$/);
     assert.equal(call.license, null);
+  });
+
+  describe("the PATH the SuiteCloud CLI starts with", () => {
+    const folder = String.raw`C:\Windows\System32\WindowsPowerShell\v1.0`;
+    const others = [
+      String.raw`C:\Windows\System32`,
+      String.raw`C:\Program Files\PowerShell\7`,
+      String.raw`C:\Program Files\WindowsPowerShell\Scripts`,
+    ];
+    /** Every PATH-like variable the CLI of that version got, in a dry run started with `name` as the variable's name. */
+    const pathsSeen = (version: string, name: string) => {
+      const project = fakeProject();
+      const seen = join(project, "paths.log");
+      writeFileSync(
+        join(project, "node_modules/@oracle/suitecloud-cli/package.json"),
+        JSON.stringify({ version }),
+      );
+      const installed = join(
+        project,
+        "node_modules/@oracle/suitecloud-cli/src/suitecloud.js",
+      );
+      writeFileSync(
+        installed,
+        `require("node:fs").appendFileSync(${JSON.stringify(seen)}, JSON.stringify(Object.entries(process.env).filter(([name]) => /^path$/i.test(name)).map(([, value]) => value)) + "\\n");\n${readFileSync(installed, "utf8")}`,
+      );
+      const result = cli(["deploy"], project, {
+        [name]: [folder, ...others, `${folder}\\`.toUpperCase()].join(";"),
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return readFileSync(seen, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as string[]);
+    };
+    const windows = process.platform === "win32";
+
+    for (const name of ["PATH", "Path"]) {
+      it(`leaves Windows PowerShell's folder out of ${name} on every start, on Windows only`, () => {
+        const starts = pathsSeen("4.1.1", name);
+        assert.equal(starts.length, 2);
+        for (const paths of starts) {
+          assert.equal(paths.length, 1);
+          assert.equal(/v1\.0/i.test(paths[0] ?? ""), !windows);
+          for (const other of others) assert.ok(paths[0]?.includes(other));
+        }
+      });
+    }
+
+    it("is whole for a CLI version whose need for PowerShell nobody has checked", () => {
+      for (const [path] of pathsSeen("4.2.0", "PATH")) {
+        assert.ok(path?.includes(folder));
+      }
+    });
+
+    it("was checked for the CLI version this repository installs", () => {
+      const { version } = JSON.parse(
+        readFileSync(
+          join(
+            import.meta.dirname,
+            "../node_modules/@oracle/suitecloud-cli/package.json",
+          ),
+          "utf8",
+        ),
+      ) as { version: string };
+      assert.ok(
+        worksWithoutPowerShell.includes(version),
+        `Read how SuiteCloud CLI ${version} uses PowerShell, then add it to worksWithoutPowerShell in src/shared.ts.`,
+      );
+    });
+  });
+
+  it("shows each phase with its time on stderr, now and then while it waits, and leaves stdout alone", () => {
+    const project = fakeProject();
+    const installed = join(
+      project,
+      "node_modules/@oracle/suitecloud-cli/src/suitecloud.js",
+    );
+    writeFileSync(
+      installed,
+      `if (process.argv[2] === "project:deploy") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);\n${readFileSync(installed, "utf8")}`,
+    );
+    // Every wait of the package's own runs 100 times faster.
+    const fast = join(project, "fast.mjs");
+    writeFileSync(
+      fast,
+      "const real = setInterval; globalThis.setInterval = (work, ms) => real(work, ms / 100);",
+    );
+    const result = cli(["deploy"], project, {
+      NODE_OPTIONS: `--import=${pathToFileURL(fast).href}`,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    for (const name of [
+      "Generating the SDF project",
+      "Checking the SDF login",
+      "SDF dry run of the whole project",
+    ]) {
+      assert.match(
+        result.stderr,
+        new RegExp(`^${name} \\.\\.\\.$[\\s\\S]*^${name}: \\d+\\.\\d s$`, "m"),
+      );
+      assert.ok(!result.stdout.includes(name));
+    }
+    assert.match(
+      result.stderr,
+      /^SDF dry run of the whole project: still running, \d+ s$/m,
+    );
   });
 
   it("moves the verification folder with --dir", () => {

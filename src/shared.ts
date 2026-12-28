@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { installCliSteps } from "./cli-install.ts";
 import { type Config, resultsDirGuidance, resultsDirKey } from "./config.ts";
-import { isSandboxAccount, names } from "./doctor.ts";
+import { isSandboxAccount, names, suitecloudManifest } from "./doctor.ts";
 import { applyEnvUpdate, planEnvUpdate } from "./envfile.ts";
 
 /** A refusal or mistake to report to the person; the message holds no secret. */
@@ -77,6 +77,70 @@ const nodePath = (() => {
   }
 })();
 
+/**
+ * The SuiteCloud CLI versions read to work without PowerShell: 4.1.1 starts it
+ * only to name Windows in its User-Agent, and names it from the build number
+ * when it cannot. Read a new version's code before adding it: one not listed
+ * gets the whole PATH.
+ */
+export const worksWithoutPowerShell = ["4.1.1"];
+
+/**
+ * The environment without Windows PowerShell's folder on the PATH (under
+ * whatever case that variable has), when the project's SuiteCloud CLI is known
+ * to work so: starting PowerShell took seconds on every start of the CLI.
+ */
+function withoutPowerShell(
+  project: string,
+  env: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  if (
+    process.platform !== "win32" ||
+    !worksWithoutPowerShell.includes(suitecloudManifest(project).version ?? "")
+  ) {
+    return env;
+  }
+  const kept = (path: string) =>
+    path
+      .split(";")
+      .filter((dir) => !/[\\/]WindowsPowerShell[\\/]v1\.0[\\/]*"?$/i.test(dir))
+      .join(";");
+  return Object.fromEntries(
+    Object.entries(env).map(([name, value]) => [
+      name,
+      value && /^path$/i.test(name) ? kept(value) : value,
+    ]),
+  );
+}
+
+/** How often a phase that is still running says so, in milliseconds. */
+const STILL_RUNNING_EVERY = 15_000;
+
+/**
+ * Runs one phase of a command, saying when it starts, now and then that it is
+ * still running, and how long it took. On stderr, so piped stdout stays as it
+ * was. Never wrap a prompt in one.
+ */
+export async function phase<T>(
+  name: string,
+  work: () => Promise<T> | T,
+): Promise<T> {
+  const start = performance.now();
+  const seconds = (digits: number) =>
+    `${((performance.now() - start) / 1000).toFixed(digits)} s`;
+  console.error(`${name} ...`);
+  const timer = setInterval(
+    () => console.error(`${name}: still running, ${seconds(0)}`),
+    STILL_RUNNING_EVERY,
+  );
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+    console.error(`${name}: ${seconds(1)}`);
+  }
+}
+
 /** What the SuiteCloud CLI said, for a hint the CLI can add: the last part of its output is enough. */
 const OUTPUT_KEPT = 64 * 1024;
 
@@ -132,7 +196,8 @@ const canBecomeSummaryLine = (partial: string) => {
  * `keepUnscrubbed` implies `quiet` and also returns that output as `unscrubbed`,
  * account lines intact, for a caller that compares them and prints none of them.
  * The package never sets SUITECLOUD_CLI_ACCEPT_LICENSE (ADR 0001): the child
- * gets the parent's environment plus the passkey, nothing about the license.
+ * gets the parent's environment plus the passkey, nothing about the license,
+ * and no PowerShell where the CLI does without it (`withoutPowerShell`).
  */
 export function suitecloud(
   project: string,
@@ -155,7 +220,7 @@ export function suitecloud(
     let unscrubbed = "";
     const child = spawn(nodePath, [suitecloudEntry(project), ...args], {
       cwd: config.sdfDir,
-      env,
+      env: withoutPowerShell(project, env),
       stdio: ["inherit", "pipe", "pipe"],
     });
     // Output is cleaned a line at a time: a chunk may end mid-line.

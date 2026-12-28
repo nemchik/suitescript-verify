@@ -71,24 +71,28 @@ function installedJavaVersion(): string {
   return match?.[1] ?? "";
 }
 
-/** The SDK jar the installed SuiteCloud CLI downloads, from its package.json; empty when unknown. */
-function sdkFilename(project: string): string {
+/** The installed SuiteCloud CLI's package.json: its version and the SDK jar it downloads; empty when it cannot be read. */
+export function suitecloudManifest(project: string): {
+  sdkFilename?: string;
+  version?: string;
+} {
   try {
-    const manifest = JSON.parse(
-      readFileSync(
-        join(
-          project,
-          "node_modules",
-          "@oracle",
-          "suitecloud-cli",
-          "package.json",
+    return (
+      JSON.parse(
+        readFileSync(
+          join(
+            project,
+            "node_modules",
+            "@oracle",
+            "suitecloud-cli",
+            "package.json",
+          ),
+          "utf8",
         ),
-        "utf8",
-      ),
-    ) as { sdkFilename?: string };
-    return manifest.sdkFilename ?? "";
+      ) ?? {}
+    );
   } catch {
-    return "";
+    return {};
   }
 }
 
@@ -177,7 +181,7 @@ export function runChecks(
   );
 
   const sdkRoot = join(homedir(), sdkFolder);
-  const jarName = sdkFilename(project);
+  const jarName = suitecloudManifest(project).sdkFilename ?? "";
   add(
     "The SuiteCloud SDK jar is downloaded",
     jarName !== "" && existsSync(join(sdkRoot, "cli", jarName)),

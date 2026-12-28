@@ -12,7 +12,14 @@ import {
 } from "./doctor.ts";
 import { guideCommand } from "./guide.ts";
 import { selfCheckStep } from "./selfcheck.ts";
-import { ask, askHidden, flagValue, saveEnv, UsageError } from "./shared.ts";
+import {
+  ask,
+  askHidden,
+  flagValue,
+  phase,
+  saveEnv,
+  UsageError,
+} from "./shared.ts";
 
 /** What `setup` composes from the other commands, which live in the CLI. */
 export interface SetupCommands {
@@ -238,7 +245,10 @@ export async function setup(
   }
 
   // 7. The first deploy is the person's, behind the typed level word.
-  if ((await selfCheckStep(config)).ok) skipped("deploy");
+  const deployed = await phase("Asking the runner for its self-check", () =>
+    selfCheckStep(config),
+  );
+  if (deployed.ok) skipped("deploy");
   else {
     console.log(`${heading("deploy")}:`);
     const { deploy, included, table, word } = await commands.approval(config);

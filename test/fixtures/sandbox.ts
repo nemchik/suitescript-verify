@@ -462,6 +462,15 @@ function serverResponse() {
 }
 
 /**
+ * What ends an execution whose Promise never settles. At 2026.2 a RESTlet then
+ * answered HTTP 400 with this error, and a Suitelet HTTP 200 with an empty body.
+ */
+const neverSettled = Object.assign(
+  new Error("An unexpected SuiteScript error has occurred"),
+  { name: "UNEXPECTED_ERROR" },
+);
+
+/**
  * The page as `requestSuitelet` hands it over: only the first value of each
  * header, in two casings, with the platform's own headers and its session
  * cookie ahead of the probe's, and NetSuite's comments after an HTML page.
@@ -579,6 +588,7 @@ class ScriptServer {
     }
     let sent = serverResponse();
     let code = 200;
+    let empty = false;
     try {
       this.#run(
         target.script,
@@ -595,13 +605,16 @@ class ScriptServer {
             response: sent.response,
           }),
       );
-    } catch {
-      // An error a Suitelet does not catch is an error page that does not name it.
-      code = 500;
+    } catch (error) {
       sent = serverResponse();
-      sent.response.write("<html><body>UNEXPECTED_ERROR</body></html>");
+      if (error !== neverSettled) {
+        // An error a Suitelet does not catch is an error page that does not name it.
+        code = 500;
+        sent.response.write("<html><body>UNEXPECTED_ERROR</body></html>");
+      } else empty = true;
     }
     const reply = received(code, sent);
+    if (empty) reply.body = "";
     this.#log({
       answer: reply,
       deployment: deploymentId,
@@ -697,9 +710,7 @@ class ScriptServer {
       })()`,
       context,
     ) as { done?: true; error?: unknown; value?: unknown };
-    if (!settled.done) {
-      return fail("UNEXPECTED_ERROR", "An unexpected error occurred.");
-    }
+    if (!settled.done) throw neverSettled;
     if ("error" in settled) throw settled.error;
     return settled.value;
   }

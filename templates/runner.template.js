@@ -389,6 +389,12 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
         version: String(runtime.version),
       };
     }
+    // How NetSuite ended a Suitelet whose Promise never settled, at 2026.2.
+    if (marker === undefined && status === 200 && text.trim() === "") {
+      return failWithUsage(
+        "the Suitelet host answered HTTP 200 with an empty body and no X-SSV-Mode header, as it does when a probe's Promise never settles",
+      );
+    }
     if (marker !== "wrapped") {
       return failWithUsage(
         status === 200

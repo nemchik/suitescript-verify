@@ -77,17 +77,19 @@ export function suitecloudManifest(project: string): {
   version?: string;
 } {
   try {
-    return JSON.parse(
-      readFileSync(
-        join(
-          project,
-          "node_modules",
-          "@oracle",
-          "suitecloud-cli",
-          "package.json",
+    return (
+      JSON.parse(
+        readFileSync(
+          join(
+            project,
+            "node_modules",
+            "@oracle",
+            "suitecloud-cli",
+            "package.json",
+          ),
+          "utf8",
         ),
-        "utf8",
-      ),
+      ) ?? {}
     );
   } catch {
     return {};

@@ -29,7 +29,7 @@ A dry run of `deploy` runs only the second SDF deploy, the whole project (#187).
 - Never writing execution roles inactive, so deployments are the only switch and one SDF deploy is enough: rejected, a role that stays active can still be assigned by a person, and an inactive role is what tells a person it is safe to delete.
 - Removing the scratch record type and keeping only the scratch folder: rejected, writing probes would lose the one record type only they can write and that the hosts sweep, and the second SDF deploy costs the person nothing, since it runs behind the same command and approval.
 - Giving the runner's role "Custom Record Types" so `doctor` can find record types that need no permission: rejected, every probe that declares nothing runs under the runner's role, so they would all get that read.
-- Dry-running both SDF deploys, as 3.0 did: rejected in #187, the first took about 24 of a dry run's 88 seconds in one measured run and checked almost nothing the second does not.
+- Dry-running both SDF deploys, as 3.0 did: rejected in #187, the first took about 24 of a dry run's 88 seconds (added up from parts timed once each) and checked almost nothing the second does not.
 
 ## Consequences
 

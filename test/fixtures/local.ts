@@ -27,9 +27,13 @@ afterEach(() => {
     .filter((name) => name === "Timeout" || name === "Immediate").length;
   const newTimers = Math.max(0, timers - known);
   known = timers;
+  // The names only: the values can be the credentials of the person running the tests.
+  const changedEnv = [
+    ...new Set([...Object.keys(before.env), ...Object.keys(left.env)]),
+  ].filter((name) => left.env[name] !== before.env[name]);
   assert.deepEqual(
-    { ...left, newTimers },
-    { ...before, newTimers: 0 },
+    { changedEnv, cwd: left.cwd, newTimers },
+    { changedEnv: [], cwd: before.cwd, newTimers: 0 },
     "the test left the process changed",
   );
 });

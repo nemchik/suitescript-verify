@@ -57,6 +57,8 @@ export interface Account {
   records: Record<string, { internalId: number; roles: Record<string, Level> }>;
   /** Makes every `record.delete` and `file.delete` fail, as for an item in use. */
   refusesDeletes: boolean;
+  /** Makes every save over a file that is there fail. */
+  refusesOverwrites: boolean;
   roles: Record<string, { active: boolean; held: Record<string, Level> }>;
   scripts: Record<string, Script>;
   /** The role the runner's certificate is mapped to, by hand. */
@@ -98,6 +100,7 @@ const freshAccount = (): Account => ({
   loadsLate: false,
   records: {},
   refusesDeletes: false,
+  refusesOverwrites: false,
   roles: {
     customrole_suitescript_verify: {
       active: true,
@@ -866,6 +869,9 @@ class ScriptServer {
                 item.folder === folder &&
                 item.name === name,
             );
+            if (known && account.refusesOverwrites) {
+              fail("FILE_IN_USE", "in use");
+            }
             if (known && contents !== undefined) {
               known.contents = contents;
               return Number(known.id);
@@ -956,6 +962,25 @@ class ScriptServer {
           const loaded = recordOf(type, item);
           fire("beforeLoad", "edit", loaded);
           return loaded;
+        },
+        /** Its events are left out: no probe here needs them. */
+        submitFields: ({
+          id,
+          type,
+          values,
+        }: {
+          id: number | string;
+          type: string;
+          values: { name: string };
+        }) => {
+          spend(2);
+          need(type, "EDIT");
+          const item =
+            account.items.find(
+              (one) => one.kind === type && one.id === String(id),
+            ) ?? fail("RCRD_DSNT_EXIST", "That record does not exist.");
+          item.name = values.name;
+          return Number(id);
         },
       },
       "N/runtime": {

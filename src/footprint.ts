@@ -212,19 +212,18 @@ function footprintOf(
 }
 
 /**
- * The snapshot for a cleanup, naming each optional script that `cleanup` must
- * switch off: one the listing found, whichever checkout deployed it, or that a
- * deploy from here sent. With no scratch record type in the account there can
+ * The optional scripts that `cleanup` must switch `off`: one the listing found,
+ * whichever checkout deployed it, or that a deploy from here sent. With no scratch record type in the account there can
  * be no deployment on it, and a project that names one would fail and leave the
  * runner on. When the objects could not be listed, a probe that needs the script
  * counts, and `unknown` holds what is left: each script that may be on, but that
  * cleanup does not switch off.
  */
-export function withScriptsFound(
+export function scriptsToSwitchOff(
   config: Config,
   snapshot: DeploySnapshot,
   ids: Set<string> | undefined,
-): { snapshot: DeploySnapshot; unknown: string[] } {
+): { off: Set<string>; unknown: string[] } {
   const hosted = probesByHost(snapshot.probes);
   const optional = optionalScripts(config.runnerId);
   const off = optional.filter(({ id, key }) => {
@@ -234,7 +233,7 @@ export function withScriptsFound(
       : sent || hosted[key].length > 0;
   });
   return {
-    snapshot: { ...snapshot, sentScripts: new Set(off.map(({ id }) => id)) },
+    off: new Set(off.map(({ id }) => id)),
     unknown: ids
       ? []
       : optional

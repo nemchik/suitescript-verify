@@ -26,7 +26,7 @@ import {
   formatFootprint,
   isExecutionRoleId,
   readFootprint,
-  withScriptsFound,
+  scriptsToSwitchOff,
 } from "./footprint.ts";
 import { guide, guideSection, guideUsage } from "./guide.ts";
 import { hostKeys, hosts } from "./hosts.ts";
@@ -455,13 +455,17 @@ async function cleanup(args: string[]): Promise<number> {
     );
     return 1;
   }
-  const { snapshot: whole, unknown } = withScriptsFound(config, snapshot, ids);
+  const { off, unknown } = scriptsToSwitchOff(config, snapshot, ids);
   const listed =
     ids && [...ids].filter((id) => isExecutionRoleId(config, id)).sort();
   const { executionRoleIds, optionalScripts, unsure } = buildSdfProject(
     config,
-    whole,
-    { deployed: false, inAccount: listed && new Set(listed) },
+    snapshot,
+    {
+      deployed: false,
+      inAccount: listed && new Set(listed),
+      off,
+    },
   );
   if (approved) recordSentScripts(config.sdfDir, optionalScripts);
   const status = await upload(

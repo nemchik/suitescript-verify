@@ -22,8 +22,9 @@
  * User Event host finds that run from the record's name with `scratch.join`.
  * Both files and the record carry the run's prefix, so `cleanup` deletes them.
  * The request carries a random mark that the answer must repeat. The User Event
- * host deletes the request (`claim`) before it loads the probe, which could read
- * and write both files.
+ * host replaces the request with the record's id (`claim`) before it loads the
+ * probe, which could read and write both files. With no answer, that id is how
+ * the slot finds a record that the probe renamed.
  *
  * The run id is the time in milliseconds in base 36 (8 characters) followed
  * by 8 random hex digits, so the age of an item can be read from its name.
@@ -148,7 +149,7 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
 
   /**
    * The run a scratch record was saved for, by the record's name, as the User
-   * Event host needs it: the `request`, `claim` to delete it, where to leave
+   * Event host needs it: the `request`, `claim` to take it, where to leave
    * the `answer`, and the area for the probe. Undefined for a record that no run saved for this; it
    * throws when that run's request is not there. The slot that opened the area
    * sweeps and cleans it up, so here both do nothing.
@@ -163,8 +164,8 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
       answer: (value) => {
         saveRunFile(folderId, prefix, "answer", { ...value, mark });
       },
-      claim: () => {
-        file.delete({ id: asked.id });
+      claim: (recordId) => {
+        saveRunFile(folderId, prefix, "request", { recordId });
       },
       cleanup: () => undefined,
       context: Object.freeze({ folderId, prefix, recordType: RECORD_TYPE }),
@@ -215,14 +216,19 @@ define(["N/file", "N/record", "N/search"], (file, record, search) => {
     return {
       /** What the User Event host answered, or undefined when it left nothing that can be read, or the file there is not its own. */
       answer() {
-        try {
-          const answer = JSON.parse(runFile(prefix, "answer").getContents());
-          if (answer.mark !== mark) return undefined;
-          if (answer.recordId) saved.push(String(answer.recordId));
-          return answer;
-        } catch (_) {
-          return undefined;
-        }
+        const left = (name) => {
+          try {
+            const held = JSON.parse(runFile(prefix, name).getContents());
+            if (held.recordId) saved.push(String(held.recordId));
+            return held;
+          } catch (_) {
+            return undefined;
+          }
+        };
+        const answer = left("answer");
+        if (answer?.mark === mark) return answer;
+        left("request");
+        return undefined;
       },
       /** Deletes the run's items, then returns what it did. Never throws; a second call returns the first call's report. */
       cleanup() {

@@ -47,7 +47,7 @@ Run it like any other: `suitescript-verify run <probe>`.
 
 The slot deletes the record, by its name and by its id, and the files of the run, whether or not the save failed.
 
-**`run` fails when the User Event host left no answer,** for example because the probe used up the script's units. The answer comes back through a file in the scratch folder, where the probe can write too. So the host deletes the request, which holds a random mark, before it loads the probe, and the slot takes only an answer that repeats the mark: a file that the probe wrote itself is not taken for its result. This guards against mistakes, not against a probe that replaces a built-in function the host uses to write its answer.
+**`run` fails when the User Event host left no answer,** for example because the probe used up the script's units. The answer comes back through a file in the scratch folder, where the probe can write too. So before it loads the probe, the host saves the record's id over the request, which held a random mark, and the slot takes only an answer that repeats the mark: a file that the probe wrote itself is not taken for its result. This guards against mistakes, not against a probe that replaces a built-in function the host uses to write its answer.
 
 ## What a result does not show
 

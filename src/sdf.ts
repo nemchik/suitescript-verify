@@ -956,8 +956,8 @@ function writeFileCabinet(
  * folders `deploy.xml` names, are deleted first, so nothing left or put there by
  * anyone else is deployed. RESTlet probes go in the runner and Suitelet probes in the
  * Suitelet host beside it, which is generated even with no Suitelet probes. An
- * optional host is written for its probes, or switched off when the snapshot says
- * that it may be in the account. With
+ * optional host is written for its probes, or switched off when it may be in the
+ * account. With
  * `deployed: false` the runner's and every slot's deployment are switched off
  * (cleanup). The runner's role is written too, the same in deploy and cleanup
  * (cleanup leaves it alone). Each current execution role is written active, or inactive by cleanup. An
@@ -970,11 +970,14 @@ export function buildSdfProject(
   {
     deployed,
     inAccount,
+    off = snapshot.sentScripts,
     rolesOnly = false,
   }: {
     deployed: boolean;
-    /** The execution roles that are in the account, for cleanup; undefined when it could not be listed. */
+    /** The ids that are in the account, for cleanup; undefined when it could not be listed. */
     inAccount?: Set<string>;
+    /** The optional scripts to write switched off when no probe needs them. Cleanup may know of more than were sent from here. */
+    off?: Set<string>;
     rolesOnly?: boolean;
   },
 ): {
@@ -1032,8 +1035,7 @@ export function buildSdfProject(
   const optional = optionalScripts(runnerId);
   // An optional host is written, and on, for its probes. Otherwise only one that may be in the account is, to switch it off.
   const left = optional.filter(
-    ({ id, key }) =>
-      !(deployed && hosted[key].length > 0) && !snapshot.sentScripts.has(id),
+    ({ id, key }) => !(deployed && hosted[key].length > 0) && !off.has(id),
   );
   const keys = hostKeys.filter((key) => !left.some((one) => one.key === key));
   const facts = {

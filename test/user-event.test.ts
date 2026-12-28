@@ -5,6 +5,7 @@ import { beforeEach, describe, it } from "node:test";
 import { permissionKeys } from "../src/permissions.ts";
 import {
   approved,
+  calls,
   cli,
   type Project,
   probeSource,
@@ -88,6 +89,22 @@ describe("a User Event probe runs on the scratch record", () => {
     "renames",
     eventTags("beforeSubmit"),
     `context.event.newRecord.setValue({ fieldId: "name", value: "other" });`,
+  );
+  // Each renames the saved record, and then the host cannot leave its answer.
+  const renamesSaved = `record.submitFields({ id: context.event.newRecord.id, type: context.scratch.recordType, values: { name: "other" } });`;
+  probe(
+    p,
+    "renames-drains",
+    eventTags("afterSubmit"),
+    `${renamesSaved} for (;;) query.runSuiteQL({ query: "SELECT 1 FROM DUAL" });`,
+    ["N/record", "N/query"],
+  );
+  probe(
+    p,
+    "renames-bigint",
+    eventTags("afterSubmit"),
+    `${renamesSaved} return 1n;`,
+    ["N/record"],
   );
   probe(p, "waits", eventTags("afterSubmit"), "return Promise.resolve(1);");
   probe(
@@ -249,9 +266,9 @@ describe("a User Event probe runs on the scratch record", () => {
     assert.deepEqual(ran(["aftersubmit", "--param", "id=7"]), expected);
     assert.deepEqual(lastAnswer(p), {
       ...expected,
-      // The answer and the record: the event script deleted the request.
+      // The request, the answer and the record.
       scratch: {
-        cleanup: { files: 1, records: 1 },
+        cleanup: { files: 2, records: 1 },
         sweep: { files: 0, records: 0 },
       },
     });
@@ -271,9 +288,9 @@ describe("a User Event probe runs on the scratch record", () => {
         returned: thrown,
         ...steps,
       });
-      // The answer and the probe's own file.
+      // The request, the answer and the probe's own file.
       assert.deepEqual(Object(lastAnswer(p)).scratch.cleanup, {
-        files: 2,
+        files: 3,
         records,
       });
       assert.deepEqual(p.scratch(), ["readme.txt"]);
@@ -283,6 +300,11 @@ describe("a User Event probe runs on the scratch record", () => {
   it("deletes the record a probe renamed", () => {
     assert.equal(ran(["renames"]).result.save, "saved");
     assert.deepEqual(p.scratch(), ["readme.txt"]);
+    // `failed` checks that nothing is left.
+    for (const slug of ["renames-drains", "renames-bigint"]) {
+      assert.match(failed(slug), /the User Event host gave no answer/);
+      assert.equal(Object(lastAnswer(p)).scratch.cleanup.records, 1, slug);
+    }
   });
 
   it("awaits a Promise, and a rejection makes the save fail", () => {
@@ -318,18 +340,18 @@ describe("a User Event probe runs on the scratch record", () => {
     const said = failed("forges");
     assert.match(said, /the User Event host gave no answer/);
     assert.doesNotMatch(said, /forged/);
-    // The request holds what marks an answer as the host's: it is gone before the probe loads.
-    assert.equal(ran(["peeks"]).result.returned, "RCRD_DSNT_EXIST");
+    // The request held what marks an answer as the host's: only the record's id is left when the probe loads.
+    assert.equal(ran(["peeks"]).result.returned, '{"recordId":null}');
   });
 
-  it("runs no probe whose request it cannot delete", () => {
+  it("runs no probe whose request it cannot take", () => {
     p.change((account) => {
-      account.refusesDeletes = true;
+      account.refusesOverwrites = true;
     });
-    const said = cli(p, ["run", "traces"]);
-    assert.equal(said.status, 1, said.all);
-    assert.match(said.stderr, /its request could not be deleted: RCRD_IN_USE/);
-    assert.equal(p.scratch().includes("trace"), false);
+    assert.match(
+      failed("traces"),
+      /its request could not be taken: FILE_IN_USE/,
+    );
   });
 
   it("loads only the probe that runs, so one that cannot load fails alone", () => {
@@ -584,16 +606,26 @@ describe("the User Event deployment", () => {
     dropEvent(p);
     rmSync(join(p.dir, "verification/sdf/src"), { recursive: true });
     rmSync(join(p.dir, "verification/sdf/applied-roles.json"));
+    // A dry run of cleanup sends nothing, so it is no word of the script, whether or not it starts the record.
+    const dryCleanup = () => {
+      const dry = cli(p, ["cleanup"]);
+      assert.equal(dry.status, 0, dry.all);
+      assert.match(eventObject(p), /<isdeployed>F</);
+      const record = join(p.dir, "verification/sdf/applied-roles.json");
+      assert.doesNotMatch(readFileSync(record, "utf8"), /_ue/);
+    };
+    dryCleanup();
     assert.equal(approved(p, "deploy", "VIEW").status, 0);
     assert.equal(isOn(p), true);
     const listings = () =>
       readFileSync(join(p.dir, "lists.log"), "utf8").trim().split("\n").length;
-    const before = listings();
+    dryCleanup();
+    const listed = listings();
     const told = cli(p, ["doctor"]).stdout;
     assert.match(told, warns);
     assert.match(told, /cleanup --approved/);
     // One listing, as before this check.
-    assert.equal(listings() - before, 1);
+    assert.equal(listings() - listed, 1);
     assert.equal(approved(p, "cleanup", "CLEANUP").status, 0);
     assert.equal(isOn(p), false);
     assert.equal(approved(p, "deploy", "VIEW").status, 0);
@@ -689,6 +721,11 @@ describe("cleanup switches everything off whatever the tags say", () => {
     assert.equal(cli(p, ["deploy"]).status, 1);
     const result = approved(p, "cleanup", "CLEANUP");
     assert.equal(result.status, 0, result.all);
+    // What deploy refuses is neither uploaded nor listed in the runner.
+    const { files, runner } = calls(p);
+    assert.ok(files.some((name) => name.endsWith("restlet.js")));
+    assert.ok(!files.some((name) => /changed|set\d/.test(name)), `${files}`);
+    assert.doesNotMatch(runner.join(""), /"changed"|"set\d/);
     for (const { deployments } of Object.values(p.account().scripts)) {
       for (const [id, { deployed: on }] of Object.entries(deployments)) {
         assert.equal(on, false, id);

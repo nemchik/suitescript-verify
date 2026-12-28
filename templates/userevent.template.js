@@ -13,8 +13,8 @@
  * is loaded.
  *
  * The request holds a mark that the slot looks for in the answer. This script
- * deletes the request before it loads the probe, so a probe cannot read the
- * mark, and an answer file that it writes itself is not taken for its result.
+ * replaces the request with the record's id before it loads the probe, so a
+ * probe cannot read the mark, and an answer file that it writes itself is not taken for its result.
  *
  * Only the probe that runs is loaded, with `require`, so one that cannot load
  * fails alone. Its callback has to come before `require` returns, as it did in a
@@ -96,10 +96,10 @@ define(["N/runtime", "require", "./scratch", "./hostshared"], (
     const answer = (body) =>
       area.answer({ ...body, recordId: context.newRecord.id });
     try {
-      area.claim();
+      area.claim(context.newRecord.id);
     } catch (e) {
       return answer({
-        error: `its request could not be deleted: ${e?.name}: ${e?.message}`,
+        error: `its request could not be taken: ${e?.name}: ${e?.message}`,
       });
     }
     let unloaded;

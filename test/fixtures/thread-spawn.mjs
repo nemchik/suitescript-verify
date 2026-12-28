@@ -10,7 +10,7 @@
 // descriptors 1 and 2 are the whole process's, so nothing captures them.
 import child_process from "node:child_process";
 import { EventEmitter } from "node:events";
-import fs, { existsSync } from "node:fs";
+import fs, { existsSync, realpathSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { delimiter, dirname, join } from "node:path";
 import { parentPort } from "node:worker_threads";
@@ -41,6 +41,9 @@ report(child_process.ChildProcess.prototype, "spawn", inherits);
 
 const { spawn, spawnSync } = child_process;
 
+/** What the command starts the SuiteCloud CLI with (`src/shared.ts`). */
+const nodePath = realpathSync(process.execPath);
+
 const inRepository = (folder) =>
   existsSync(join(folder, ".git")) ||
   (dirname(folder) !== folder && inRepository(dirname(folder)));
@@ -65,7 +68,7 @@ child_process.spawnSync = (command, args, options) =>
 
 child_process.spawn = (command, args, options) => {
   if (
-    command !== process.execPath ||
+    command !== nodePath ||
     !args[0]?.endsWith("suitecloud.js") ||
     String(options.stdio) !== "inherit,pipe,pipe" ||
     !existsSync(options.cwd)

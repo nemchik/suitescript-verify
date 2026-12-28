@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { bin, maxBuffer, runBin, runInProcess } from "./fixtures/bin.ts";
-import { tempFolder, write } from "./fixtures/project.ts";
+import { nodePath } from "./fixtures/node.ts";
+import { project, tempFolder, write } from "./fixtures/project.ts";
 import { runInThread } from "./fixtures/threads.ts";
 
 /**
@@ -18,6 +19,9 @@ const program = (text: string, dir = tempFolder()) => {
   write(dir, "program.mjs", text);
   return { entry: join(dir, "program.mjs"), options: { cwd: dir, env: {} } };
 };
+
+/** What the command starts the SuiteCloud CLI with, as a program's source. */
+const node = JSON.stringify(nodePath);
 
 /** Runs the program both ways, checks that they agree, and gives the answer. */
 const both = (text: string, dir?: string, env: NodeJS.ProcessEnv = {}) => {
@@ -126,7 +130,7 @@ describe("a run in a thread", () => {
     const { stdout } = both(
       `import { spawn } from "node:child_process";
       for (const given of ["1", "2"]) {
-        const child = spawn(process.execPath, [process.cwd() + "/suitecloud.js", "deploy"], {
+        const child = spawn(${node}, [process.cwd() + "/suitecloud.js", "deploy"], {
           cwd: "sdf", env: { ...process.env, GIVEN: given }, stdio: ["inherit", "pipe", "pipe"],
         });
         const said = { stderr: "", stdout: "" };
@@ -151,9 +155,27 @@ describe("a run in a thread", () => {
     );
   });
 
+  it("runs the SuiteCloud CLI of a real deploy in threads", () => {
+    const p = project();
+    const entry = join(
+      p.dir,
+      "node_modules/@oracle/suitecloud-cli/src/suitecloud.js",
+    );
+    const log = join(p.dir, "threads.log");
+    writeFileSync(
+      entry,
+      `require("node:fs").appendFileSync(${JSON.stringify(log)}, require("node:worker_threads").isMainThread + "\\n");\n${readFileSync(entry, "utf8")}`,
+    );
+    const env = { ...process.env, ...p.env };
+    const result = runInThread(bin, ["deploy"], { cwd: p.dir, env });
+    assert.equal(result.status, 0, result.stderr);
+    // A process gives the same answers, only slower, so nothing else would tell.
+    assert.match(readFileSync(log, "utf8"), /^(false\n)+$/);
+  });
+
   it("fails as a process does when the SuiteCloud CLI cannot start, and the next run is not affected", () => {
     const text = `import { spawn } from "node:child_process";
-      const child = spawn(process.execPath, [process.cwd() + "/suitecloud.js"], { cwd: "missing", stdio: ["inherit", "pipe", "pipe"] });
+      const child = spawn(${node}, [process.cwd() + "/suitecloud.js"], { cwd: "missing", stdio: ["inherit", "pipe", "pipe"] });
       child.on("error", (error) => console.log(error.code));`;
     assert.equal(both(text).stdout, "ENOENT\n");
     assert.equal(both('console.log("next");').stdout, "next\n");
@@ -174,7 +196,7 @@ describe("a run in a thread", () => {
     write(dir, "suitecloud.js", "setTimeout(() => {}, 300);");
     const { entry, options } = program(
       `import { spawn } from "node:child_process";
-      spawn(process.execPath, [process.cwd() + "/suitecloud.js"], { cwd: process.cwd(), env: {}, stdio: ["inherit", "pipe", "pipe"] });
+      spawn(${node}, [process.cwd() + "/suitecloud.js"], { cwd: process.cwd(), env: {}, stdio: ["inherit", "pipe", "pipe"] });
       setTimeout(() => process.exit(7), 50);`,
       dir,
     );
@@ -210,7 +232,7 @@ describe("a run in a thread", () => {
     ] as const) {
       const { entry, options } = program(
         `import { spawn } from "node:child_process";
-        const child = spawn(process.execPath, [process.cwd() + "/suitecloud.js"], {
+        const child = spawn(${node}, [process.cwd() + "/suitecloud.js"], {
           cwd: process.cwd(), env: { NODE_OPTIONS: ${JSON.stringify(nodeOptions)} }, stdio: ["inherit", "pipe", "pipe"],
         });
         await new Promise((done) => child.on("close", done));`,

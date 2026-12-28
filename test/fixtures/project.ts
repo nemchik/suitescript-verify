@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import {
   existsSync,
@@ -57,6 +58,8 @@ export interface Answer {
   body: unknown;
   /** How long the fake takes to answer, in milliseconds. */
   delayMs?: number;
+  /** Sends the runner's answer to a probe as it is typed, without the probe hash a deployed runner adds. */
+  exact?: true;
   status: number;
 }
 
@@ -79,6 +82,13 @@ export interface Project {
     suiteql?: { answer: Answer; contains: string }[],
   ) => void;
 }
+
+/** The request for a probe, or the runner's answer to it, without its hash, which deployed-copy.test.ts checks; fails when there is none. */
+export const withoutHash = <T extends object>(whole: T): T => {
+  const { probeHash, ...answer } = whole as T & { probeHash?: unknown };
+  assert.match(String(probeHash), /^[0-9a-f]{12}$/);
+  return answer as T;
+};
 
 /** Writes a file, making its folders. */
 export const write = (dir: string, file: string, text: string) => {

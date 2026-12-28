@@ -28,6 +28,11 @@
  * search module. Of the modules it loads only `N/https` can write, and it uses
  * that only to call the Suitelet host.
  *
+ * Every answer to a probe carries `probeHash`, the hash the deploy baked in of
+ * that probe's file, whichever script ran it, so the CLI can tell whether the
+ * deployed copy is the file it has. A body may hold the CLI's own hash as
+ * `probeHash`: the runner then runs no copy but that one.
+ *
  * It refuses to run unless the account is a sandbox. A body with `selfCheck`
  * (never a probe name) asks for the self-check instead, which only reads. A
  * body with `emptyScratch` (also never a probe name) is cleanup's reserved
@@ -42,7 +47,8 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
   https /*PROBE_NAMES*/,
   shared,
 ) => {
-  const { checkParams, levelsFor, reading, runProbe, usageEntry } = shared;
+  const { checkParams, isThenable, levelsFor, reading, runProbe, usageEntry } =
+    shared;
 
   /** Each probe the runner runs itself: its module and its parameters. A probe that writes or declares a permission is never here: it goes through its slot. */
   const probes = new Map([
@@ -69,6 +75,10 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
       },
     ]),
   );
+  /** The hash of each probe's file, by name. */
+  const hashes = {
+    /*PROBE_HASHES*/
+  };
   /** The host: its script, and the slot that answers the self-check (the one that runs as no permissions). Each probe has its own slot. */
   const host = {
     deploymentId: "%%SUITELET_DEPLOY_ID%%",
@@ -514,51 +524,67 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
     };
   };
 
+  /** Runs the named probe here or through its slot, unless the request `expected` another copy, and answers without its hash. */
+  const answerFor = (name, sent, expected) => {
+    if (runtime.envType !== runtime.EnvType.SANDBOX) {
+      return { error: "refused: the runner only runs in a sandbox" };
+    }
+    const entry = probes.get(name);
+    const suitelet = suitelets.get(name);
+    if (!entry && !suitelet) {
+      return {
+        error: "unknown probe",
+        known: [...probes.keys(), ...suitelets.keys()],
+      };
+    }
+    // An older CLI sends no hash. Anything else but this copy's hash, whatever its type, runs nothing.
+    if (expected !== undefined && expected !== hashes[name]) {
+      return {
+        error:
+          "refused: the deployed copy of this probe is not the one the request asked for",
+      };
+    }
+    if (!entry) {
+      const checked = checkParams(sent, suitelet.params);
+      if (checked.error) return { error: checked.error };
+      return viaSuitelet(
+        name,
+        checked.params,
+        suitelet.slot,
+        suitelet.restlet,
+        suitelet.allowed,
+        suitelet.setKeys,
+      );
+    }
+    // The backstop: a name that is also listed as running behind a slot
+    // is a probe that writes or declares a permission, so it never runs here.
+    if (suitelet) {
+      return {
+        error:
+          "refused: a probe that writes or declares a permission runs only through its execution role's slot, never directly in the runner",
+      };
+    }
+    return runProbe(name, entry, sent, {
+      // The runner reports each script's units under its name.
+      answer: (answer) =>
+        answer.usage ? { ...answer, usage: { RESTlet: answer.usage } } : answer,
+      noRole: true,
+      scriptType: "RESTlet",
+    });
+  };
+
   return {
     post(body) {
       if (body && body.selfCheck !== undefined) return selfCheck();
       if (body && body.emptyScratch !== undefined) return emptyScratch();
-      if (runtime.envType !== runtime.EnvType.SANDBOX) {
-        return { error: "refused: the runner only runs in a sandbox" };
-      }
       const name = body && typeof body.probe === "string" ? body.probe : "";
-      const entry = probes.get(name);
-      const suitelet = suitelets.get(name);
-      if (!entry && !suitelet) {
-        return {
-          error: "unknown probe",
-          known: [...probes.keys(), ...suitelets.keys()],
-        };
-      }
-      if (!entry) {
-        const checked = checkParams(body.params, suitelet.params);
-        if (checked.error) return { error: checked.error };
-        return viaSuitelet(
-          name,
-          checked.params,
-          suitelet.slot,
-          suitelet.restlet,
-          suitelet.allowed,
-          suitelet.setKeys,
-        );
-      }
-      // The backstop: a name that is also listed as running behind a slot
-      // is a probe that writes or declares a permission, so it never runs here.
-      if (suitelet) {
-        return {
-          error:
-            "refused: a probe that writes or declares a permission runs only through its execution role's slot, never directly in the runner",
-        };
-      }
-      return runProbe(name, entry, body.params, {
-        // The runner reports each script's units under its name.
-        answer: (answer) =>
-          answer.usage
-            ? { ...answer, usage: { RESTlet: answer.usage } }
-            : answer,
-        noRole: true,
-        scriptType: "RESTlet",
-      });
+      // Read before the probe runs and written over the answer last, so nothing the probe returns or changes replaces it.
+      const probeHash = hashes[name];
+      const answered = answerFor(name, body?.params, body?.probeHash);
+      const withHash = (answer) => ({ ...answer, probeHash });
+      // Awaited, not `then`: the probe may have replaced that.
+      const later = async () => withHash(await answered);
+      return isThenable(answered) ? later() : withHash(answered);
     },
   };
 });

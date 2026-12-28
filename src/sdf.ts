@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -23,6 +22,7 @@ import {
   scriptNames,
 } from "./hosts.ts";
 import {
+  fingerprint,
   isRestletHosted,
   isRunnable,
   isWriting,
@@ -30,6 +30,7 @@ import {
   needsSlot,
   type Probe,
   type ProbePermission,
+  probeHash,
   probesByHost,
   read,
   tagProblems,
@@ -286,11 +287,11 @@ const hostTableValues = (runnerId: string) => (probe: Probe) => {
 const BUILD = "%%BUILD%%";
 
 /**
- * The generated scripts and their build fingerprint: the first 12 hex digits
- * of a sha256 of every one of them (with the placeholder still in place) and
- * every probe's source. The package version stays the same
- * between builds, so the fingerprint is what tells the self-check that the
- * templates or the probes changed since the deploy.
+ * The generated scripts and their build fingerprint: the fingerprint of every
+ * one of them (with the placeholder still in place). The runner's text holds
+ * the hash of every probe, so it covers those too. The package version stays
+ * the same between builds, so the fingerprint is what tells the self-check
+ * that the templates or the probes changed since the deploy.
  */
 function generateScripts(
   probes: Probe[],
@@ -335,7 +336,13 @@ function generateScripts(
       "%%PERMISSIONS%%",
       runnerRolePermissions.map(({ permkey }) => permkey).join(","),
     )
-    .replace("%%PROBES%%", slugList(probes));
+    .replace("%%PROBES%%", slugList(probes))
+    .replace(
+      "/*PROBE_HASHES*/",
+      probes
+        .map((probe) => `${q(probe.slug)}: ${q(probeHash(probe))},`)
+        .join(" "),
+    );
   const scratch = template("scratch.template.js")
     .replace("%%MAX_AGE_SECONDS%%", String(scratchMaxAgeSeconds))
     .replace("%%SCRATCH_RECORD%%", scratchRecordId(runnerId))
@@ -364,13 +371,9 @@ function generateScripts(
     runner,
     suitelet: hostScript,
   };
-  const hash = createHash("sha256");
-  for (const key of hostKeys) hash.update(scripts[key]);
-  hash.update(scratch).update(shared);
-  for (const { slug, source } of probes) {
-    hash.update(`\0${slug}\0${source}`);
-  }
-  const build = hash.digest("hex").slice(0, 12);
+  const build = fingerprint(
+    [...hostKeys.map((key) => scripts[key]), scratch, shared].join("\0"),
+  );
   return {
     build,
     scratch,

@@ -131,9 +131,6 @@ export const cutResponse = (response: OwnResponse): OwnResponse =>
       }
     : response;
 
-const cutBeforeCheck =
-  "an older runner cut a text before it could be checked for identifiers. Redeploy the runner, then run this again";
-
 const cutLength =
   "a text in the answer may have been cut before it could be checked for identifiers: it is exactly as long as what a runner from 3.0.1 or earlier kept. If the runner was deployed by 3.0.1 or earlier, redeploy it, then run this again. Otherwise the text only happens to have that length";
 
@@ -142,18 +139,16 @@ const oldFailure =
   /^the Suitelet host(?: refused| has no self-check|'s answer was not JSON| answered HTTP [^:]*): [\s\S]{500}$/;
 
 /**
- * What to say when the runner's answer holds a text that a runner up to 3.0.1
- * cut, or may have: what the cut removed can no longer be checked, so the
- * answer is not shown. The runner cuts nothing since. Only a cut body is marked
- * as one; any other text is known by its exact length, which a whole one can
- * have too. Undefined when there is none.
+ * What to say when the runner's answer to the self-check or to cleanup holds a
+ * failure that a runner up to 3.0.1 may have cut: what the cut removed can no
+ * longer be checked, so it is not shown. The runner cuts nothing since. A cut
+ * failure is known only by its exact length, which a whole one can have too.
+ * Undefined when there is none. An answer to a probe needs no such check: one
+ * from a runner that old has no probe hash, so `run` refuses it.
  */
 export function cutEarly(text: string): string | undefined {
   let answer: {
     error?: unknown;
-    permissions?: Record<string, unknown>;
-    response?: { truncated?: unknown };
-    scratch?: { cleanup?: { error?: unknown }; sweep?: { error?: unknown } };
     selfCheck?: { host?: { error?: unknown } };
   } | null;
   try {
@@ -161,18 +156,10 @@ export function cutEarly(text: string): string | undefined {
   } catch {
     return undefined;
   }
-  if (answer?.response?.truncated === true) return cutBeforeCheck;
-  const hasLength = (value: unknown, length: number) =>
-    typeof value === "string" && value.length === length;
-  const suspect =
-    oldFailure.test(String(answer?.error)) ||
-    oldFailure.test(String(answer?.selfCheck?.host?.error)) ||
-    hasLength(answer?.scratch?.cleanup?.error, 500) ||
-    hasLength(answer?.scratch?.sweep?.error, 500) ||
-    Object.values(answer?.permissions ?? {}).some((level) =>
-      hasLength(level, 200),
-    );
-  return suspect ? cutLength : undefined;
+  return oldFailure.test(String(answer?.error)) ||
+    oldFailure.test(String(answer?.selfCheck?.host?.error))
+    ? cutLength
+    : undefined;
 }
 
 /**

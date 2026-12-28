@@ -20,13 +20,12 @@ import {
   listDifferences,
   listProbes,
   type Probe,
-  read,
+  probeHash,
   readExpect,
   sortKeys,
   tagProblems,
 } from "./probes.ts";
 import {
-  cutEarly,
   cutResponse,
   ownResponse,
   responseDifferences,
@@ -157,16 +156,23 @@ const atCeiling = (probe: Probe) =>
 export const secondsToWait = (probe: Probe) =>
   atCeiling(probe) ? probe.timeoutSeconds + graceSeconds : probe.timeoutSeconds;
 
+/** What `run` adds to a failure with no answer, so with no hash to tell which copy of the probe it is about. */
+const editNeedsDeploy =
+  "An edit to the probe takes effect only after a deploy.";
+
 /** What `run` says when the CLI stopped waiting for a probe. */
 export const timedOutMessage = (probe: Probe) =>
   `${probe.slug} timed out after ${secondsToWait(probe)} seconds, so there is no result. It may still be running in NetSuite. ${
     atCeiling(probe)
       ? `Its limit is the most ${hostEntry(probe).probeKind} allows: split it, or narrow what it reads.`
       : `To give it more time, declare @timeout <seconds> (up to ${hostEntry(probe).ceiling}) in its JSDoc block.`
-  }`;
+  } ${editNeedsDeploy}`;
 
 /** Raised when the runner did not answer within the probe's time limit. */
 export class RunnerTimeout extends Error {}
+
+/** Raised when the runner call came back with a non-OK status. */
+class RunnerFailure extends UsageError {}
 
 let patient: object | undefined;
 
@@ -270,7 +276,7 @@ export async function callRunner(
     });
     const text = await response.text();
     if (!response.ok) {
-      throw new UsageError(
+      throw new RunnerFailure(
         `The runner call failed: HTTP ${response.status}
 ${safe(text).slice(0, 500)}`,
       );
@@ -339,6 +345,44 @@ const withScrubbedError = (text: string, known: KnownIds) => {
   return text;
 };
 
+/** How to redeploy, and then what to run again. */
+export const deployThenRun = (what: string) =>
+  `Run suitescript-verify deploy, then ask the user to run it with --approved in their own terminal, and run ${what} again`;
+const deployHow = deployThenRun("the probe");
+
+/**
+ * Takes the probe hash off the runner's answer, so that it is never shown, and
+ * says in `problem` why the answer is not about the local probe file. An answer
+ * that is not JSON is left as it is, for the caller to report.
+ */
+function checkCopy(
+  text: string,
+  probe: Probe,
+): { problem?: string; text: string } {
+  let answer: { error?: unknown; probeHash?: unknown } | null;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    return { text };
+  }
+  const { probeHash: deployed, ...rest } = answer ?? {};
+  if (deployed === probeHash(probe)) return { text: JSON.stringify(rest) };
+  const { slug } = probe;
+  if (deployed !== undefined) {
+    return {
+      problem: `the deployed copy of ${slug} is not the ${slug}.js here: the file changed since the last deploy (any edit counts, a comment too), or another checkout deployed. ${deployHow}`,
+      text,
+    };
+  }
+  return {
+    problem:
+      rest.error === "unknown probe"
+        ? `the deployed runner does not have ${slug} (unknown probe): it was added since the last deploy, or another project or checkout deployed. ${deployHow}`
+        : `an older version of suitescript-verify deployed the runner, which does not say which copy of ${slug} it ran. An upgrade needs a deploy. ${deployHow}`,
+    text,
+  };
+}
+
 /**
  * Runs one probe, by name from the fixed list in the probes folder, through
  * the deployed runner. Nothing from a request or an argument is ever run as
@@ -382,12 +426,18 @@ export async function runProbe(
     text = await callRunner(
       creds,
       config.runnerId,
-      probe.params.length > 0
-        ? { params, probe: probe.slug }
-        : { probe: probe.slug },
+      {
+        ...(probe.params.length > 0 ? { params } : {}),
+        probe: probe.slug,
+        // The runner runs no other copy. One from an older version ignores it.
+        probeHash: probeHash(probe),
+      },
       secondsToWait(probe),
     );
   } catch (error) {
+    if (error instanceof RunnerFailure) {
+      throw new UsageError(`${error.message}\n${editNeedsDeploy}`);
+    }
     if (!(error instanceof RunnerTimeout)) throw error;
     throw new UsageError(timedOutMessage(probe));
   }
@@ -399,10 +449,11 @@ export async function runProbe(
         ...refusedScratchNotes(text),
       ].join("\n"),
     );
-  const cut = cutEarly(text);
-  if (cut) throw refusal(cut);
+  // First: an answer about another copy is not this probe's, whatever it holds.
+  const copy = checkCopy(text, probe);
+  if (copy.problem) throw refusal(copy.problem);
   const scrubbed = scrub(
-    withScrubbedError(withOwnResponse(text), known),
+    withScrubbedError(withOwnResponse(copy.text), known),
     known,
   );
   if (scrubbed.problems.length > 0) {
@@ -497,7 +548,7 @@ export async function runProbe(
           probeFile,
           project,
           resultsDir,
-          scriptSource: read(probeFile),
+          scriptSource: probe.source,
           usage: usage,
           version: body.version ?? "unknown",
         }),

@@ -106,15 +106,23 @@ The query reads too much for the 45 seconds or so a Suitelet probe or a permissi
 
 A secret that does not exist gives the same error, so check its id first. In a sandbox at 2026.2, a secret restricted to the host scripts (`customscript_<runner id>_sl` and `customscript_<runner id>_rh`) gave it on every use. Turning on **Allow For All Scripts**, with the domain still restricted, made the secret readable, and turning it off broke it again. Do that only for a throwaway secret made for the probe. Which script id the restriction needs is **unverified**.
 
-## `run`, `doctor` or `cleanup` says a text was cut, or may have been, before it could be checked
+## `run` says the deployed copy is not the probe file here
 
-The message is "an older runner cut a text before it could be checked for identifiers" or "a text in the answer may have been cut before it could be checked for identifiers". A runner deployed by 3.0.1 or earlier shortened long texts inside the account, so an account number, an email address or a serialised record could lose the part that gives it away. The package does not show such an answer. Redeploy: a newer runner sends each text whole and the CLI cuts it after checking it. Until then that runner's other answers are shown as before.
+The message is "the deployed copy of `<probe>` is not the `<probe>`.js here" or "the deployed runner does not have `<probe>` (unknown probe)". The file changed since the last deploy, if only by a comment, or whoever deployed last did it from another branch, checkout or project with the same runner id. The runner did not run the probe, so an outdated copy wrote nothing. Dry-run `deploy`, then ask the person for a redeploy, and run the probe again. If the edit does not matter yet, undo it and the probe runs again.
 
-Only a cut response body is marked as cut. Any other text is recognised by its exact length (500 characters, or 200 for a permission's reason), so a whole text of that length is refused too. If the runner was deployed by a version after 3.0.1, that is what happened: change what the probe reports so that its length differs, if it is the probe's own.
+## `run` says an older version of suitescript-verify deployed the runner
+
+The runner comes from a version that did not yet send a hash of the probe it ran, so `run` cannot tell which copy answered and refuses. That runner runs the probe before it answers, so one that writes may have written. Dry-run `deploy`, then ask the person for a redeploy (see [Upgrading within 3.x](setup.md#upgrading-within-3x)).
+
+## `doctor` or `cleanup` says a text may have been cut before it could be checked
+
+The message is "a text in the answer may have been cut before it could be checked for identifiers". A runner deployed by 3.0.1 or earlier shortened long texts inside the account, so an account number, an email address or a serialised record could lose the part that gives it away. The package does not show such an answer. Redeploy: a newer runner sends each text whole and the CLI cuts it after checking it.
+
+A cut text is recognised only by its exact length (500 characters), so a whole text of that length is refused too. If the runner was deployed by a version after 3.0.1, that is what happened.
 
 ## `run` says a probe timed out
 
-`run` exits 1 with `<probe> timed out after N seconds`. The runner did not answer within the probe's limit (its `@timeout`, else 60 seconds for a RESTlet probe and 45 for a Suitelet probe or a RESTlet probe that declares a permission or `@writes`; 15 seconds more when that is the most its type allows), so the CLI stopped waiting and printed no result. If the probe is only slow, raise or drop its `@timeout` (a RESTlet probe with no permission may declare up to 300; a Suitelet probe's or a permissioned RESTlet probe's most, 45, is its default) and run again; `@timeout` needs no redeploy for `run`, but `deploy` must see a valid tag. A probe already at its type's most: split it, or narrow what it reads.
+`run` exits 1 with `<probe> timed out after N seconds`. The runner did not answer within the probe's limit (its `@timeout`, else 60 seconds for a RESTlet probe and 45 for a Suitelet probe or a RESTlet probe that declares a permission or `@writes`; 15 seconds more when that is the most its type allows), so the CLI stopped waiting and printed no result. If the probe is only slow, raise or drop its `@timeout` (a RESTlet probe with no permission may declare up to 300; a Suitelet probe's or a permissioned RESTlet probe's most, 45, is its default), redeploy and run again: the runner refuses to run a copy with another `@timeout`, as after any edit. A probe already at its type's most: split it, or narrow what it reads.
 
 ## A probe that returns a Promise fails with HTTP 400 `UNEXPECTED_ERROR`
 

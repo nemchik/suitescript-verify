@@ -32,6 +32,7 @@ import {
   probeSource,
   project,
   tempFolder,
+  withoutHash,
   write,
 } from "./fixtures/project.ts";
 import { fakeTerminal } from "./fixtures/terminal.ts";
@@ -692,7 +693,9 @@ describe("run", () => {
     assert.match(token?.url ?? "", /^https:\/\/1234567-sb1\.suitetalk\./);
     assert.match(token?.body ?? "", /client_assertion=/);
     assert.match(call?.url ?? "", /^https:\/\/1234567-sb1\.restlets\./);
-    assert.equal(call?.body, JSON.stringify({ probe: "one" }));
+    assert.deepEqual(withoutHash(JSON.parse(call?.body ?? "{}")), {
+      probe: "one",
+    });
   });
 
   it("prints and drafts the output with every object's keys sorted, so it can be copied as the expectation", () => {
@@ -1737,7 +1740,7 @@ describe("probe parameters", () => {
       "count=25",
     ]);
     assert.equal(result.status, 0, result.all);
-    assert.deepEqual(JSON.parse(p.requests()[1]?.body ?? "{}"), {
+    assert.deepEqual(withoutHash(JSON.parse(p.requests()[1]?.body ?? "{}")), {
       params: { count: "25", recordType: "salesorder" },
       probe: "one",
     });
@@ -2392,7 +2395,7 @@ describe("RESTlet probes that return a Promise", () => {
     const runner = runnerWith(() => Promise.resolve({ found: [1, 2] }));
     const answer = runner.post(asked);
     assert.ok(answer instanceof Promise);
-    assert.deepEqual(await answer, {
+    assert.deepEqual(withoutHash(await answer), {
       probe: "one",
       result: { found: [1, 2] },
       scriptType: "RESTlet",
@@ -2543,7 +2546,7 @@ describe("RESTlet probes that return a Promise", () => {
       page: { items: [1, { cursor: Promise.resolve(1) }] },
     }));
     const answer = runner.post(asked) as Answer;
-    assert.deepEqual(answer, {
+    assert.deepEqual(withoutHash(answer), {
       error:
         "the result holds a Promise that was not awaited at page.items[1].cursor",
       usage: { RESTlet: { after: 5000, before: 5000 } },
@@ -2756,7 +2759,7 @@ describe("a RESTlet probe's usage", () => {
       () => ({ cursor: Promise.resolve(1) }),
       counting(5000, 4990),
     ).post(asked) as Answer;
-    assert.deepEqual(lost, {
+    assert.deepEqual(withoutHash(lost), {
       error: "the result holds a Promise that was not awaited at cursor",
       usage: { RESTlet: { after: 4990, before: 5000 } },
     });
@@ -3007,7 +3010,9 @@ describe("Suitelet probes", () => {
     assert.match(result.stdout, /"ok": true/);
     const [, call] = p.requests();
     assert.match(call?.url ?? "", /script=customscript_suitescript_verify_rl&/);
-    assert.equal(call?.body, JSON.stringify({ probe: "page" }));
+    assert.deepEqual(withoutHash(JSON.parse(call?.body ?? "{}")), {
+      probe: "page",
+    });
   });
 
   it("compares a Suitelet probe's result with its expected output", () => {
@@ -3142,70 +3147,17 @@ describe("Suitelet probes", () => {
       assert.match(result.stderr, /Refusing to print or record the output/);
     });
 
-    it("refuses a body an older runner says it cut, and says to redeploy", () => {
+    it("takes a text exactly as long as an older runner's cut as whole, since a runner that adds the probe hash cuts nothing", () => {
       const p = project();
       withProbe(p, suitelet, "page");
-      const response = { body: "partial", headers: {}, status: 200 };
-      p.script(
-        ...ok({
-          probe: "page",
-          response: { ...response, truncated: true },
-          version: "1",
-        }),
-      );
-      const result = cli(p, ["run", "page", "--draft"]);
+      const error = `the Suitelet host refused: ${"x".repeat(500)}`;
+      p.script(...ok({ error }));
+      const result = cli(p, ["run", "page"]);
       assert.equal(result.status, 1, result.all);
-      assert.match(result.stderr, /older runner cut .*Redeploy/);
-      assert.equal(result.all.includes("partial"), false);
-    });
-
-    it("refuses a text exactly as long as an older runner's cut, without claiming that it was cut", () => {
-      const cutText = "x".repeat(500);
-      for (const answer of [
-        { error: `the Suitelet host refused: ${cutText}` },
-        { error: `the Suitelet host answered HTTP 500: ${cutText}` },
-        { result: 1, scratch: { cleanup: { error: cutText, failed: 1 } } },
-        {
-          permissions: { LIST_CUSTJOB: `UNREADABLE: ${"x".repeat(188)}` },
-          result: 1,
-        },
-      ]) {
-        const p = project();
-        withProbe(p, suitelet, "page");
-        p.script(...ok({ probe: "page", ...answer, version: "1" }));
-        const result = cli(p, ["run", "page", "--draft"]);
-        assert.equal(result.status, 1, result.all);
-        assert.match(
-          result.stderr,
-          /may have been cut.*If the runner was deployed by 3\.0\.1 or earlier, redeploy.*Otherwise the text only happens to have that length/,
-        );
-        assert.doesNotMatch(result.all, /xxx|older runner cut/);
-      }
-    });
-
-    it("still warns with the count when it refuses an answer an older runner cut after a failed scratch cleanup", () => {
-      const cleanup = { error: "x".repeat(500), failed: 2 };
-      const response = {
-        body: "partial",
-        headers: {},
-        status: 200,
-        truncated: true,
-      };
-      for (const answer of [
-        { result: 1, scratch: { cleanup } },
-        { response, scratch: { cleanup: { ...cleanup, error: "partial" } } },
-      ]) {
-        const p = project();
-        withProbe(p, suitelet, "page");
-        p.script(...ok({ probe: "page", ...answer, version: "1" }));
-        const result = cli(p, ["run", "page"]);
-        assert.equal(result.status, 1, result.all);
-        assert.match(
-          result.stderr,
-          /Refusing .* cut [\s\S]*WARNING: the scratch cleanup after this run failed, so 2 scratch item\(s\) .*the reason is withheld/,
-        );
-        assert.doesNotMatch(result.all, /xxx|partial/);
-      }
+      assert.match(
+        result.stderr,
+        /The runner reported an error: the Suitelet host refused: x{500}/,
+      );
     });
 
     it("compares status, body and every reported header with the expected output, by lower-cased name", () => {
@@ -3712,7 +3664,8 @@ describe("Suitelet probes", () => {
       ];
       let next = 0;
       const runner = runnerFor(p, () => answers[next++]);
-      assert.deepEqual(runner.post({ params: { id: "1" }, probe: "page" }), {
+      const short = runner.post({ params: { id: "1" }, probe: "page" });
+      assert.deepEqual(withoutHash(short), {
         probe: "page",
         response: {
           body: "<p>hi</p>",
@@ -5448,7 +5401,10 @@ describe("probe timeouts", () => {
     assert.equal(result.status, 1, result.all);
     assert.match(result.stderr, /one timed out after 1 seconds/);
     assert.match(result.stderr, /may still be running in NetSuite\./);
-    assert.match(result.stderr, /@timeout <seconds> \(up to 300\)/);
+    assert.match(
+      result.stderr,
+      /@timeout <seconds> \(up to 300\).*takes effect only after a deploy/,
+    );
     assert.equal(result.stdout.includes('"ok"'), false);
     assert.deepEqual(readdirSync(join(p.dir, "docs/verification/results")), []);
   });

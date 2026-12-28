@@ -17,6 +17,7 @@ import {
   type Project,
   probeSource,
   project,
+  withoutHash,
   write,
 } from "./fixtures/project.ts";
 
@@ -49,11 +50,13 @@ const probe = (
     probeSource(tags, run, modules),
   );
 
-/** What the runner answered the CLI last, whole: `run` prints only part of it. */
-const answered = (p: Project) => {
+/** What the runner answered the CLI last, whole. */
+const lastAnswer = (p: Project) => {
   const hop = p.hops().findLast(({ via }) => via === "https");
   return JSON.parse(hop?.answer.body ?? "null");
 };
+/** The same for a probe, but for its hash: `run` prints only part of it. */
+const answered = (p: Project) => withoutHash(lastAnswer(p));
 
 /** Saves a scratch record and a scratch file, and spends 10 units more. */
 const saves = `
@@ -228,7 +231,10 @@ define(["N/record", "N/file", "N/query", "../hostshared", "../scratch"], (record
     });
     const [toHost, toSlot, toRunner] = p.hops().slice(before);
     const slot = "customdeploy_suitescript_verify_s1";
-    assert.deepEqual(toRunner?.request, { params: { id: "7" }, probe: "seen" });
+    assert.deepEqual(withoutHash(Object(toRunner?.request)), {
+      params: { id: "7" },
+      probe: "seen",
+    });
     assert.deepEqual(toSlot?.request, {
       deploymentId: slot,
       scriptId: "customscript_suitescript_verify_sl",
@@ -478,7 +484,7 @@ define(["N/record", "N/file", "N/query", "../hostshared", "../scratch"], (record
       scriptId: "customscript_suitescript_verify_sl",
       urlParams: { selfCheck: "1" },
     });
-    const answer = answered(p);
+    const answer = lastAnswer(p);
     const { build } = answer.selfCheck;
     assert.match(build, /^[0-9a-f]{12}$/);
     assert.deepEqual(answer, {
@@ -731,7 +737,7 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
     const cleaned = approved(p, "cleanup", "CLEANUP");
     assert.equal(cleaned.status, 0, cleaned.all);
     // The switch-off deploy would put a deleted marker file back, so the count is what shows it stayed.
-    assert.deepEqual(answered(p), {
+    assert.deepEqual(lastAnswer(p), {
       emptyScratch: { files: 0, folders: 0, records: 0 },
     });
     assert.ok(exec(p).length >= 2);

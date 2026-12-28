@@ -195,6 +195,7 @@ describe("guide", () => {
         "setup",
         "suitelet-probes",
         "troubleshooting",
+        "user-event-probes",
         "verification-method",
       ]);
     }

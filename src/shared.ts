@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { installCliSteps } from "./cli-install.ts";
 import { type Config, resultsDirGuidance, resultsDirKey } from "./config.ts";
-import { isSandboxAccount, names } from "./doctor.ts";
+import { isSandboxAccount, names, suitecloudManifest } from "./doctor.ts";
 import { applyEnvUpdate, planEnvUpdate } from "./envfile.ts";
 
 /** A refusal or mistake to report to the person; the message holds no secret. */
@@ -85,26 +85,6 @@ const nodePath = (() => {
  */
 export const worksWithoutPowerShell = ["4.1.1"];
 
-/** The installed SuiteCloud CLI's version; undefined when its package.json cannot be read. */
-function suitecloudVersion(project: string): string | undefined {
-  try {
-    return JSON.parse(
-      readFileSync(
-        join(
-          project,
-          "node_modules",
-          "@oracle",
-          "suitecloud-cli",
-          "package.json",
-        ),
-        "utf8",
-      ),
-    ).version;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * The environment without Windows PowerShell's folder on the PATH (under
  * whatever case that variable has), when the project's SuiteCloud CLI is known
@@ -116,7 +96,7 @@ function withoutPowerShell(
 ): NodeJS.ProcessEnv {
   if (
     process.platform !== "win32" ||
-    !worksWithoutPowerShell.includes(suitecloudVersion(project) ?? "")
+    !worksWithoutPowerShell.includes(suitecloudManifest(project).version ?? "")
   ) {
     return env;
   }

@@ -14,7 +14,7 @@ A host proves its role by reading each permission of the set with `getPermission
 
 The RESTlet host's script id suffix is `_rh`. ADR 0003 takes each suffix from Oracle's abbreviation for the script type, which would give a RESTlet `_rl`, but `_rl` already names the runner, which is also a RESTlet. The host is a RESTlet in everything but its role in this design, so it takes `_rh` (RESTlet host) and the Suitelet host keeps `_sl`. The slots take `_s0` to `_sz` (36 of them, one character after `_s`, so an id still fits 40 characters with a runner id of 24).
 
-A dry run of `deploy` runs only the second SDF deploy, the whole project (#187). It writes nothing, so the order that needs two deploys does not matter, and the whole project holds every role the first writes, active, with the same permissions plus the scratch one. What it no longer previews is the first deploy's own project: the roles without the scratch permission (the scratch-only role then has no `<permissions>` element) and that project's validation and summary. A refusal there stops an approved deploy before its second step. The dry run says that the approved deploy runs two steps.
+A dry run of `deploy` runs only the second SDF deploy, the whole project (#187). It writes nothing, so the order that needs two deploys does not matter, and the whole project holds every role the first writes, active, with the same permissions plus the scratch one. What it no longer previews is the first deploy's own project: the writing roles without the scratch record type's permission line, and that project's validation and summary. A refusal there stops an approved deploy before its second step. The dry run says that the approved deploy runs two steps.
 
 ## Considered options
 

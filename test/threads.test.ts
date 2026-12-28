@@ -222,11 +222,16 @@ describe("a run in a thread", () => {
 
   it("is ended by its timeout and by too much output, with no exit code", () => {
     const slow = program("for (;;);");
-    const loud = program(`process.stdout.write("x".repeat(${maxBuffer + 1}));`);
+    // Left running, so that it cannot end by itself just before it is ended.
+    const loud = program(
+      `process.stdout.write("x".repeat(${maxBuffer + 1})); setInterval(() => {}, 1000);`,
+    );
     for (const run of [runInProcess, runInThread]) {
       const options = { ...slow.options, timeout: 1000 };
-      assert.equal(run(slow.entry, [], options).status, null);
-      assert.equal(run(loud.entry, [], loud.options).status, null);
+      assert.equal(run(slow.entry, [], options).status, null, run.name);
+      const { status, stdout } = run(loud.entry, [], loud.options);
+      assert.equal(status, null, run.name);
+      assert.ok(stdout.length > maxBuffer, run.name);
     }
   });
 

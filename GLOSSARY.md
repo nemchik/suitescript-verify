@@ -59,7 +59,7 @@ The governance units a probe's run spent, reported for each script that ran it a
 _Avoid_: Cost
 
 **Probe hash**:
-A short hash of one probe file's text, line endings aside. The deploy bakes each into the runner, every answer to that probe carries it, and `run` refuses an answer whose hash is not the local file's.
+A short hash of one probe file's text, line endings aside. The deploy bakes each into the runner. `run` sends the local file's, the runner refuses to run a copy with another hash, and `run` refuses an answer that does not carry the same one.
 _Avoid_: Probe version, checksum
 
 **Build fingerprint**:

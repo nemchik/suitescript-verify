@@ -156,16 +156,23 @@ const atCeiling = (probe: Probe) =>
 export const secondsToWait = (probe: Probe) =>
   atCeiling(probe) ? probe.timeoutSeconds + graceSeconds : probe.timeoutSeconds;
 
+/** What `run` adds to a failure with no answer, so with no hash to tell which copy of the probe it is about. */
+const editNeedsDeploy =
+  "An edit to the probe takes effect only after a deploy.";
+
 /** What `run` says when the CLI stopped waiting for a probe. */
 export const timedOutMessage = (probe: Probe) =>
   `${probe.slug} timed out after ${secondsToWait(probe)} seconds, so there is no result. It may still be running in NetSuite. ${
     atCeiling(probe)
       ? `Its limit is the most ${hostEntry(probe).probeKind} allows: split it, or narrow what it reads.`
       : `To give it more time, declare @timeout <seconds> (up to ${hostEntry(probe).ceiling}) in its JSDoc block.`
-  } An edit to the probe takes effect only after a deploy.`;
+  } ${editNeedsDeploy}`;
 
 /** Raised when the runner did not answer within the probe's time limit. */
 export class RunnerTimeout extends Error {}
+
+/** Raised when the runner call came back with a non-OK status. */
+class RunnerFailure extends UsageError {}
 
 let patient: object | undefined;
 
@@ -269,7 +276,7 @@ export async function callRunner(
     });
     const text = await response.text();
     if (!response.ok) {
-      throw new UsageError(
+      throw new RunnerFailure(
         `The runner call failed: HTTP ${response.status}
 ${safe(text).slice(0, 500)}`,
       );
@@ -338,8 +345,10 @@ const withScrubbedError = (text: string, known: KnownIds) => {
   return text;
 };
 
-const deployHow =
-  "Run suitescript-verify deploy, then ask the user to run it with --approved in their own terminal, and run the probe again";
+/** How to redeploy, and then what to run again. */
+export const deployThenRun = (what: string) =>
+  `Run suitescript-verify deploy, then ask the user to run it with --approved in their own terminal, and run ${what} again`;
+const deployHow = deployThenRun("the probe");
 
 /**
  * Takes the probe hash off the runner's answer, so that it is never shown, and
@@ -417,12 +426,18 @@ export async function runProbe(
     text = await callRunner(
       creds,
       config.runnerId,
-      probe.params.length > 0
-        ? { params, probe: probe.slug }
-        : { probe: probe.slug },
+      {
+        ...(probe.params.length > 0 ? { params } : {}),
+        probe: probe.slug,
+        // The runner runs no other copy. One from an older version ignores it.
+        probeHash: probeHash(probe),
+      },
       secondsToWait(probe),
     );
   } catch (error) {
+    if (error instanceof RunnerFailure) {
+      throw new UsageError(`${error.message}\n${editNeedsDeploy}`);
+    }
     if (!(error instanceof RunnerTimeout)) throw error;
     throw new UsageError(timedOutMessage(probe));
   }

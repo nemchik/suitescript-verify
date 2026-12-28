@@ -231,7 +231,10 @@ define(["N/record", "N/file", "N/query", "../hostshared", "../scratch"], (record
     });
     const [toHost, toSlot, toRunner] = p.hops().slice(before);
     const slot = "customdeploy_suitescript_verify_s1";
-    assert.deepEqual(toRunner?.request, { params: { id: "7" }, probe: "seen" });
+    assert.deepEqual(withoutHash(Object(toRunner?.request)), {
+      params: { id: "7" },
+      probe: "seen",
+    });
     assert.deepEqual(toSlot?.request, {
       deploymentId: slot,
       scriptId: "customscript_suitescript_verify_sl",

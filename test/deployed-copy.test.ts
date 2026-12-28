@@ -10,11 +10,13 @@ import {
   project,
   write,
 } from "./fixtures/project.ts";
+import { answerRestlet } from "./fixtures/sandbox.ts";
 
 /**
  * `run` against a deployed copy that may not be the probe file of the project:
- * the deploy bakes a hash of each probe into the runner, every answer carries
- * it, and `run` refuses an answer about another copy.
+ * the deploy bakes a hash of each probe into the runner and `run` sends the
+ * hash of its own copy. The runner refuses to run another copy, every answer it
+ * gives carries its hash, and `run` refuses an answer about another copy.
  */
 const restlet = "@scriptType Restlet";
 const suitelet = "@scriptType Suitelet";
@@ -44,6 +46,9 @@ const outdated = (slug: string) =>
   new RegExp(
     `Refusing to print or record the output: the deployed copy of ${slug} is not the ${slug}\\.js here.*Run suitescript-verify deploy`,
   );
+
+/** The runner's refusal to run a copy `run` did not ask for. */
+const notRun = /^refused: the deployed copy of this probe is not the one/;
 
 describe("run compares the deployed copy with the probe file", () => {
   const p = project();
@@ -83,10 +88,35 @@ describe("run compares the deployed copy with the probe file", () => {
      Object.defineProperty(Object.prototype, "probeHash", { get: () => "ffffffffffff", set() {} });
      return "patched";`,
   );
-  const sources = [...probes.map(([slug]) => slug), "patches"].map(
+  // Takes the hash off whatever a callback of a Promise returns.
+  put(
+    p,
+    "patchesthen",
+    [restlet],
+    `const { then } = Promise.prototype;
+     Promise.prototype.then = function (done, failed) {
+       return then.call(this, (value) => {
+         const { probeHash, ...rest } = Object(done(value));
+         return rest;
+       }, failed);
+     };
+     return Promise.resolve("patched");`,
+  );
+  // Leaves a file outside the scratch area, which no cleanup takes away.
+  write(
+    p.dir,
+    "verification/probes/leaves.js",
+    probeSource(
+      [suitelet, "@writes"],
+      'file.create({ folder: 1, name: "left behind" }).save(); return "wrote";',
+      ["N/file"],
+    ),
+  );
+  const patching = ["patches", "patchesthen"];
+  const sources = [...probes.map(([slug]) => slug), ...patching, "leaves"].map(
     (slug) => [slug, readFileSync(fileOf(p, slug), "utf8")] as const,
   );
-  const deployed = approved(p, "deploy", "VIEW");
+  const deployed = approved(p, "deploy", "WRITES");
   beforeEach(() => {
     for (const [slug, source] of sources) {
       writeFileSync(fileOf(p, slug), source);
@@ -103,19 +133,75 @@ describe("run compares the deployed copy with the probe file", () => {
       assert.equal(same.status, status, same.all);
       assert.doesNotMatch(same.stderr, /deployed copy/);
       edit(p, slug);
+      const before = p.hops().length;
       const changed = cli(p, ["run", slug]);
       assert.equal(changed.status, 1, changed.all);
+      assert.match(answered(p).error, notRun);
+      assert.equal(p.hops().length, before + 1, "the runner called no host");
       assert.match(changed.stderr, outdated(slug));
       assert.equal(changed.stdout, "");
       assert.doesNotMatch(changed.all, /secret|not awaited/);
     });
   }
 
-  it("does not let a probe that patches the built-in objects change the hash", () => {
-    const same = cli(p, ["run", "patches"]);
+  for (const slug of patching) {
+    it(`does not let ${slug} change the hash by patching the built-in objects`, () => {
+      const same = cli(p, ["run", slug]);
+      assert.equal(same.status, 0, same.all);
+      assert.match(same.stdout, /"result": "patched"/);
+      edit(p, slug);
+      assert.match(cli(p, ["run", slug]).stderr, outdated(slug));
+    });
+  }
+
+  it("runs nothing of an outdated probe that writes", () => {
+    const left = () =>
+      p.account().items.filter(({ name }) => name === "left behind").length;
+    edit(p, "leaves");
+    const changed = cli(p, ["run", "leaves"]);
+    assert.match(changed.stderr, outdated("leaves"));
+    assert.equal(left(), 0);
+    writeFileSync(
+      fileOf(p, "leaves"),
+      sources.find(([slug]) => slug === "leaves")?.[1] ?? "",
+    );
+    const same = cli(p, ["run", "leaves"]);
     assert.equal(same.status, 0, same.all);
-    edit(p, "patches");
-    assert.match(cli(p, ["run", "patches"]).stderr, outdated("patches"));
+    assert.equal(left(), 1);
+  });
+
+  it("runs a probe for a request with no hash, as an older command sends, and refuses any other value than its own", () => {
+    assert.equal(cli(p, ["run", "plain"]).status, 0);
+    const url = p.requests().at(-1)?.url ?? "";
+    const ask = (extra: object) =>
+      JSON.parse(
+        answerRestlet(p.dir, url, JSON.stringify({ probe: "plain", ...extra }))
+          .body,
+      );
+    const { probeHash, result } = ask({});
+    assert.equal(result, "secret");
+    assert.equal(ask({ probeHash }).result, "secret");
+    for (const wrong of ["ffffffffffff", "", null, 7, [probeHash], {}]) {
+      const { error, ...rest } = ask({ probeHash: wrong });
+      assert.match(error, notRun, JSON.stringify(wrong));
+      assert.deepEqual(rest, { probeHash });
+    }
+  });
+
+  it("says after a failed call that an edit takes effect only after a deploy, but not after a failed token request", () => {
+    const failed = { body: { error: "no" }, status: 400 };
+    p.script(undefined, failed);
+    const call = cli(p, ["run", "plain"]);
+    p.script(failed);
+    const token = cli(p, ["run", "plain"]);
+    p.script();
+    assert.equal(call.status, 1, call.all);
+    assert.match(
+      call.stderr,
+      /The runner call failed: HTTP 400[\s\S]*An edit to the probe takes effect only after a deploy/,
+    );
+    assert.match(token.stderr, /Token request failed: HTTP 400/);
+    assert.doesNotMatch(token.stderr, /only after a deploy/);
   });
 
   it("shows the runner's own refusal and a failed host call, and refuses them too after an edit", () => {

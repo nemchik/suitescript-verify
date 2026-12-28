@@ -108,11 +108,11 @@ A secret that does not exist gives the same error, so check its id first. In a s
 
 ## `run` says the deployed copy is not the probe file here
 
-The message is "the deployed copy of `<probe>` is not the `<probe>`.js here" or "the deployed runner does not have `<probe>` (unknown probe)". The file changed since the last deploy, if only by a comment, or whoever deployed last did it from another branch, checkout or project with the same runner id. `run` shows nothing of the answer, since it is about other code. Dry-run `deploy`, then ask the person for a redeploy, and run the probe again. If the edit does not matter yet, undo it and `run` takes the deployed copy's answer again.
+The message is "the deployed copy of `<probe>` is not the `<probe>`.js here" or "the deployed runner does not have `<probe>` (unknown probe)". The file changed since the last deploy, if only by a comment, or whoever deployed last did it from another branch, checkout or project with the same runner id. The runner did not run the probe, so an outdated copy wrote nothing. Dry-run `deploy`, then ask the person for a redeploy, and run the probe again. If the edit does not matter yet, undo it and the probe runs again.
 
 ## `run` says an older version of suitescript-verify deployed the runner
 
-The runner comes from a version that did not yet send a hash of the probe it ran, so `run` cannot tell which copy answered and refuses. Dry-run `deploy`, then ask the person for a redeploy (see [Upgrading within 3.x](setup.md#upgrading-within-3x)).
+The runner comes from a version that did not yet send a hash of the probe it ran, so `run` cannot tell which copy answered and refuses. That runner runs the probe before it answers, so one that writes may have written. Dry-run `deploy`, then ask the person for a redeploy (see [Upgrading within 3.x](setup.md#upgrading-within-3x)).
 
 ## `doctor` or `cleanup` says a text may have been cut before it could be checked
 
@@ -122,7 +122,7 @@ A cut text is recognised only by its exact length (500 characters), so a whole t
 
 ## `run` says a probe timed out
 
-`run` exits 1 with `<probe> timed out after N seconds`. The runner did not answer within the probe's limit (its `@timeout`, else 60 seconds for a RESTlet probe and 45 for a Suitelet probe or a RESTlet probe that declares a permission or `@writes`; 15 seconds more when that is the most its type allows), so the CLI stopped waiting and printed no result. If the probe is only slow, raise or drop its `@timeout` (a RESTlet probe with no permission may declare up to 300; a Suitelet probe's or a permissioned RESTlet probe's most, 45, is its default), redeploy and run again: `run` refuses the answer of a copy with another `@timeout`, as after any edit. A probe already at its type's most: split it, or narrow what it reads.
+`run` exits 1 with `<probe> timed out after N seconds`. The runner did not answer within the probe's limit (its `@timeout`, else 60 seconds for a RESTlet probe and 45 for a Suitelet probe or a RESTlet probe that declares a permission or `@writes`; 15 seconds more when that is the most its type allows), so the CLI stopped waiting and printed no result. If the probe is only slow, raise or drop its `@timeout` (a RESTlet probe with no permission may declare up to 300; a Suitelet probe's or a permissioned RESTlet probe's most, 45, is its default), redeploy and run again: the runner refuses to run a copy with another `@timeout`, as after any edit. A probe already at its type's most: split it, or narrow what it reads.
 
 ## A probe that returns a Promise fails with HTTP 400 `UNEXPECTED_ERROR`
 

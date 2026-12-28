@@ -693,7 +693,9 @@ describe("run", () => {
     assert.match(token?.url ?? "", /^https:\/\/1234567-sb1\.suitetalk\./);
     assert.match(token?.body ?? "", /client_assertion=/);
     assert.match(call?.url ?? "", /^https:\/\/1234567-sb1\.restlets\./);
-    assert.equal(call?.body, JSON.stringify({ probe: "one" }));
+    assert.deepEqual(withoutHash(JSON.parse(call?.body ?? "{}")), {
+      probe: "one",
+    });
   });
 
   it("prints and drafts the output with every object's keys sorted, so it can be copied as the expectation", () => {
@@ -1738,7 +1740,7 @@ describe("probe parameters", () => {
       "count=25",
     ]);
     assert.equal(result.status, 0, result.all);
-    assert.deepEqual(JSON.parse(p.requests()[1]?.body ?? "{}"), {
+    assert.deepEqual(withoutHash(JSON.parse(p.requests()[1]?.body ?? "{}")), {
       params: { count: "25", recordType: "salesorder" },
       probe: "one",
     });
@@ -3008,7 +3010,9 @@ describe("Suitelet probes", () => {
     assert.match(result.stdout, /"ok": true/);
     const [, call] = p.requests();
     assert.match(call?.url ?? "", /script=customscript_suitescript_verify_rl&/);
-    assert.equal(call?.body, JSON.stringify({ probe: "page" }));
+    assert.deepEqual(withoutHash(JSON.parse(call?.body ?? "{}")), {
+      probe: "page",
+    });
   });
 
   it("compares a Suitelet probe's result with its expected output", () => {

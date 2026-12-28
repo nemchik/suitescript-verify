@@ -83,7 +83,7 @@ export interface Project {
   ) => void;
 }
 
-/** The runner's answer to a probe without its hash, which deployed-copy.test.ts checks; fails when there is none. */
+/** The request for a probe, or the runner's answer to it, without its hash, which deployed-copy.test.ts checks; fails when there is none. */
 export const withoutHash = <T extends object>(whole: T): T => {
   const { probeHash, ...answer } = whole as T & { probeHash?: unknown };
   assert.match(String(probeHash), /^[0-9a-f]{12}$/);

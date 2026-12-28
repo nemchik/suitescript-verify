@@ -15,10 +15,11 @@ export const fingerprint = (text: string) =>
 
 /**
  * The hash that tells one copy of a probe from another. The deploy bakes each
- * probe's into the runner, which puts it on every answer to that probe, and
- * `run` compares it with the local file's. It covers the file's whole text, a
- * comment too, but not its line endings (see `read`), nor another file the
- * probe loads. The build fingerprint covers it, as part of the runner's text.
+ * probe's into the runner. `run` sends the local file's, the runner refuses to
+ * run another copy and puts its own on every answer, and `run` compares the
+ * two. It covers the file's whole text, a comment too, but not its line endings
+ * (see `read`), nor another file the probe loads. The build fingerprint covers
+ * it, as part of the runner's text.
  */
 export const probeHash = ({ source }: Pick<Probe, "source">) =>
   fingerprint(source);

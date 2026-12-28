@@ -30,7 +30,8 @@
  *
  * Every answer to a probe carries `probeHash`, the hash the deploy baked in of
  * that probe's file, whichever script ran it, so the CLI can tell whether the
- * deployed copy is the file it has.
+ * deployed copy is the file it has. A body may hold the CLI's own hash as
+ * `probeHash`: the runner then runs no copy but that one.
  *
  * It refuses to run unless the account is a sandbox. A body with `selfCheck`
  * (never a probe name) asks for the self-check instead, which only reads. A
@@ -523,8 +524,8 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
     };
   };
 
-  /** Runs the named probe here or through its slot, and answers without its hash. */
-  const answerFor = (name, sent) => {
+  /** Runs the named probe here or through its slot, unless the request `expected` another copy, and answers without its hash. */
+  const answerFor = (name, sent, expected) => {
     if (runtime.envType !== runtime.EnvType.SANDBOX) {
       return { error: "refused: the runner only runs in a sandbox" };
     }
@@ -534,6 +535,13 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
       return {
         error: "unknown probe",
         known: [...probes.keys(), ...suitelets.keys()],
+      };
+    }
+    // An older CLI sends no hash. Anything else but this copy's hash, whatever its type, runs nothing.
+    if (expected !== undefined && expected !== hashes[name]) {
+      return {
+        error:
+          "refused: the deployed copy of this probe is not the one the request asked for",
       };
     }
     if (!entry) {
@@ -572,11 +580,11 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
       const name = body && typeof body.probe === "string" ? body.probe : "";
       // Read before the probe runs and written over the answer last, so nothing the probe returns or changes replaces it.
       const probeHash = hashes[name];
-      const answered = answerFor(name, body?.params);
+      const answered = answerFor(name, body?.params, body?.probeHash);
       const withHash = (answer) => ({ ...answer, probeHash });
-      return isThenable(answered)
-        ? answered.then(withHash)
-        : withHash(answered);
+      // Awaited, not `then`: the probe may have replaced that.
+      const later = async () => withHash(await answered);
+      return isThenable(answered) ? later() : withHash(answered);
     },
   };
 });

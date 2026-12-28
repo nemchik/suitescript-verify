@@ -113,7 +113,7 @@ Every setting is a `SUITESCRIPT_VERIFY_` key. They layer from the committed `ver
 2. Dry-run `deploy`, then the person runs `deploy --approved`.
 3. Run `doctor`: it says "Redeploy" until the deployed runner is this version's.
 
-After an upgrade from a version whose runner does not say which copy of a probe it ran, `run` refuses every answer until then.
+After an upgrade from a version whose runner does not say which copy of a probe it ran, `run` refuses every answer until then. That runner still runs the probe first, so do not run one that writes before the deploy.
 
 ## Upgrading from 2.x
 

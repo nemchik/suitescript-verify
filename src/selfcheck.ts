@@ -14,7 +14,7 @@ import {
 } from "./probes.ts";
 import { cutEarly } from "./response.ts";
 import { runnerRolePermissions } from "./roles.ts";
-import { callRunner, knownIds } from "./run.ts";
+import { callRunner, deployThenRun, knownIds } from "./run.ts";
 import { buildFingerprint } from "./sdf.ts";
 import { type Creds, requireSandbox } from "./shared.ts";
 import { packageVersion } from "./version.ts";
@@ -29,8 +29,7 @@ const name = `The deployed runner passes its self-check (version, build, probes,
 const levels = ["NONE", ...permissionLevels];
 const rank = (level: unknown) => levels.indexOf(String(level));
 
-const redeployHow =
-  "Run suitescript-verify deploy, then ask the user to run it with --approved in their own terminal, and run doctor again.";
+const redeployHow = `${deployThenRun("doctor")}.`;
 
 interface HostAnswer {
   build?: string;

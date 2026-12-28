@@ -12,8 +12,9 @@ import type { Program } from "./thread-starter.ts";
  *
  * Every run gets a new thread, so it has its own modules, globals, timers,
  * `process.exitCode` and copy of the environment, and like a process it ends
- * only once nothing is left running in it. The working folder and the home
- * folder belong to the whole process, and only its main thread can set them.
+ * only once nothing is left running in it. The working folder, the home folder
+ * and the time zone belong to the whole process, and only its main thread can
+ * set them.
  * That thread, where the tests are, does so and then sleeps until the run has
  * ended, so nothing else runs while they differ. One difference stays: on
  * Windows the names in a thread's copy of the environment are case-sensitive.
@@ -56,10 +57,13 @@ function nextRequest(
   }
 }
 
-/** Where `os.homedir()` looks, in the environment of the process and not of the thread. */
-const homeNames = ["HOME", "USERPROFILE"];
-const setHome = (env: NodeJS.ProcessEnv) => {
-  for (const name of homeNames) {
+/** What `os.homedir()` and dates read from the environment of the process and not of the thread. */
+const processNames = ["HOME", "TZ", "USERPROFILE"];
+const machineZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const setProcessEnv = (env: NodeJS.ProcessEnv) => {
+  // Removing `TZ` alone would leave its time zone in use.
+  if (process.env.TZ && !env.TZ) process.env.TZ = machineZone;
+  for (const name of processNames) {
     if (env[name] === undefined) delete process.env[name];
     else process.env[name] = env[name];
   }
@@ -77,7 +81,7 @@ export function runInThread(
   const until = performance.now() + limitMs;
   try {
     process.chdir(cwd);
-    setHome(env);
+    setProcessEnv(env);
     const program: Program = { args, cwd, entry, env: { ...env } };
     port.postMessage({ ...program, maxBuffer, timeout });
     for (;;) {
@@ -97,6 +101,6 @@ export function runInThread(
     throw error;
   } finally {
     process.chdir(before.cwd);
-    setHome(before.env);
+    setProcessEnv(before.env);
   }
 }

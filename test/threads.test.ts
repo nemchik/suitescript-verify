@@ -83,6 +83,20 @@ describe("a run in a thread", () => {
     ]);
   });
 
+  it("has its own time zone, and gives the test's back", () => {
+    const offset = () => new Date(0).getTimezoneOffset();
+    const before = offset();
+    const text = "console.log(new Date(0).getTimezoneOffset());";
+    for (const [TZ, minutes] of [
+      ["Etc/GMT-14", -840],
+      ["Etc/GMT+12", 720],
+    ] as const) {
+      assert.equal(both(text, undefined, { TZ }).stdout, `${minutes}\n`);
+      assert.equal(offset(), before);
+    }
+    assert.equal(both(text).stdout, `${before}\n`);
+  });
+
   it("changes nothing for the test or for the next run", () => {
     const state = () => ({
       cwd: process.cwd(),

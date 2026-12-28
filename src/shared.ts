@@ -1,5 +1,11 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { installCliSteps } from "./cli-install.ts";
@@ -57,6 +63,19 @@ function suitecloudEntry(project: string): string {
   }
   return entry;
 }
+
+/**
+ * Node's real path, read once at startup. On Windows `process.execPath` keeps
+ * the link a version manager starts Node through, and starting the SuiteCloud
+ * CLI by that path fails if another terminal switches Node meanwhile.
+ */
+const nodePath = (() => {
+  try {
+    return realpathSync(process.execPath);
+  } catch {
+    return process.execPath;
+  }
+})();
 
 /** What the SuiteCloud CLI said, for a hint the CLI can add: the last part of its output is enough. */
 const OUTPUT_KEPT = 64 * 1024;
@@ -134,7 +153,7 @@ export function suitecloud(
   return new Promise((done) => {
     let output = "";
     let unscrubbed = "";
-    const child = spawn(process.execPath, [suitecloudEntry(project), ...args], {
+    const child = spawn(nodePath, [suitecloudEntry(project), ...args], {
       cwd: config.sdfDir,
       env,
       stdio: ["inherit", "pipe", "pipe"],
@@ -172,7 +191,16 @@ export function suitecloud(
     child.stdout?.on("data", out.write);
     child.stderr?.on("data", err.write);
     const result = () => (keepUnscrubbed ? { output, unscrubbed } : { output });
-    child.on("error", () => done({ ...result(), status: 1 }));
+    child.on("error", (error) => {
+      // Not the CLI's own output, so it names no account: show it even when quiet.
+      // The code only: the full message holds a path with the person's user name.
+      // A missing folder to start in gives the same ENOENT as a missing Node.
+      const reason = existsSync(config.sdfDir)
+        ? `starting Node gave ${"code" in error ? error.code : error.name}.`
+        : "the SDF folder is missing. Run suitescript-verify init to create it.";
+      console.error(`Could not start the SuiteCloud CLI: ${reason}`);
+      done({ ...result(), status: 1 });
+    });
     child.on("close", (code) => {
       out.end();
       err.end();

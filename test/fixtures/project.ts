@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { after } from "node:test";
 import { pathToFileURL } from "node:url";
 import { scratchFolder } from "./fake-account.ts";
+import { nodePath } from "./node.ts";
 import {
   type Account,
   accountId,
@@ -173,7 +174,7 @@ export function cli(
   for (const name of Object.keys(base)) {
     if (name.startsWith("SUITESCRIPT_VERIFY_")) delete base[name];
   }
-  const result = spawnSync(process.execPath, [bin, ...args], {
+  const result = spawnSync(nodePath, [bin, ...args], {
     cwd,
     encoding: "utf8",
     env: { ...base, ...p.env, ...env },

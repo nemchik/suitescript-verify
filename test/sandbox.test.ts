@@ -10,6 +10,7 @@ import {
 import { join } from "node:path";
 import { beforeEach, describe, it } from "node:test";
 import { scratchFolder } from "./fixtures/fake-account.ts";
+import { nodePath } from "./fixtures/node.ts";
 import {
   approved,
   cli,
@@ -451,7 +452,7 @@ describe("the fake sandbox is no kinder than NetSuite", () => {
   /** Runs the project's SuiteCloud CLI on the generated SDF project, as a person can by hand. */
   const byHand = (p: Project, ...flags: string[]) => {
     const result = spawnSync(
-      process.execPath,
+      nodePath,
       [
         join(p.dir, "node_modules/@oracle/suitecloud-cli/src/suitecloud.js"),
         "project:deploy",

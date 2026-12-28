@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { nodePath } from "./fixtures/node.ts";
 
 const script = join(import.meta.dirname, "..", "scripts", "track-modules.ts");
 const sources = join(import.meta.dirname, "fixtures", "module-sources");
@@ -54,17 +55,14 @@ function run(
     const at = flags.indexOf(`--${options.brokenSource}`);
     flags[at + 1] = join(dir, "missing");
   }
-  const result = spawnSync(process.execPath, [script, ...flags, ...args], {
+  const result = spawnSync(nodePath, [script, ...flags, ...args], {
     encoding: "utf8",
     env: {
       ...process.env,
       FAKE_GH_DIR: dir,
       GITHUB_REPOSITORY: "owner/repo",
       GITHUB_STEP_SUMMARY: summary,
-      MODULE_TRACKING_GH: JSON.stringify([
-        process.execPath,
-        join(dir, "gh.mjs"),
-      ]),
+      MODULE_TRACKING_GH: JSON.stringify([nodePath, join(dir, "gh.mjs")]),
     },
   });
   const callsFile = join(dir, "calls.jsonl");

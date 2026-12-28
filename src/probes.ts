@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -7,6 +8,20 @@ import { permissionKeys } from "./permissions.ts";
 
 export const read = (path: string) =>
   readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+
+/** The first 12 hex digits of a text's sha256: enough to tell versions apart, and too short for the scrubber to take for a token. */
+export const fingerprint = (text: string) =>
+  createHash("sha256").update(text).digest("hex").slice(0, 12);
+
+/**
+ * The hash that tells one copy of a probe from another. The deploy bakes each
+ * probe's into the runner, which puts it on every answer to that probe, and
+ * `run` compares it with the local file's. It covers the file's whole text, a
+ * comment too, but not its line endings (see `read`), nor another file the
+ * probe loads. The build fingerprint covers it, as part of the runner's text.
+ */
+export const probeHash = ({ source }: Pick<Probe, "source">) =>
+  fingerprint(source);
 
 /** A parameter a probe declares with `@param <name> <pattern>`; its value is always a string. */
 export interface ProbeParam {

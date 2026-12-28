@@ -58,6 +58,13 @@ A short, generic account of a runner, deploy, probe or sandbox problem: what hap
 The governance units a probe's run spent, reported for each script that ran it as the units remaining before and after. Each script's limit is its own: the runner and a script host do not share one.
 _Avoid_: Cost
 
+**Probe hash**:
+A short hash of one probe file's text, line endings aside. The deploy bakes each into the runner, every answer to that probe carries it, and `run` refuses an answer whose hash is not the local file's.
+_Avoid_: Probe version, checksum
+
+**Build fingerprint**:
+A short hash of the scripts a deploy generates, which hold every **probe hash**. The **self-check** reports it, so `doctor` can tell that a deployed script or probe differs from the project.
+
 **Expected output**:
 The `<probe>.expect.json` file holding the result a probe produced when it was verified, so a later run can report drift.
 

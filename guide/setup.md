@@ -105,6 +105,16 @@ Every setting is a `SUITESCRIPT_VERIFY_` key. They layer from the committed `ver
 
 "Local" keys go in `.env.local` or the process environment (a pipeline's secrets), never in the committed file.
 
+## Upgrading within 3.x
+
+**An upgrade needs a redeploy.** The runner in the sandbox stays the one the old version generated until the next deploy.
+
+1. Upgrade the package.
+2. Dry-run `deploy`, then the person runs `deploy --approved`.
+3. Run `doctor`: it says "Redeploy" until the deployed runner is this version's.
+
+After an upgrade from a version whose runner does not say which copy of a probe it ran, `run` refuses every answer until then.
+
 ## Upgrading from 2.x
 
 3.0 lets a probe write, under a role of its own, so it changes the runner's role, where Suitelet probes run and what a deploy asks for. Upgrade in this order:

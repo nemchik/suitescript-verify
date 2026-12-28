@@ -20,13 +20,12 @@ import {
   listDifferences,
   listProbes,
   type Probe,
-  read,
+  probeHash,
   readExpect,
   sortKeys,
   tagProblems,
 } from "./probes.ts";
 import {
-  cutEarly,
   cutResponse,
   ownResponse,
   responseDifferences,
@@ -163,7 +162,7 @@ export const timedOutMessage = (probe: Probe) =>
     atCeiling(probe)
       ? `Its limit is the most ${hostEntry(probe).probeKind} allows: split it, or narrow what it reads.`
       : `To give it more time, declare @timeout <seconds> (up to ${hostEntry(probe).ceiling}) in its JSDoc block.`
-  }`;
+  } An edit to the probe takes effect only after a deploy.`;
 
 /** Raised when the runner did not answer within the probe's time limit. */
 export class RunnerTimeout extends Error {}
@@ -339,6 +338,42 @@ const withScrubbedError = (text: string, known: KnownIds) => {
   return text;
 };
 
+const deployHow =
+  "Run suitescript-verify deploy, then ask the user to run it with --approved in their own terminal, and run the probe again";
+
+/**
+ * Takes the probe hash off the runner's answer, so that it is never shown, and
+ * says in `problem` why the answer is not about the local probe file. An answer
+ * that is not JSON is left as it is, for the caller to report.
+ */
+function checkCopy(
+  text: string,
+  probe: Probe,
+): { problem?: string; text: string } {
+  let answer: { error?: unknown; probeHash?: unknown } | null;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    return { text };
+  }
+  const { probeHash: deployed, ...rest } = answer ?? {};
+  if (deployed === probeHash(probe)) return { text: JSON.stringify(rest) };
+  const { slug } = probe;
+  if (deployed !== undefined) {
+    return {
+      problem: `the deployed copy of ${slug} is not the ${slug}.js here: the file changed since the last deploy (any edit counts, a comment too), or another checkout deployed. ${deployHow}`,
+      text,
+    };
+  }
+  return {
+    problem:
+      rest.error === "unknown probe"
+        ? `the deployed runner does not have ${slug} (unknown probe): it was added since the last deploy, or another project or checkout deployed. ${deployHow}`
+        : `an older version of suitescript-verify deployed the runner, which does not say which copy of ${slug} it ran. An upgrade needs a deploy. ${deployHow}`,
+    text,
+  };
+}
+
 /**
  * Runs one probe, by name from the fixed list in the probes folder, through
  * the deployed runner. Nothing from a request or an argument is ever run as
@@ -399,10 +434,11 @@ export async function runProbe(
         ...refusedScratchNotes(text),
       ].join("\n"),
     );
-  const cut = cutEarly(text);
-  if (cut) throw refusal(cut);
+  // First: an answer about another copy is not this probe's, whatever it holds.
+  const copy = checkCopy(text, probe);
+  if (copy.problem) throw refusal(copy.problem);
   const scrubbed = scrub(
-    withScrubbedError(withOwnResponse(text), known),
+    withScrubbedError(withOwnResponse(copy.text), known),
     known,
   );
   if (scrubbed.problems.length > 0) {
@@ -497,7 +533,7 @@ export async function runProbe(
           probeFile,
           project,
           resultsDir,
-          scriptSource: read(probeFile),
+          scriptSource: probe.source,
           usage: usage,
           version: body.version ?? "unknown",
         }),

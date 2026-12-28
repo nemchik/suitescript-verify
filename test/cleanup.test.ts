@@ -437,6 +437,34 @@ describe("cleanup from a checkout that has no record of the deploy", () => {
     }
   });
 
+  it("says to leave the roles of another runner id alone", () => {
+    const p = project();
+    const [ours, theirs] = ["abcdefghijklmnopqrst_a", "abcdefghijklmnopqrst_b"];
+    const as = (id: string) => ({ SUITESCRIPT_VERIFY_RUNNER_ID: id });
+    const forget = () => {
+      for (const name of ["src", "applied-roles.json"]) {
+        rmSync(join(p.dir, "verification/sdf", name), { recursive: true });
+      }
+    };
+    put(p, "mail", [suitelet, custom]);
+    for (const id of [ours, theirs]) {
+      const result = approved(p, "deploy", "VIEW", as(id));
+      assert.equal(result.status, 0, result.all);
+      forget();
+    }
+    list(p);
+    const result = approvedCleanup(p, as(ours));
+    assert.equal(result.status, 0, result.all);
+    const others = activeRoles(p);
+    assert.equal(others.length, 3);
+    for (const id of others) assert.match(result.all, new RegExp(id));
+    assert.match(
+      result.all,
+      /Tick Inactive only on a role named "ssv exec <8 characters> abcdefghijklmnopqrst_a", and leave any other role alone\./,
+    );
+    assert.match(result.all, /another runner id .* same 22 characters/);
+  });
+
   it("names the probe when the account could not be listed", () => {
     const p = fresh(["mail", [suitelet, custom]]);
     put(p, "mail", [suitelet, "@permission NOPE VIEW"]);

@@ -391,8 +391,14 @@ function warnRolesLeft(
     unsure.length > 0
       ? ` Probes whose roles it cannot be sure of: ${unsure.join(", ")}.`
       : "";
+  // A role's name holds the first 22 characters of a runner id, which can be 24 long.
+  const named = runnerId.slice(0, 22);
+  const same =
+    runnerId.length < 22
+      ? ""
+      : " The name cannot tell this runner from another runner id with the same 22 characters: if the sandbox has one, leave the role alone unless you know whose it is.";
   console.error(
-    `WARNING: ${which}${from}${probes} In NetSuite, open Setup > Users/Roles > Manage Roles, look for ${left ? (left.length === 1 ? "it" : "each of them") : `each role named "${executionRoleNamePrefix}..." that ends with ${runnerId.slice(0, 22)}`}, and tick Inactive if it is not ticked.`,
+    `WARNING: ${which}${from}${probes} In NetSuite, open Setup > Users/Roles > Manage Roles, and look for ${left ? (left.length === 1 ? "it" : "each of them") : "any that is still active"}. Tick Inactive only on a role named "${executionRoleNamePrefix}<8 characters> ${named}", and leave any other role alone.${same}`,
   );
 }
 

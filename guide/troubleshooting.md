@@ -98,7 +98,7 @@ The message looks like `com.netsuite.suitescript.scriptobject.ScriptNullObjectAd
 
 ## A Suitelet probe reports that the Suitelet host call failed
 
-`run` says `The runner reported an error: the Suitelet host call failed`, `answered HTTP`, `without its X-SSV-Mode header` or `answer was not JSON`. The runner reached `requestSuitelet`, but the host did not answer with a result. A generic `UNEXPECTED_ERROR` is what `requestSuitelet` gives for a script that does not exist: deploy again (every deploy includes the host), and check that a `cleanup` has not switched it off. `SSS_REQUEST_TIME_EXCEEDED` after about 45 seconds is what a Suitelet probe running longer got in a sandbox at 2026.2 (see [Running one](probes.md#running-one)), and a heavy SuiteQL query gets it every time, so do not just run it again (see [the next entry](#a-suiteql-probe-fails-with-sss_request_time_exceeded-every-time)). Another status, an answer without the `X-SSV-Mode` header, or a body that is not JSON, means the host did not run the probe (an HTTP 200 without the header is usually a login or error page, which a redirect followed by `requestSuitelet` also gives), and the start of the body says why. A RESTlet probe that still runs shows the runner itself loads.
+`run` says `The runner reported an error: the Suitelet host call failed`, `answered HTTP`, `no X-SSV-Mode header`, `without its X-SSV-Mode header` or `answer was not JSON`. The runner reached `requestSuitelet`, but the host did not answer with a result. A generic `UNEXPECTED_ERROR` is what `requestSuitelet` gives for a script that does not exist: deploy again (every deploy includes the host), and check that a `cleanup` has not switched it off. `SSS_REQUEST_TIME_EXCEEDED` after about 45 seconds is what a Suitelet probe running longer got in a sandbox at 2026.2 (see [Running one](probes.md#running-one)), and a heavy SuiteQL query gets it every time, so do not just run it again (see [the next entry](#a-suiteql-probe-fails-with-sss_request_time_exceeded-every-time)). The host goes on working after that, so a writing probe may still be writing when `run` has already reported the failure. `HTTP 200 with an empty body` means the probe ran and its Promise never settled (see [that entry](#a-probe-that-returns-a-promise-fails-with-http-400-unexpected_error-or-an-empty-http-200)). Another status, an HTTP 200 that has a body but no `X-SSV-Mode` header, or a body that is not JSON, means the host did not run the probe (an HTTP 200 without the header is usually a login or error page, which a redirect followed by `requestSuitelet` also gives), and the start of the body says why. A RESTlet probe that still runs shows the runner itself loads.
 
 ## A SuiteQL probe fails with `SSS_REQUEST_TIME_EXCEEDED` every time
 
@@ -106,7 +106,15 @@ The query reads too much for the 45 seconds or so a Suitelet probe or a permissi
 
 ## A probe using an API secret fails with `AN_ERROR_OCCURRED_WHILE_DECRYPT_SECRET`
 
-A secret that does not exist gives the same error, so check its id first. In a sandbox at 2026.2, a secret restricted to the host scripts (`customscript_<runner id>_sl` and `customscript_<runner id>_rh`) gave it on every use. Turning on **Allow For All Scripts**, with the domain still restricted, made the secret readable, and turning it off broke it again. Do that only for a throwaway secret made for the probe. Which script id the restriction needs is **unverified**.
+A secret that does not exist and one the script may not use give this same error, so check the secret's id first, then the scripts its restriction names. In a sandbox at 2026.2 it had to name the script that runs the probe:
+
+| The probe                                       | The script that runs it       |
+| ----------------------------------------------- | ----------------------------- |
+| RESTlet, with no permission and no `@writes`    | `customscript_<runner id>_rl` |
+| Suitelet                                        | `customscript_<runner id>_sl` |
+| RESTlet that declares a permission or `@writes` | `customscript_<runner id>_rh` |
+
+A secret restricted to one of the three was refused in the other two, and one restricted to all three, or with **Allow For All Scripts** on, was readable in each. This was tested only with the secret as an HMAC key (`crypto.createSecretKey`); any other use is **unverified**.
 
 ## `run` says the deployed copy is not the probe file here
 
@@ -136,9 +144,15 @@ The scratch record was saved or refused, but the event script left no answer, so
 | `save: THROWS: ...`      | The error is not the probe's, which would have been reported. `SSS_USAGE_LIMIT_EXCEEDED` means the probe left too few units to save the answer (20 by Oracle's documentation, **unverified**). A file that the probe saved under the answer's name is not taken for one |
 | `save: saved; load: ...` | The same, for the load that runs `beforeLoad`                                                                                                                                                                                                                           |
 
-## A probe that returns a Promise fails with HTTP 400 `UNEXPECTED_ERROR`
+## A probe that returns a Promise fails with HTTP 400 `UNEXPECTED_ERROR` or an empty HTTP 200
 
-`run` says `The runner call failed: HTTP 400` with `UNEXPECTED_ERROR` in the body, within seconds. In a sandbox at 2026.2, a probe returning a Promise that never settles (`new Promise(() => {})`, or a lost `resolve`) ended the request this way in about 2 seconds, before the runner could answer, whatever its `@timeout`. Make sure every path of the probe resolves or rejects its Promise.
+The Promise never settled (`new Promise(() => {})`, or a lost `resolve`), so NetSuite ended the request before the script could answer: in about 2 seconds in the runner, whatever the probe's `@timeout`. What `run` says depends on the script that ran the probe (seen in a sandbox at 2026.2):
+
+- **The runner:** `The runner call failed: HTTP 400`, with `UNEXPECTED_ERROR` in the body.
+- **The RESTlet host:** `the RESTlet host answered HTTP 400`, with the same body.
+- **The Suitelet host:** `the Suitelet host answered HTTP 200 with an empty body`. Up to 3.0.3 the message blamed a redirect or a login page instead.
+
+Make sure every path of the probe resolves or rejects its Promise. NetSuite adds no row of its own to the execution log for this, but a row the probe logged first is there (see [Read the execution log with SuiteQL](probes.md#probes-that-do-not-cost-a-deploy)).
 
 ## A writing probe is refused: "the role this host runs under does not hold ..."
 
@@ -146,7 +160,7 @@ The host's level check read a level different from the one the probe's set decla
 
 ## A probe returns `INSUFFICIENT_PERMISSION`
 
-A probe runs under a role that holds only what it declares with `@permission` (an execution role for a Suitelet probe or a RESTlet probe that declares a permission or `@writes`, the runner's role for any other RESTlet probe), so a probe that reads a record its role cannot view gets this error. It comes after type validation, which is often still evidence. Declare the permission in the probe (see [Permissions](probes.md#permissions)) and redeploy; a probe that creates or edits a record declares `CREATE`, `EDIT` or `FULL`, which makes it a writing probe. A probe that leaves a permission out on purpose is a negative-permission probe, and this error is its result.
+A probe runs under a role that holds only what it declares with `@permission` (an execution role for a Suitelet probe or a RESTlet probe that declares a permission or `@writes`, the runner's role for any other RESTlet probe), so a probe that reads a record its role cannot view gets this error (SuiteQL words it as a missing table: at 2026.2, `Record 'file' was not found.`). It comes after type validation, which is often still evidence. Declare the permission in the probe (see [Permissions](probes.md#permissions)) and redeploy; a probe that creates or edits a record declares `CREATE`, `EDIT` or `FULL`, which makes it a writing probe. A probe that leaves a permission out on purpose is a negative-permission probe, and this error is its result.
 
 ## Every call fails with `401 INVALID_LOGIN_ATTEMPT`
 

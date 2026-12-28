@@ -51,6 +51,8 @@ export interface Account {
   folders: Record<string, number>;
   /** Scratch records, folders and every file, deployed ones too. A deploy never removes one. */
   items: Item[];
+  /** Makes `require` answer only after the script has returned, which no run showed. */
+  loadsLate: boolean;
   /** Custom record types by script id: the internal id, and the level each role on the permission list has. */
   records: Record<string, { internalId: number; roles: Record<string, Level> }>;
   /** Makes every `record.delete` and `file.delete` fail, as for an item in use. */
@@ -93,6 +95,7 @@ const freshAccount = (): Account => ({
   envType: "SANDBOX",
   folders: {},
   items: [],
+  loadsLate: false,
   records: {},
   refusesDeletes: false,
   roles: {
@@ -619,6 +622,32 @@ class ScriptServer {
     const context = vm.createContext({}, { microtaskMode: "afterEvaluate" });
     const modules = this.#modules(script, deploymentId, role, executionContext);
     const loaded = new Map<string, unknown>();
+    const factoryErrors = new Set<unknown>();
+    /**
+     * `require([path], callback, errback)` as a RESTlet and a Suitelet saw it:
+     * it answers before it returns, a factory that throws goes to the errback,
+     * and any other failure is thrown. Only an absolute path without `.js` was
+     * tried.
+     */
+    const requireLater = (
+      [path = ""]: string[],
+      callback: (made: unknown) => void,
+      errback: (error: unknown) => void,
+    ) => {
+      if (this.#account.loadsLate) return;
+      if (!path.startsWith("/SuiteScripts/") || path.endsWith(".js")) {
+        fail("MODULE_DOES_NOT_EXIST", `the fake does not resolve ${path}`);
+      }
+      let made: unknown;
+      try {
+        made = loadFile(`${path}.js`);
+      } catch (error) {
+        if (!factoryErrors.has(error)) throw error;
+        errback(error);
+        return;
+      }
+      callback(made);
+    };
     const loadFile = (path: string): unknown => {
       if (loaded.has(path)) return loaded.get(path);
       const text = fileAt(this.#account, path)?.text;
@@ -627,16 +656,24 @@ class ScriptServer {
       }
       const folder = path.slice(0, path.lastIndexOf("/"));
       const dependency = (name: string) =>
-        name.startsWith("N/")
-          ? (modules[name] ??
-            fail("MODULE_DOES_NOT_EXIST", `the fake sandbox has no ${name}`))
-          : loadFile(`${posix.join(folder, name)}.js`);
+        name === "require"
+          ? requireLater
+          : name.startsWith("N/")
+            ? (modules[name] ??
+              fail("MODULE_DOES_NOT_EXIST", `the fake sandbox has no ${name}`))
+            : loadFile(`${posix.join(folder, name)}.js`);
       let made: unknown;
       context.define = (
         names: string[],
         factory: (...given: unknown[]) => unknown,
       ) => {
-        made = factory(...names.map(dependency));
+        const given = names.map(dependency);
+        try {
+          made = factory(...given);
+        } catch (error) {
+          factoryErrors.add(error);
+          throw error;
+        }
       };
       vm.runInContext(text, context, { filename: path });
       loaded.set(path, made);

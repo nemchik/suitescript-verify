@@ -24,6 +24,7 @@ import { envNames } from "./envfile.ts";
 import {
   footprintChecks,
   formatFootprint,
+  isExecutionRoleId,
   readFootprint,
   withScriptsFound,
 } from "./footprint.ts";
@@ -31,6 +32,7 @@ import { guide, guideSection, guideUsage } from "./guide.ts";
 import { hostKeys, hosts } from "./hosts.ts";
 import { init } from "./init.ts";
 import { cutShown, scrub } from "./netsuite.ts";
+import { eventHowTo, isHandRunEvent } from "./probes.ts";
 import { cutEarly } from "./response.ts";
 import { executionRoleNamePrefix } from "./roles.ts";
 import { callRunner, knownIds, runProbe } from "./run.ts";
@@ -214,6 +216,12 @@ async function prepareDeploy(config: Config, snapshot: DeploySnapshot) {
   for (const key of hostKeys) {
     console.log(
       `Probes in the ${hosts[key].name}: ${slugs[key].join(", ") || "(none)"}`,
+    );
+  }
+  const byHand = snapshot.probes.filter(isHandRunEvent);
+  if (byHand.length > 0) {
+    console.log(
+      `User Event probes left out, to run by hand: ${byHand.map(({ slug }) => slug).join(", ")}. To run one here, ${eventHowTo}, then deploy again.`,
     );
   }
   console.log(`Files to upload: ${files.join(", ")}`);
@@ -420,8 +428,9 @@ async function cleanup(args: string[]): Promise<number> {
       `Dry run only. This ${cleanupDoes} in the sandbox, so ask the user for approval, then rerun with --approved.`,
     );
   }
-  const found = await phase("Listing what is in the sandbox", () =>
-    readFootprint(config),
+  const { footprint: found, ids } = await phase(
+    "Listing what is in the sandbox",
+    () => readFootprint(config),
   );
   console.log(
     found
@@ -446,11 +455,15 @@ async function cleanup(args: string[]): Promise<number> {
     );
     return 1;
   }
-  const { executionRoleIds, unsure } = buildSdfProject(
+  const { snapshot: whole, unknown } = withScriptsFound(config, snapshot, ids);
+  const listed =
+    ids && [...ids].filter((id) => isExecutionRoleId(config, id)).sort();
+  const { executionRoleIds, optionalScripts, unsure } = buildSdfProject(
     config,
-    withScriptsFound(config, snapshot, found),
-    { deployed: false, inAccount: found && new Set(found.executionRoles) },
+    whole,
+    { deployed: false, inAccount: listed && new Set(listed) },
   );
+  if (approved) recordSentScripts(config.sdfDir, optionalScripts);
   const status = await upload(
     config,
     approved,
@@ -462,11 +475,15 @@ async function cleanup(args: string[]): Promise<number> {
   warnRolesLeft(
     config,
     approved,
-    found?.executionRoles,
+    listed,
     new Set([...executionRoleIds, ...snapshot.appliedRoles.keys()]),
     unsure,
   );
-  return status;
+  if (unknown.length === 0) return status;
+  console.error(
+    `WARNING: ${unknown.join(" and ")} may still be on: object:list failed, so cleanup cannot tell whether another checkout deployed it, and ${approved ? "did not switch it off" : "an approved cleanup would not switch it off"}. Check the SDF login with doctor, then run cleanup again.`,
+  );
+  return approved ? status || 1 : status;
 }
 
 /** The auth id `setup-ci` registers the SDF login under. */

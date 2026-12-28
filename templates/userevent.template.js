@@ -9,7 +9,17 @@
  * record. Any other save, load or delete of a scratch record runs no probe: the
  * record's name must be a run's own, that run's request must be there and name
  * this event, and the save must come from a Suitelet. Such a save goes through
- * untouched, so nothing here throws until a probe has run.
+ * untouched, so nothing here throws until a probe has run, and no probe's code
+ * is loaded.
+ *
+ * The request holds a mark that the slot looks for in the answer. This script
+ * deletes the request before it loads the probe, so a probe cannot read the
+ * mark, and an answer file that it writes itself is not taken for its result.
+ *
+ * Only the probe that runs is loaded, with `require`, so one that cannot load
+ * fails alone. Its callback has to come before `require` returns, as it did in a
+ * RESTlet and a Suitelet at 2026.2 (not seen in an event): if it has not, that
+ * is what the slot is told.
  *
  * Its deployment names no role to run as, so it runs with the role of the slot
  * that saved (seen at 2026.2). It does not trust that: like the other hosts it
@@ -25,15 +35,33 @@
  * @NApiVersion 2.1
  * @NScriptType UserEventScript
  */
-define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
-  runtime /*PROBE_NAMES*/,
+define(["N/runtime", "require", "./scratch", "./hostshared"], (
+  runtime,
+  require,
   scratch,
   shared,
 ) => {
-  /** Each probe: its module, its parameters, the text of its permission set, the keys of that set, whether it writes and its event. */
+  /** Each probe: its event, then its parameters, the text of its permission set, the keys of that set and whether it writes. */
   const probes = new Map([
-    /*PROBE_ENTRIES*/
+    /*EVENT_ENTRIES*/
   ]);
+
+  /** Loads a probe of the list above by name, and returns its module. Throws what stopped it. */
+  const load = (name) => {
+    let loaded;
+    let failure = {
+      message: "it did not finish loading within the event",
+      name: "SSV_NOT_LOADED",
+    };
+    // A `define` function that throws goes to the last argument, and any other failure is thrown.
+    require([`%%PROBES_FOLDER%%/${name}`], (module) => {
+      loaded = { module };
+    }, (e) => {
+      failure = e;
+    });
+    if (!loaded) throw failure;
+    return loaded.module;
+  };
 
   /** The run this event belongs to, with its probe, or undefined for any save that is not a probe run's. */
   const runOf = (event, context) => {
@@ -49,7 +77,7 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
       if (!area) return undefined;
       const { request } = area;
       const entry = probes.get(request.probe);
-      return entry?.[5] === event &&
+      return entry?.[0] === event &&
         request.event === event &&
         request.type === String(context.type).toLowerCase()
         ? { area, entry, request }
@@ -64,16 +92,47 @@ define(["N/runtime" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
     const found = runOf(event, context);
     if (!found) return undefined;
     const { area, entry, request } = found;
-    return shared.runProbe(request.probe, entry, request.params, {
-      // The slot deletes the record by this id too: the probe may have renamed it.
-      answer: (body) =>
-        area.answer({ ...body, recordId: context.newRecord.id }),
+    // The slot deletes the record by this id too: the probe may have renamed it.
+    const answer = (body) =>
+      area.answer({ ...body, recordId: context.newRecord.id });
+    try {
+      area.claim();
+    } catch (e) {
+      return answer({
+        error: `its request could not be deleted: ${e?.name}: ${e?.message}`,
+      });
+    }
+    let unloaded;
+    /** Loaded only here, so after the role is checked. */
+    const probe = {
+      run: (...given) => {
+        let module;
+        try {
+          module = load(request.probe);
+        } catch (e) {
+          unloaded = `${e?.name}: ${e?.message}`;
+          return undefined;
+        }
+        return module.run(...given);
+      },
+    };
+    const [, ...facts] = entry;
+    return shared.runProbe(request.probe, [probe, ...facts], request.params, {
+      answer,
       conclude: (result, run) => {
+        if (unloaded) {
+          return answer({
+            error: `the probe could not be loaded: ${unloaded}`,
+            permissions: run.levels,
+            usage: run.usage,
+          });
+        }
         run.answerWith({
           executionContext: String(runtime.executionContext),
           returned: result,
         });
         if (run.failed) throw run.caught;
+        return undefined;
       },
       context: () => ({ event: context }),
       scratch: { open: () => area },

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, it } from "node:test";
+import { permissionKeys } from "../src/permissions.ts";
 import {
   approved,
   cli,
@@ -108,6 +109,40 @@ describe("a User Event probe runs on the scratch record", () => {
     `for (;;) query.runSuiteQL({ query: "SELECT 1 FROM DUAL" });`,
     ["N/query"],
   );
+  // One that writes its own answer, in the host's form, and never lets the host write one.
+  probe(
+    p,
+    "forges",
+    eventTags("afterSubmit"),
+    `file.create({
+       contents: JSON.stringify({ result: { executionContext: "SUITELET", returned: "forged" }, usage: { after: 1, before: 2 } }),
+       folder: context.scratch.folderId,
+       name: context.scratch.prefix + "answer.json",
+     }).save();
+     for (;;) query.runSuiteQL({ query: "SELECT 1 FROM DUAL" });`,
+    ["N/file", "N/query"],
+  );
+  probe(
+    p,
+    "peeks",
+    eventTags("beforeSubmit"),
+    `const path = "/SuiteScripts/suitescript-verify/scratch/" + context.scratch.prefix + "request.json";
+     try { return file.load({ id: path }).getContents(); } catch (e) { return e.name; }`,
+    ["N/file"],
+  );
+  const broken = (slug: string, code: string) =>
+    write(
+      p.dir,
+      `verification/probes/${slug}.js`,
+      `/**\n${eventTags("afterSubmit")
+        .map((tag) => ` * ${tag}\n`)
+        .join("")} */\n${code}\n`,
+    );
+  broken(
+    "badfactory",
+    `define([], () => { throw new Error("broken factory"); });`,
+  );
+  broken("badfile", `throw new Error("broken file");\ndefine([], () => ({}));`);
   probe(p, "traces", eventTags("beforeSubmit"), leavesTrace, ["N/file"]);
   const saves = `
     const made = record.create({ type: context.scratch.recordType });
@@ -207,16 +242,16 @@ describe("a User Event probe runs on the scratch record", () => {
       usage: {
         RESTlet: { after: 4990, before: 5000 },
         Suitelet: { after: 924, before: 960 },
-        "User Event": { after: 990, before: 990 },
+        "User Event": { after: 970, before: 970 },
       },
       version: "2026.2",
     };
     assert.deepEqual(ran(["aftersubmit", "--param", "id=7"]), expected);
     assert.deepEqual(lastAnswer(p), {
       ...expected,
-      // The request, the answer and the record.
+      // The answer and the record: the event script deleted the request.
       scratch: {
-        cleanup: { files: 2, records: 1 },
+        cleanup: { files: 1, records: 1 },
         sweep: { files: 0, records: 0 },
       },
     });
@@ -236,9 +271,9 @@ describe("a User Event probe runs on the scratch record", () => {
         returned: thrown,
         ...steps,
       });
-      // The request, the answer and the probe's own file.
+      // The answer and the probe's own file.
       assert.deepEqual(Object(lastAnswer(p)).scratch.cleanup, {
-        files: 3,
+        files: 2,
         records,
       });
       assert.deepEqual(p.scratch(), ["readme.txt"]);
@@ -277,6 +312,43 @@ describe("a User Event probe runs on the scratch record", () => {
     const off = failed("traces");
     assert.match(off, why);
     assert.match(off, /\(save: saved\)/);
+  });
+
+  it("refuses an answer that the event script did not finish", () => {
+    const said = failed("forges");
+    assert.match(said, /the User Event host gave no answer/);
+    assert.doesNotMatch(said, /forged/);
+    // The request holds what marks an answer as the host's: it is gone before the probe loads.
+    assert.equal(ran(["peeks"]).result.returned, "RCRD_DSNT_EXIST");
+  });
+
+  it("runs no probe whose request it cannot delete", () => {
+    p.change((account) => {
+      account.refusesDeletes = true;
+    });
+    const said = cli(p, ["run", "traces"]);
+    assert.equal(said.status, 1, said.all);
+    assert.match(said.stderr, /its request could not be deleted: RCRD_IN_USE/);
+    assert.equal(p.scratch().includes("trace"), false);
+  });
+
+  it("loads only the probe that runs, so one that cannot load fails alone", () => {
+    for (const [slug, why] of [
+      ["badfactory", /could not be loaded: Error: broken factory/],
+      ["badfile", /could not be loaded: Error: broken file/],
+    ] as const) {
+      assert.match(failed(slug), why);
+    }
+    // Neither the save of another probe's record nor its deletion loads one.
+    assert.equal(ran(["page"]).result, "saved");
+    assert.deepEqual(p.scratch(), ["readme.txt"]);
+  });
+
+  it("fails when the probe has not loaded by the time the event ends", () => {
+    p.change((account) => {
+      account.loadsLate = true;
+    });
+    assert.match(failed("traces"), /did not finish loading within the event/);
   });
 
   it("runs no probe in a save that is not a probe run's", () => {
@@ -472,6 +544,63 @@ describe("the User Event deployment", () => {
     assert.equal(isOn(p), undefined);
   });
 
+  it("is said to be maybe on when cleanup cannot list the account and has no other word of it", () => {
+    const p = withEvent();
+    assert.equal(approved(p, "deploy", "WRITES").status, 0);
+    dropEvent(p);
+    rmSync(join(p.dir, "verification/sdf/src"), { recursive: true });
+    rmSync(join(p.dir, "verification/sdf/applied-roles.json"));
+    const before = p.account();
+    const failing = { FAKE_FAIL_LIST: "object:list" };
+    const maybe = new RegExp(`${deployment}\\) may still be on`);
+    const dry = cli(p, ["cleanup"], failing);
+    assert.equal(dry.status, 0, dry.all);
+    assert.match(dry.all, maybe);
+    const result = approved(p, "cleanup", "CLEANUP", failing);
+    assert.equal(result.status, 1, result.all);
+    assert.match(result.all, maybe);
+    assert.equal(isOn(p), true);
+    // Everything else is off.
+    const on = Object.values(p.account().scripts)
+      .flatMap(({ deployments }) => Object.entries(deployments))
+      .filter(([, { deployed }]) => deployed)
+      .map(([id]) => id);
+    assert.deepEqual(on, [deployment]);
+    // The scripts are known when only the files cannot be listed.
+    p.change((account) => Object.assign(account, before));
+    const files = approved(p, "cleanup", "CLEANUP", {
+      FAKE_FAIL_LIST: "file:list",
+    });
+    assert.equal(files.status, 0, files.all);
+    assert.doesNotMatch(files.all, maybe);
+    assert.equal(isOn(p), false);
+  });
+
+  it("is named by doctor when another checkout deployed it, until this one knows of it", () => {
+    const p = withEvent();
+    const warns = /warn The User Event host's deployment \S+ may still be on/;
+    assert.equal(approved(p, "deploy", "WRITES").status, 0);
+    assert.doesNotMatch(cli(p, ["doctor"]).stdout, warns);
+    dropEvent(p);
+    rmSync(join(p.dir, "verification/sdf/src"), { recursive: true });
+    rmSync(join(p.dir, "verification/sdf/applied-roles.json"));
+    assert.equal(approved(p, "deploy", "VIEW").status, 0);
+    assert.equal(isOn(p), true);
+    const listings = () =>
+      readFileSync(join(p.dir, "lists.log"), "utf8").trim().split("\n").length;
+    const before = listings();
+    const told = cli(p, ["doctor"]).stdout;
+    assert.match(told, warns);
+    assert.match(told, /cleanup --approved/);
+    // One listing, as before this check.
+    assert.equal(listings() - before, 1);
+    assert.equal(approved(p, "cleanup", "CLEANUP").status, 0);
+    assert.equal(isOn(p), false);
+    assert.equal(approved(p, "deploy", "VIEW").status, 0);
+    assert.equal(isOn(p), false);
+    assert.doesNotMatch(cli(p, ["doctor"]).stdout, warns);
+  });
+
   it("does not stop a cleanup of a sandbox it was never deployed to", () => {
     const p = withEvent();
     const result = approved(p, "cleanup", "CLEANUP");
@@ -483,7 +612,7 @@ describe("the User Event deployment", () => {
 describe("the tags of a User Event probe", () => {
   it("must name one event and declare @writes, and @event is for no other probe", () => {
     const p = project();
-    probe(p, "none", ["@scriptType UserEvent", "@writes"]);
+    probe(p, "none", eventTags(""));
     probe(p, "typo", eventTags("aftersubmit"));
     probe(p, "both", eventTags("beforeLoad", "@event afterSubmit"));
     probe(p, "quiet", ["@scriptType UserEvent", "@event beforeLoad"]);
@@ -504,12 +633,91 @@ describe("the tags of a User Event probe", () => {
     assert.match(cli(p, ["run", "quiet"]).stderr, /must declare @writes/);
   });
 
-  it("leaves a project's own registered @event tag alone", () => {
+  it("leaves a project's own registered @event tag alone, in any case and on any probe", () => {
+    const env = { SUITESCRIPT_VERIFY_EXTRA_TAGS: "Event,event-id" };
     const p = project();
-    probe(p, "plain", [restlet, "@event something"]);
-    const result = cli(p, ["deploy"], {
-      SUITESCRIPT_VERIFY_EXTRA_TAGS: "event",
-    });
+    probe(p, "plain", [restlet, "@event something", "@event-id 1"]);
+    probe(p, "capital", [restlet, "@Event something"]);
+    probe(p, "hand", ["@scriptType UserEvent", "@Event Save button"]);
+    probe(p, "hand2", ["@scriptType UserEvent", "@event beforeLoad"]);
+    probe(p, "ours", eventTags("beforeLoad"));
+    const result = cli(p, ["deploy"], env);
     assert.equal(result.status, 0, result.all);
+    assert.match(result.stdout, /Probes in the User Event host: ours\n/);
+    assert.match(result.stdout, /left out, to run by hand: hand, hand2\./);
+  });
+
+  it("refuses the tag in the wrong case, but not on a probe the package does not run", () => {
+    const p = project();
+    probe(p, "client", ["@scriptType Client", "@Event click"]);
+    const alone = cli(p, ["deploy"]);
+    assert.equal(alone.status, 0, alone.all);
+    probe(p, "one", ["@scriptType UserEvent", "@Event beforeLoad", "@writes"]);
+    probe(p, "two", [restlet, "@Event beforeLoad"]);
+    const { all, status } = cli(p, ["deploy"]);
+    assert.equal(status, 1, all);
+    assert.match(all, /- one: @Event must be written @event/);
+    assert.match(all, /- two: @event is only for .*EXTRA_TAGS=event/);
+  });
+
+  it("leaves out a probe with no @event, which a person runs by hand, and says how to run it", () => {
+    const p = project();
+    probe(p, "plain", [restlet]);
+    probe(p, "hand", ["@scriptType UserEvent", "@writes", "@whatever x"]);
+    const how =
+      /declare one @event \(beforeLoad, beforeSubmit or afterSubmit\) and @writes/;
+    const result = approved(p, "deploy", "VIEW");
+    assert.equal(result.status, 0, result.all);
+    assert.match(result.stdout, /left out, to run by hand: hand\./);
+    assert.match(result.stdout, how);
+    assert.doesNotMatch(result.stdout, /hand\.js|userevent\.js/);
+    assert.match(cli(p, ["run", "hand"]).stderr, how);
+    const cleaned = approved(p, "cleanup", "CLEANUP");
+    assert.equal(cleaned.status, 0, cleaned.all);
+  });
+});
+
+describe("cleanup switches everything off whatever the tags say", () => {
+  const p = project();
+  probe(p, "plain", [restlet]);
+  probe(p, "event", eventTags("afterSubmit"));
+  const deployed = approved(p, "deploy", "WRITES");
+  const asDeployed = p.account();
+  const file = "verification/probes/changed.js";
+  const check = () => {
+    p.change((account) => Object.assign(account, asDeployed));
+    assert.equal(cli(p, ["deploy"]).status, 1);
+    const result = approved(p, "cleanup", "CLEANUP");
+    assert.equal(result.status, 0, result.all);
+    for (const { deployments } of Object.values(p.account().scripts)) {
+      for (const [id, { deployed: on }] of Object.entries(deployments)) {
+        assert.equal(on, false, id);
+      }
+    }
+  };
+  for (const [what, tags, modules] of [
+    ["an unknown tag", [restlet, "@flavor x"]],
+    ["a bad @param", [restlet, "@param bad"]],
+    ["a bad @permission", [suitelet, "@permission NOPE VIEW"]],
+    ["a bad @timeout", [suitelet, "@timeout 900"]],
+    ["a module it may not import", [restlet], ["N/email"]],
+    ["a bad @event", eventTags("aftersubmit")],
+    ["no @writes", ["@scriptType UserEvent", "@event beforeLoad"]],
+    ["a tag in the wrong case", ["@scriptType UserEvent", "@Event beforeLoad"]],
+  ] as [string, string[], string[]?][]) {
+    it(`with ${what}`, () => {
+      assert.equal(deployed.status, 0, deployed.all);
+      probe(p, "changed", tags, undefined, modules);
+      check();
+      rmSync(join(p.dir, file));
+    });
+  }
+
+  it("with more sets of permissions than there are slots", () => {
+    const keys = [...permissionKeys].slice(0, 40);
+    for (const [index, key] of keys.entries()) {
+      probe(p, `set${index}`, [suitelet, `@permission ${key} VIEW`]);
+    }
+    check();
   });
 });

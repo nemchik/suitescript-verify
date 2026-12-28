@@ -17,7 +17,10 @@ export const hostKeys = [
 export type ProbeHost = (typeof hostKeys)[number];
 
 /** The parts of a probe that decide where it runs; `parseTimeout` needs them before the probe exists. */
-export type Placement = Pick<Probe, "permissions" | "scriptType" | "writes">;
+export type Placement = Pick<
+  Probe,
+  "hasEvent" | "permissions" | "scriptType" | "writes"
+>;
 
 /** What a deploy or cleanup decided, as the deployments of a script depend on it. */
 export interface DeploymentPlan {
@@ -93,7 +96,7 @@ export const needsExecutionRole = (
 ) => probe.permissions.length > 0 || probe.writes;
 
 /** Whether a probe declares this `@scriptType`, in any case. */
-const isType = (probe: Placement, scriptType: string) =>
+export const isType = (probe: Pick<Probe, "scriptType">, scriptType: string) =>
   probe.scriptType.toLowerCase() === scriptType;
 
 const source =
@@ -201,7 +204,8 @@ export const hosts: Record<ProbeHost, Host> = {
     objectType: "usereventscript",
     optional: true,
     probeKind: "a User Event probe",
-    runs: (probe) => isType(probe, "userevent"),
+    // One with no `@event` is run by hand, as every User Event probe was before this host.
+    runs: (probe) => isType(probe, "userevent") && probe.hasEvent,
     suffix: "ue",
     title: "ssv event",
   },

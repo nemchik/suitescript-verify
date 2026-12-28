@@ -664,7 +664,7 @@ describe("doctor's footprint lines", () => {
       p.dir,
       "files.json",
       JSON.stringify({
-        [`${folder}/probes`]: `${folder}/probes/gone.js\n${folder}/probes/old.js\n`,
+        [folder]: `${folder}/probes/gone.js\n${folder}/probes/old.js\n`,
       }),
     );
     // Two execution roles retired by an earlier deploy or cleanup, one active, and the runner's role: only the retired ones count, read from the generated folder with no account call.
@@ -825,7 +825,7 @@ describe("doctor's footprint lines", () => {
       p.dir,
       "files.json",
       JSON.stringify({
-        [`${folder}/probes`]: `${folder}/probes/gone.js
+        [folder]: `${folder}/probes/gone.js
 `,
       }),
     );

@@ -252,6 +252,17 @@ const forwardedEntries = (forwarded: Probe[], runnerId: string) =>
     )
     .join(" ");
 
+/** The User Event host's list of its probes: their event and what the shared sequence checks. It loads their code by name. */
+const loadedEventEntries = (events: Probe[], runnerId: string) =>
+  events
+    .map((probe) =>
+      JSON.stringify([
+        probe.slug,
+        [probe.event, probe.params, ...hostTableValues(runnerId)(probe)],
+      ]),
+    )
+    .join(", ");
+
 /** The Suitelet host's list of the User Event probes it saves a scratch record for: their parameters, permission set and event, never their code. */
 const eventEntries = (events: Probe[], runnerId: string) =>
   events
@@ -386,11 +397,12 @@ function generateScripts(
     "restlet-host": restletHostScript,
     runner,
     suitelet: hostScript,
-    "user-event": generateScript(
-      events,
-      template("userevent.template.js"),
-      (probe) => [...hostTableValues(runnerId)(probe), probe.event],
-    ),
+    "user-event": template("userevent.template.js")
+      .replace("/*EVENT_ENTRIES*/", () => loadedEventEntries(events, runnerId))
+      .replace(
+        "%%PROBES_FOLDER%%",
+        `/SuiteScripts/${runnerFolder(runnerId)}/probes`,
+      ),
   };
   const build = fingerprint(
     [...hostKeys.map((key) => scripts[key]), scratch, shared].join("\0"),
@@ -519,8 +531,8 @@ export const optionalScripts = (runnerId: string) =>
  * The record of the execution roles an approved deploy or cleanup applied to
  * the account, beside the generated `src/`: a role object in `Objects` may have
  * been written by a dry run or by a deploy that failed, and never reached it.
- * It also names the optional scripts an approved deploy sent, which a later one
- * must switch off when no probe needs them any more.
+ * It also names the optional scripts an approved deploy or cleanup sent, which a
+ * later deploy must switch off when no probe needs them.
  */
 const appliedRolesFile = (sdfDir: string) => join(sdfDir, "applied-roles.json");
 
@@ -589,7 +601,7 @@ export function recordAppliedRoles(sdfDir: string, ids: Iterable<string>) {
 }
 
 /**
- * Adds the optional scripts a deploy is about to send to the record. Call it
+ * Adds the optional scripts a deploy or cleanup is about to send to the record. Call it
  * before the SuiteCloud CLI: a deploy that fails halfway may still have applied
  * one, and one that is on but not recorded would stay on.
  */
@@ -635,8 +647,8 @@ function appliedRoleObjects(sdfDir: string, roleId: string) {
     : new Map([...roles].filter(([id]) => known.roles.has(id)));
 }
 
-/** The optional scripts that an approved deploy sent, or without a readable record the ones the generated folder holds. */
-function sentScripts(sdfDir: string, runnerId: string) {
+/** The optional scripts that an approved deploy or cleanup from here sent, or without a readable record the ones the generated folder holds. */
+export function sentScripts(sdfDir: string, runnerId: string) {
   const known = readApplied(sdfDir);
   const objects = join(sdfDir, "src", "Objects");
   return new Set(

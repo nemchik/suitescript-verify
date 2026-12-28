@@ -4,7 +4,7 @@ A probe that declares `@scriptType UserEvent` runs in the **User Event host**, a
 
 ## Writing one
 
-Name one event with `@event beforeLoad`, `@event beforeSubmit` or `@event afterSubmit`, and declare `@writes`: a record is saved to run the probe, so its role can write, and a person approves it at deploy like any [writing probe](deploy.md). Without either tag, `run` and `deploy` stop.
+Name one event with `@event beforeLoad`, `@event beforeSubmit` or `@event afterSubmit`, and declare `@writes`: a record is saved to run the probe, so its role can write, and a person approves it at deploy like any [writing probe](deploy.md). With `@event` and no `@writes`, `run` and `deploy` stop. One with no `@event` is a script that a person runs by hand: `deploy` leaves it out and says so, and `run` says how to change it.
 
 ```js
 /**
@@ -47,6 +47,8 @@ Run it like any other: `suitescript-verify run <probe>`.
 
 The slot deletes the record, by its name and by its id, and the files of the run, whether or not the save failed.
 
+**`run` fails when the User Event host left no answer,** for example because the probe used up the script's units. The answer comes back through a file in the scratch folder, where the probe can write too. So the host deletes the request, which holds a random mark, before it loads the probe, and the slot takes only an answer that repeats the mark: a file that the probe wrote itself is not taken for its result. This guards against mistakes, not against a probe that replaces a built-in function the host uses to write its answer.
+
 ## What a result does not show
 
 **A save from another context can skip the event.** A User Event deployment lists the execution contexts it runs in, and a save from any other context skips it without an error. These probes run in one context, `SUITELET`, the only one their deployment lists, so a result says nothing about a save in the UI, a CSV import, a RESTlet or client-side `N/record`. Name the context when you write down a finding, and check the contexts on your own script's deployment before you rely on it.
@@ -57,8 +59,8 @@ The record is a custom record with one field, so a claim about a transaction or 
 
 - **One deployment, for every User Event probe,** because at 2026.2 NetSuite kept only one deployment of a User Event script for each record type. Its ids end in `_ue`.
 - **It adds no permissions.** The deployment names no role to run as, and at 2026.2 the event then ran with the role of the script that saved the record: the probe's own [execution role](probes.md#permissions). The User Event host reads that role's levels itself, and refuses the probe if they are not the declared ones.
-- **Only a probe run runs a probe.** The slot leaves a request in the scratch folder before it saves. The User Event host runs a probe only when the record's name belongs to a run whose request is there, for that event, from a Suitelet. Every other save of a scratch record goes through.
+- **A save with no request runs no probe.** The slot leaves a request in the scratch folder before it saves. The User Event host runs a probe only when the record's name belongs to a run whose request is there, for that event, from a Suitelet, and it takes each request once. Every other save of a scratch record goes through. This keeps ordinary saves apart, not writing probes: a Suitelet probe that writes such a request and saves the record itself does run the User Event probe it names, but only one with the same set of permissions as its own.
 - **The deployment's audience** is the execution roles of the User Event probes and the runner's role. That this audience lets the event run is **unverified**.
-- **It exists only when a project has such a probe.** SDF cannot delete a script, so once deployed it stays in the account: the next `deploy` without a User Event probe switches it off, and so does `cleanup`. `deploy` knows of it from `applied-roles.json` (see [Deploy](deploy.md)), and `cleanup` also looks in the account.
+- **It exists only when a project has such a probe.** SDF cannot delete a script, so once deployed it stays in the account: the next `deploy` without a User Event probe switches it off, and so does `cleanup`. `deploy` knows only of one that a `deploy` or `cleanup` from the same checkout sent (see [Deploy](deploy.md)). `cleanup` also looks in the account.
 
-A User Event probe that cannot load makes every save and delete of a scratch record from a Suitelet fail, also for other probes, because the User Event host loads all its probes at once (**unverified**). Keep code at module scope rare.
+The User Event host loads only the probe that runs, once it knows that the save is that probe's own and that the role is right. A probe that cannot load fails alone, with `the probe could not be loaded`. It is loaded with `require`, which in a RESTlet and a Suitelet at 2026.2 answered before it returned. That it does so in an event too is **unverified**: if it does not, `run` says that the probe did not finish loading.

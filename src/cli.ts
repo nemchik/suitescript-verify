@@ -44,6 +44,7 @@ import {
   ask,
   confirmWrite,
   flagValue,
+  phase,
   positionals,
   requireSandbox,
   saveEnv,
@@ -109,9 +110,15 @@ async function doctor(args: string[]): Promise<number> {
   if (!inVerificationFolder(project, config)) {
     const login = await sdfLoginStep(config);
     checks.push(login);
-    const selfCheck = await selfCheckStep(config);
+    const selfCheck = await phase("Asking the runner for its self-check", () =>
+      selfCheckStep(config),
+    );
     checks.push(selfCheck);
-    checks.push(...(await footprintChecks(config, login.ok)));
+    checks.push(
+      ...(await phase("Reading what is in the sandbox", () =>
+        footprintChecks(config, login.ok),
+      )),
+    );
   }
   console.log(formatChecks(checks));
   return config.problems.length === 0 && checks.every((c) => c.ok) ? 0 : 1;
@@ -158,8 +165,8 @@ function setupCommand(args: string[]): Promise<number> {
       return {
         ...deployApproval(snapshot.probes, config.runnerId),
         deploy: async () => {
-          prepareDeploy(config, snapshot);
-          return deploySteps(config, snapshot, true);
+          await prepareDeploy(config, snapshot);
+          return deploySteps(config, snapshot);
         },
       };
     },
@@ -192,11 +199,10 @@ function readSnapshot(config: Config) {
 }
 
 /** Generates the runner with its deployments on and says what a deploy uploads. Sends nothing. */
-function prepareDeploy(config: Config, snapshot: DeploySnapshot) {
-  const { files, restletHostSlugs, slugs, suiteletSlugs } = buildSdfProject(
-    config,
-    snapshot,
-    { deployed: true },
+async function prepareDeploy(config: Config, snapshot: DeploySnapshot) {
+  const { files, restletHostSlugs, slugs, suiteletSlugs } = await phase(
+    "Generating the SDF project",
+    () => buildSdfProject(config, snapshot, { deployed: true }),
   );
   console.log(`Probes in the runner: ${slugs.join(", ") || "(none)"}`);
   console.log(
@@ -211,7 +217,7 @@ function prepareDeploy(config: Config, snapshot: DeploySnapshot) {
 async function deploy(args: string[]): Promise<number> {
   const config = configure(args, true);
   const snapshot = readSnapshot(config);
-  prepareDeploy(config, snapshot);
+  await prepareDeploy(config, snapshot);
   await requireSdfLogin(config);
   const approved = args.includes("--approved");
   const { included, table, word } = deployApproval(
@@ -234,12 +240,35 @@ async function deploy(args: string[]): Promise<number> {
           : "no writing probes are included"
       }).`,
     );
+    return deployDryRun(config, snapshot);
   }
-  return deploySteps(config, snapshot, approved);
+  return deploySteps(config, snapshot);
 }
 
 /**
- * One of the two SDF deploys behind `deploy`. Step 1 (`rolesOnly`) writes only
+ * The dry run behind `deploy`: only the whole project, step 2 of an approved
+ * deploy. It writes nothing, so it leaves out step 1, whose roles it holds too,
+ * and the login checks after the first (ADR 0005).
+ */
+async function deployDryRun(config: Config, snapshot: DeploySnapshot) {
+  console.log(`
+This dry-runs the whole project in one SDF deploy. The approved deploy runs two SDF deploys behind the one typed word: step 1, the execution roles, active, then step 2, the whole project.`);
+  buildSdfProject(config, snapshot, { deployed: true });
+  const status = await upload(
+    config,
+    false,
+    "SDF dry run of the whole project",
+  );
+  if (status !== 0) {
+    console.error(
+      "The dry run failed. Nothing was deployed: fix the cause, then run deploy again.",
+    );
+  }
+  return status;
+}
+
+/**
+ * One of the two SDF deploys behind `deploy --approved`. Step 1 (`rolesOnly`) writes only
  * the runner's role and the current execution roles, active and without the
  * scratch permission, so the whole project's record type (step 2) finds every
  * role it names active. Returns the SuiteCloud CLI's status.
@@ -247,7 +276,6 @@ async function deploy(args: string[]): Promise<number> {
 async function deployStep(
   config: Config,
   snapshot: DeploySnapshot,
-  approved: boolean,
   { label, rolesOnly }: { label: string; rolesOnly: boolean },
 ) {
   console.log(`
@@ -257,37 +285,39 @@ Deploy ${label}`);
     deployed: true,
     rolesOnly,
   });
-  const status = await upload(config, approved);
+  const status = await upload(
+    config,
+    true,
+    rolesOnly
+      ? "SDF deploy of the execution roles"
+      : "SDF deploy of the whole project",
+  );
   // Only a real deploy that succeeded put the roles in the account: a later deploy may retire only those (#140).
-  if (approved && status === 0) {
+  if (status === 0) {
     recordAppliedRoles(config.sdfDir, executionRoleIds);
   }
   return status;
 }
 
-/** The two SDF deploys behind `deploy`; a failure in step 1 stops before step 2. */
-async function deploySteps(
-  config: Config,
-  snapshot: DeploySnapshot,
-  approved: boolean,
-) {
-  const first = await deployStep(config, snapshot, approved, {
+/** The two SDF deploys behind `deploy --approved`; a failure in step 1 stops before step 2. */
+async function deploySteps(config: Config, snapshot: DeploySnapshot) {
+  const first = await deployStep(config, snapshot, {
     label: "step 1 of 2: the execution roles, active.",
     rolesOnly: true,
   });
   if (first !== 0) {
     console.error(
-      `Deploy step 1 of 2 (the execution roles) failed, so step 2 (the whole project) did not run. Nothing is lost: run deploy ${approved ? "--approved " : ""}again to put it right.`,
+      `Deploy step 1 of 2 (the execution roles) failed, so step 2 (the whole project) did not run. Nothing is lost: run deploy --approved again to put it right.`,
     );
     return first;
   }
-  const second = await deployStep(config, snapshot, approved, {
+  const second = await deployStep(config, snapshot, {
     label: "step 2 of 2: the whole project.",
     rolesOnly: false,
   });
   if (second !== 0) {
     console.error(
-      `Deploy step 2 of 2 (the whole project) failed. Step 1 is applied; run deploy ${approved ? "--approved " : ""}again to put it right.`,
+      `Deploy step 2 of 2 (the whole project) failed. Step 1 is applied; run deploy --approved again to put it right.`,
     );
   }
   return second;
@@ -306,7 +336,9 @@ async function emptyScratch(config: Config) {
     );
   let text: string;
   try {
-    text = await callRunner(creds, config.runnerId, { emptyScratch: true });
+    text = await phase("Emptying the scratch area", () =>
+      callRunner(creds, config.runnerId, { emptyScratch: true }),
+    );
   } catch (error) {
     throw failure((error as Error).message.replace(/\s+/g, " ").trim());
   }
@@ -346,7 +378,9 @@ async function cleanup(args: string[]): Promise<number> {
       "Dry run only. This empties the scratch area, then turns the runner's, the Suitelet host's and the RESTlet host's deployments off and the execution roles inactive in the sandbox, so ask the user for approval, then rerun with --approved.",
     );
   }
-  const found = await readFootprint(config);
+  const found = await phase("Listing what is in the sandbox", () =>
+    readFootprint(config),
+  );
   console.log(
     found
       ? `\n${formatFootprint(config, found)}\n`
@@ -363,18 +397,21 @@ async function cleanup(args: string[]): Promise<number> {
       );
     }
   }
-  if (!(await sdfLoginPasses(config))) {
-    if (approved) {
-      console.error(
-        "The deployments are still on: once this is fixed, run cleanup --approved again.",
-      );
-    }
+  // A dry run writes nothing: its first check is enough.
+  if (approved && !(await sdfLoginPasses(config))) {
+    console.error(
+      "The deployments are still on: once this is fixed, run cleanup --approved again.",
+    );
     return 1;
   }
   const { executionRoleIds } = buildSdfProject(config, snapshot, {
     deployed: false,
   });
-  const status = await upload(config, approved);
+  const status = await upload(
+    config,
+    approved,
+    approved ? "SDF deploy switching everything off" : "SDF dry run",
+  );
   if (approved && status === 0) {
     recordAppliedRoles(config.sdfDir, executionRoleIds);
   }
@@ -419,7 +456,7 @@ ${hint}`);
 }
 
 /**
- * The SDF login check before each SDF deploy: a prompt or an earlier step may
+ * The SDF login check before each approved SDF deploy: a prompt or an earlier step may
  * have taken a while. False, with the reason printed, so the caller can say
  * what is already applied. Call it before the build, since it takes seconds: a
  * file added to the generated folder meanwhile would be uploaded.
@@ -439,11 +476,13 @@ async function sdfLoginPasses(config: Config): Promise<boolean> {
  * One SDF deploy (or its dry run) of the generated project: call it right after
  * the build. When the SuiteCloud CLI fails for a known cause, says how to fix it.
  */
-async function upload(config: Config, approved: boolean) {
-  const { output, status } = await suitecloud(process.cwd(), config, [
-    "project:deploy",
-    ...(approved ? [] : ["--dryrun"]),
-  ]);
+async function upload(config: Config, approved: boolean, name: string) {
+  const { output, status } = await phase(name, () =>
+    suitecloud(process.cwd(), config, [
+      "project:deploy",
+      ...(approved ? [] : ["--dryrun"]),
+    ]),
+  );
   if (status !== 0) printHints(output);
   return status;
 }
@@ -563,7 +602,9 @@ function requireDefaultAuthId(config: Config): string {
 async function requireSdfLogin(config: Config) {
   const { account } = requireSandbox(config);
   const authId = requireDefaultAuthId(config);
-  const { info, stored } = await readStoredSdfLogin(config, authId);
+  const { info, stored } = await phase("Checking the SDF login", () =>
+    readStoredSdfLogin(config, authId),
+  );
   const login = `the SDF login that defaultAuthId in ${shownProjectJson(config)} names`;
   const check = `To see which account it is for, the user runs npx suitecloud account:manageauth --info <defaultAuthId> in their own terminal, ${WITH_PASSKEY}.`;
   if (!stored) {

@@ -313,17 +313,32 @@ describe("deploy builds the runner from the probes", () => {
       assert.equal(allCalls(p).length, 4);
     });
 
-    it("previews both deploys in the dry run", () => {
+    it("dry-runs only the whole project, and says the approved deploy runs two steps", () => {
       const p = project();
       write(p.dir, "verification/probes/one.js", probeSource(writing));
       const result = cli(p, ["deploy"]);
       assert.equal(result.status, 0, result.all);
-      const both = allCalls(p);
-      assert.equal(both.length, 2);
-      for (const c of both) {
-        assert.deepEqual(c.args, ["project:deploy", "--dryrun"]);
-      }
-      assert.deepEqual(both.at(0)?.files, []);
+      const [only, ...more] = allCalls(p);
+      assert.deepEqual(more, []);
+      assert.deepEqual(only?.args, ["project:deploy", "--dryrun"]);
+      assert.match(result.stdout, /approved deploy runs two SDF deploys/);
+      // It holds every role step 1 of the approved deploy writes.
+      assert.equal(approved(p).status, 0);
+      const [first, second] = lastTwo(p);
+      assert.deepEqual(
+        roleFiles(only?.objectFiles ?? []),
+        roleFiles(first.objectFiles),
+      );
+      assert.deepEqual(only?.objects, second.objects);
+    });
+
+    it("says nothing was deployed when the dry run fails", () => {
+      const p = project();
+      write(p.dir, "verification/probes/one.js", probeSource(writing));
+      const result = cli(p, ["deploy"], { FAKE_FAIL_CALL: "1" });
+      assert.equal(result.status, 1, result.all);
+      assert.match(result.stderr, /dry run failed\. Nothing was deployed/);
+      assert.doesNotMatch(result.all, /is applied/);
     });
 
     it("restores the current roles, slots and record type in two deploys after a cleanup", () => {

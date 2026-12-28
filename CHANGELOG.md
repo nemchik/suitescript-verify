@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.1.0](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v3.0.3...suitescript-verify-v3.1.0) (2026-12-28)
+
+
+### Features
+
+* refuse a result from an outdated deployed copy ([#198](https://github.com/nemchik/suitescript-verify/issues/198)) ([ff6b9a2](https://github.com/nemchik/suitescript-verify/commit/ff6b9a2068c37e850b5b0036494439d64ddc1d27)), refs [#163](https://github.com/nemchik/suitescript-verify/issues/163)
+
+
+### Bug Fixes
+
+* name the RESTlet host in the Method line of its results pages ([#193](https://github.com/nemchik/suitescript-verify/issues/193)) ([d584e37](https://github.com/nemchik/suitescript-verify/commit/d584e37a0b8e2bbd6cee8661706fcb42cb21e040))
+* read a probe's modules more exactly, and let no probe problem stop cleanup ([#199](https://github.com/nemchik/suitescript-verify/issues/199)) ([2660c81](https://github.com/nemchik/suitescript-verify/commit/2660c815ec5722488aad32e7a5ad4fa971e63d51))
+
 ## [3.0.3](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v3.0.2...suitescript-verify-v3.0.3) (2026-12-28)
 
 

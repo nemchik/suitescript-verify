@@ -14,6 +14,7 @@ import {
 import {
   anchored,
   differingPaths,
+  hostEntry,
   isRunnable,
   isSlug,
   listDifferences,
@@ -21,7 +22,6 @@ import {
   type Probe,
   read,
   readExpect,
-  routeOf,
   sortKeys,
   tagProblems,
 } from "./probes.ts";
@@ -151,7 +151,7 @@ export const graceSeconds = 15;
 
 /** Whether a probe's limit is the most its script type allows, where NetSuite answers itself. */
 const atCeiling = (probe: Probe) =>
-  probe.timeoutSeconds >= routeOf(probe).ceiling;
+  probe.timeoutSeconds >= hostEntry(probe).ceiling;
 
 /** How long the CLI waits for a probe, in seconds: its limit, plus the grace at its ceiling. */
 export const secondsToWait = (probe: Probe) =>
@@ -161,8 +161,8 @@ export const secondsToWait = (probe: Probe) =>
 export const timedOutMessage = (probe: Probe) =>
   `${probe.slug} timed out after ${secondsToWait(probe)} seconds, so there is no result. It may still be running in NetSuite. ${
     atCeiling(probe)
-      ? `Its limit is the most ${routeOf(probe).label} allows: split it, or narrow what it reads.`
-      : `To give it more time, declare @timeout <seconds> (up to ${routeOf(probe).ceiling}) in its JSDoc block.`
+      ? `Its limit is the most ${hostEntry(probe).probeKind} allows: split it, or narrow what it reads.`
+      : `To give it more time, declare @timeout <seconds> (up to ${hostEntry(probe).ceiling}) in its JSDoc block.`
   }`;
 
 /** Raised when the runner did not answer within the probe's time limit. */

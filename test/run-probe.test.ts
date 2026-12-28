@@ -3267,20 +3267,31 @@ describe("Suitelet probes", () => {
     });
   });
 
-  it("drafts a results page that names the method as a deployed Suitelet called by the runner", () => {
-    const p = project();
-    withProbe(p, suitelet, "page");
-    p.script(...ok({ result: 1, scriptType: "Suitelet", version: "2026.2" }));
-    assert.equal(cli(p, ["run", "page", "--draft"]).status, 0);
-    const text = readFileSync(
-      join(p.dir, "docs", "verification", "results", "page.md"),
-      "utf8",
-    );
-    assert.match(
-      text,
-      /\*\*Method:\*\* deployed Suitelet \(the suitescript-verify Suitelet host, called by the runner\)/,
-    );
-  });
+  for (const [host, tags, method] of [
+    ["the runner", restlet, "deployed RESTlet (the suitescript-verify runner)"],
+    [
+      "the Suitelet host",
+      suitelet,
+      "deployed Suitelet (the suitescript-verify Suitelet host, called by the runner)",
+    ],
+    [
+      "the RESTlet host",
+      `${restlet}\n * @permission LIST_CUSTJOB VIEW`,
+      "deployed RESTlet (the suitescript-verify RESTlet host, called by the runner through the Suitelet host)",
+    ],
+  ] as const) {
+    it(`drafts a results page that names the method of a probe in ${host}`, () => {
+      const p = project();
+      withProbe(p, tags, "page");
+      p.script(...ok({ result: 1, version: "2026.2" }));
+      assert.equal(cli(p, ["run", "page", "--draft"]).status, 0);
+      const text = readFileSync(
+        join(p.dir, "docs", "verification", "results", "page.md"),
+        "utf8",
+      );
+      assert.ok(text.includes(`- **Method:** ${method}\n`), text);
+    });
+  }
 
   it("reports a failed host call the runner saw, without crashing", () => {
     const p = project();

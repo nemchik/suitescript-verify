@@ -1,43 +1,5 @@
 import { createPrivateKey, sign } from "node:crypto";
-
-/** The script types deployed for a runner id: the runner (`rl`), the Suitelet host (`sl`) and the RESTlet host (`rh`: `rl` is the runner's). */
-export type ScriptType = "rl" | "sl" | "rh";
-
-const scriptFiles = {
-  rh: { file: "restlethost.js", title: "ssv restlet" },
-  rl: { file: "restlet.js", title: "ssv runner" },
-  sl: { file: "suitelet.js", title: "ssv suitelet" },
-} as const;
-
-/**
- * The names a script of `type` takes from the runner id: the script and
- * deployment ids (ending in the type), the File Cabinet folder the runner and
- * its hosts share, the script file and the name shown in the account (at most
- * 37 characters). Each fits the platform's 40 characters with an id of up to
- * 24.
- */
-export const scriptNames = (runnerId: string, type: ScriptType) => ({
-  deployId: `customdeploy_${runnerId}_${type}`,
-  file: scriptFiles[type].file,
-  folder: runnerId.replaceAll("_", "-"),
-  scriptId: `customscript_${runnerId}_${type}`,
-  title: `${scriptFiles[type].title} ${runnerId}`,
-});
-
-/**
- * The runner a generated object file belongs to, from its name: its id, and
- * whether 1.x wrote it (the `_runner` suffix). The runner's own object (`_rl`)
- * its Suitelet host's (`_sl`) and its RESTlet host's (`_rh`) all belong to it. Undefined for any other
- * file.
- */
-export function runnerOfObjectFile(
-  file: string,
-): { id: string; legacy: boolean } | undefined {
-  const match = /^customscript_([a-z0-9_]+)_(rl|sl|rh|runner)\.xml$/.exec(file);
-  return match?.[1] === undefined
-    ? undefined
-    : { id: match[1], legacy: match[2] === "runner" };
-}
+import { scriptNames } from "./hosts.ts";
 
 const host = (account: string) =>
   account.trim().toLowerCase().replace(/_/g, "-");
@@ -46,7 +8,7 @@ export const tokenUrl = (account: string) =>
   `https://${host(account)}.suitetalk.api.netsuite.com/services/rest/auth/oauth2/v1/token`;
 
 export const restletUrl = (account: string, runnerId: string) => {
-  const { deployId, scriptId } = scriptNames(runnerId, "rl");
+  const { deployId, scriptId } = scriptNames(runnerId, "runner");
   return `https://${host(account)}.restlets.api.netsuite.com/app/site/hosting/restlet.nl?script=${scriptId}&deploy=${deployId}`;
 };
 

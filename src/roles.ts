@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { type ScriptType, scriptNames } from "./netsuite.ts";
 import {
   isWriting,
   type Probe,
@@ -156,8 +155,6 @@ export const scratchRecordRoleIds = (
 export interface Slot {
   /** The deployment's script id. */
   deploymentId: string;
-  /** The slot's number, `_s<index>`. */
-  index: number;
   /** The permission set text of the role the slot runs as (see `permissionSetKey`). */
   key: string;
   /** The slugs of the probes that go through this slot. */
@@ -214,7 +211,6 @@ export function planSlots(
     const entry = key === undefined ? undefined : sets.get(key);
     return {
       deploymentId: slotDeploymentId(runnerId, index),
-      index,
       key: key ?? "",
       probes: entry?.probes ?? [],
       restlet: entry?.restlet ?? false,
@@ -228,9 +224,3 @@ export function planSlots(
   }
   return { slotOf, slots };
 }
-
-/** The deployment ids of one of the runner's scripts: the Suitelet host has one per slot, the runner and the RESTlet host one each. */
-export const deploymentIds = (runnerId: string, type: ScriptType): string[] =>
-  type === "sl"
-    ? Array.from({ length: slotCount }, (_, i) => slotDeploymentId(runnerId, i))
-    : [scriptNames(runnerId, type).deployId];

@@ -11,7 +11,17 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
-import { runnerOfObjectFile, scriptNames } from "./netsuite.ts";
+import {
+  byHost,
+  type Deployment,
+  type DeploymentPlan,
+  hostKeys,
+  hosts,
+  type ProbeHost,
+  runnerFolder,
+  runnerOfObjectFile,
+  scriptNames,
+} from "./hosts.ts";
 import {
   isRestletHosted,
   isRunnable,
@@ -34,7 +44,6 @@ import {
   type Slot,
   scratchRecordRoleIds,
   scratchSetKey,
-  slotChar,
 } from "./roles.ts";
 import {
   scratchFolderName,
@@ -152,7 +161,7 @@ const scratchRecordObject = (runnerId: string, roleIds: string[]) =>
 
 /** The scratch marker file's path as a script reads it, in the scratch folder inside the runner's folder. */
 const scratchMarkerPath = (runnerId: string) =>
-  `/SuiteScripts/${scriptNames(runnerId, "rl").folder}/${scratchFolderName}/${scratchMarkerFile}`;
+  `/SuiteScripts/${runnerFolder(runnerId)}/${scratchFolderName}/${scratchMarkerFile}`;
 
 /** The runner's role object: its name comes from the runner id and fits the platform's 40 characters. */
 const runnerRoleObject = (roleId: string, runnerId: string) =>
@@ -273,13 +282,6 @@ const hostTableValues = (runnerId: string) => (probe: Probe) => {
   return [setKey, permkeys, writes];
 };
 
-/** The names of the three scripts a runner id has: the runner, the Suitelet host and the RESTlet host. */
-const hostNames = (runnerId: string) => ({
-  restletHost: scriptNames(runnerId, "rh"),
-  runner: scriptNames(runnerId, "rl"),
-  suitelet: scriptNames(runnerId, "sl"),
-});
-
 /** The placeholder the build fingerprint replaces, left in place while it is computed. */
 const BUILD = "%%BUILD%%";
 
@@ -296,10 +298,9 @@ function generateScripts(
   { slotOf, slots }: ReturnType<typeof planSlots>,
 ): {
   build: string;
-  host: string;
-  restletHost: string;
-  runner: string;
   scratch: string;
+  /** Each host's own script. */
+  scripts: Record<ProbeHost, string>;
   shared: string;
 } {
   const {
@@ -307,7 +308,8 @@ function generateScripts(
     runner: restlets,
     suitelet: suitelets,
   } = probesByHost(probes);
-  const { restletHost: restletNames, suitelet: host } = hostNames(runnerId);
+  const restletNames = scriptNames(runnerId, "restlet-host");
+  const host = scriptNames(runnerId, "suitelet");
   const slugList = (list: Probe[]) =>
     list
       .map((probe) => probe.slug)
@@ -357,22 +359,22 @@ function generateScripts(
     template("restlethost.template.js"),
     hostTableValues(runnerId),
   ).replace("/*SLOT_ENTRIES*/", slotEntries(slots));
-  const hash = createHash("sha256")
-    .update(runner)
-    .update(hostScript)
-    .update(restletHostScript)
-    .update(scratch)
-    .update(shared);
+  const scripts: Record<ProbeHost, string> = {
+    "restlet-host": restletHostScript,
+    runner,
+    suitelet: hostScript,
+  };
+  const hash = createHash("sha256");
+  for (const key of hostKeys) hash.update(scripts[key]);
+  hash.update(scratch).update(shared);
   for (const { slug, source } of probes) {
     hash.update(`\0${slug}\0${source}`);
   }
   const build = hash.digest("hex").slice(0, 12);
   return {
     build,
-    host: hostScript.replace(BUILD, build),
-    restletHost: restletHostScript,
-    runner: runner.replace(BUILD, build),
     scratch,
+    scripts: byHost((key) => scripts[key].replace(BUILD, build)),
     shared,
   };
 }
@@ -391,83 +393,48 @@ export function buildFingerprint({
   ).build;
 }
 
-/** A script's SDF object: its ids, file, name and role, and whether it is deployed. */
-const scriptObject = (
-  name: string,
-  names: ReturnType<typeof scriptNames>,
-  roleId: string,
-  deployed: boolean,
-) =>
-  template(name)
-    .replaceAll("%%SCRIPT_ID%%", names.scriptId)
-    .replaceAll("%%DEPLOY_ID%%", names.deployId)
-    .replaceAll("%%FOLDER%%", names.folder)
-    .replaceAll("%%FILE%%", names.file)
-    .replaceAll("%%TITLE%%", names.title)
-    .replace("%%DEPLOYED%%", deployed ? "T" : "F")
-    .replaceAll("%%ROLE_ID%%", roleId);
-
 /**
- * The Suitelet host's SDF object: one deployment per slot, each running as its
- * slot's execution role (`runasrole`), for the runner's role only and never
- * online. A slot no probe uses is switched off, like every slot in cleanup.
+ * One deployment, called by its audience only: the one place that writes them,
+ * so what must hold for every host is decided here and not in the table. It is
+ * on only when the project is deployed (cleanup is not) and its host asks for
+ * it. One with no audience, or with no role to run as where its type's template
+ * takes one, is a mistake in the table, and nothing is deployed.
  */
-const suiteletObject = (
-  names: ReturnType<typeof scriptNames>,
-  runnerRoleId: string,
-  slots: Slot[],
-  deployed: boolean,
-) =>
-  template("sdf/suitelet.xml")
-    .replaceAll("%%SCRIPT_ID%%", names.scriptId)
-    .replaceAll("%%FOLDER%%", names.folder)
-    .replaceAll("%%FILE%%", names.file)
-    .replaceAll("%%TITLE%%", names.title)
-    .replace("%%DEPLOYMENTS%%", () =>
-      slots
-        .map((slot) =>
-          template("sdf/suitelet-deployment.xml")
-            .replaceAll("%%DEPLOY_ID%%", slot.deploymentId)
-            .replaceAll("%%TITLE%%", `${names.title} s${slotChar(slot.index)}`)
-            .replace("%%DEPLOYED%%", deployed && slot.used ? "T" : "F")
-            .replaceAll("%%ROLE_ID%%", runnerRoleId)
-            // Cleanup runs every slot as the runner's role, so no deployment names an execution role.
-            .replaceAll(
-              "%%RUN_AS_ROLE%%",
-              deployed ? slot.role.id : runnerRoleId,
-            ),
-        )
-        .join(""),
-    );
-
-/**
- * The RESTlet host's SDF object. A RESTlet deployment cannot run as a role, so
- * it runs as its caller: its audience is the execution roles of the slots that
- * RESTlet probes go through (the runner's role only when none does, since an
- * audience cannot be empty, and then the deployment is off).
- */
-const restletHostObject = (
-  names: ReturnType<typeof scriptNames>,
-  runnerRoleId: string,
-  slots: Slot[],
+export const deploymentObject = (
+  objectType: string,
+  { audience, id, on, runAsRole, title }: Deployment,
   deployed: boolean,
 ) => {
-  // Cleanup points the audience at the runner's role, so it names no execution role.
-  const audience = deployed
-    ? [...new Set(slots.filter((slot) => slot.restlet).map((s) => s.role.id))]
-    : [];
-  return template("sdf/restlet-host.xml")
-    .replaceAll("%%SCRIPT_ID%%", names.scriptId)
-    .replaceAll("%%DEPLOY_ID%%", names.deployId)
-    .replaceAll("%%FOLDER%%", names.folder)
-    .replaceAll("%%FILE%%", names.file)
-    .replaceAll("%%TITLE%%", names.title)
-    .replace("%%DEPLOYED%%", deployed && audience.length > 0 ? "T" : "F")
-    .replace(
-      "%%AUDIENCE%%",
-      (audience.length > 0 ? audience : [runnerRoleId])
-        .map((id) => `[${id}]`)
-        .join("|"),
+  const xml = template(`sdf/${objectType}-deployment.xml`);
+  if (audience.length === 0) throw new Error(`${id} has no audience`);
+  if (xml.includes("%%RUN_AS_ROLE%%") && !runAsRole) {
+    throw new Error(`${id} has no run-as role`);
+  }
+  return xml
+    .replace("%%DEPLOY_ID%%", id)
+    .replace("%%AUDIENCE%%", audience.map((role) => `[${role}]`).join("|"))
+    .replace("%%DEPLOYED%%", deployed && on ? "T" : "F")
+    .replace("%%RUN_AS_ROLE%%", runAsRole ?? "")
+    .replace("%%TITLE%%", title);
+};
+
+/** A host's SDF object: its script and every deployment of it. */
+const scriptObject = (key: ProbeHost, plan: DeploymentPlan) => {
+  const { deployments, description, file, objectType } = hosts[key];
+  const { scriptId, title } = scriptNames(plan.runnerId, key);
+  return template("sdf/script.xml")
+    .replaceAll("%%OBJECT_TYPE%%", objectType)
+    .replace("%%DESCRIPTION%%", () => description)
+    .replace("%%SCRIPT_ID%%", scriptId)
+    .replace("%%FOLDER%%", runnerFolder(plan.runnerId))
+    .replace("%%FILE%%", file)
+    .replace("%%TITLE%%", title)
+    .replace("%%DEPLOYMENTS%%", () =>
+      deployments(plan)
+        .map((deployment) =>
+          deploymentObject(objectType, deployment, plan.deployed),
+        )
+        .join(""),
     );
 };
 
@@ -692,18 +659,17 @@ function writeRolesOnlyProject(
   writeFileSync(join(src, "deploy.xml"), template("sdf/deploy-roles.xml"));
 }
 
-/** Writes the project's SDF files: package, config, manifest, deploy and every object (roles, scratch record type, the three scripts). */
+/** Writes the project's SDF files: package, config, manifest, deploy and every object (roles, scratch record type, each host's script). */
 function writeSdfObjects(
   sdfDir: string,
   roleId: string,
   runnerId: string,
-  plan: ReturnType<typeof planSlots>,
+  slots: Slot[],
   current: Map<string, ExecutionRole>,
   deployed: boolean,
 ) {
   const src = join(sdfDir, "src");
   const objects = join(src, "Objects");
-  const { restletHost, runner, suitelet } = hostNames(runnerId);
   writeProjectBasics(sdfDir, roleId, runnerId);
   for (const role of current.values()) {
     writeFileSync(
@@ -733,20 +699,14 @@ function writeSdfObjects(
   }
   writeFileSync(
     join(src, "deploy.xml"),
-    template("sdf/deploy.xml").replaceAll("%%FOLDER%%", runner.folder),
+    template("sdf/deploy.xml").replaceAll("%%FOLDER%%", runnerFolder(runnerId)),
   );
-  writeFileSync(
-    join(objects, `${runner.scriptId}.xml`),
-    scriptObject("sdf/runner.xml", runner, roleId, deployed),
-  );
-  writeFileSync(
-    join(objects, `${suitelet.scriptId}.xml`),
-    suiteletObject(suitelet, roleId, plan.slots, deployed),
-  );
-  writeFileSync(
-    join(objects, `${restletHost.scriptId}.xml`),
-    restletHostObject(restletHost, roleId, plan.slots, deployed),
-  );
+  for (const key of hostKeys) {
+    writeFileSync(
+      join(objects, `${scriptNames(runnerId, key).scriptId}.xml`),
+      scriptObject(key, { deployed, roleId, runnerId, slots }),
+    );
+  }
 }
 
 /** Writes the generated scripts, the scratch folder's marker and the probe copies into the runner's File Cabinet folder. Returns the files written, relative to it. */
@@ -756,20 +716,16 @@ function writeFileCabinet(
   runnerId: string,
   plan: ReturnType<typeof planSlots>,
 ): string[] {
-  const { restletHost, runner, suitelet } = hostNames(runnerId);
-  const scripts = generateScripts(probes, runnerId, plan);
-  const files: string[] = [
-    runner.file,
-    suitelet.file,
-    restletHost.file,
-    "scratch.js",
-    "hostshared.js",
-  ];
-  writeFileSync(join(folder, runner.file), scripts.runner);
-  writeFileSync(join(folder, suitelet.file), scripts.host);
-  writeFileSync(join(folder, restletHost.file), scripts.restletHost);
-  writeFileSync(join(folder, "scratch.js"), scripts.scratch);
-  writeFileSync(join(folder, "hostshared.js"), scripts.shared);
+  const { scratch, scripts, shared } = generateScripts(probes, runnerId, plan);
+  const files: string[] = [];
+  for (const [file, text] of [
+    ...hostKeys.map((key) => [hosts[key].file, scripts[key]] as const),
+    ["scratch.js", scratch] as const,
+    ["hostshared.js", shared] as const,
+  ]) {
+    writeFileSync(join(folder, file), text);
+    files.push(file);
+  }
   mkdirSync(join(folder, scratchFolderName), { recursive: true });
   writeFileSync(
     join(folder, scratchFolderName, scratchMarkerFile),
@@ -802,9 +758,8 @@ export function buildSdfProject(
   /** The current execution roles' ids: what a successful real deploy or cleanup of this project applies. */
   executionRoleIds: string[];
   files: string[];
-  slugs: string[];
-  restletHostSlugs: string[];
-  suiteletSlugs: string[];
+  /** The slugs of the probes that run in each host. */
+  slugs: Record<ProbeHost, string[]>;
 } {
   const probes = snapshot.probes.filter(isRunnable);
   // A tag in the wrong case (`@ScriptType`) may be why a probe is not runnable, so every probe is checked for it. Cleanup, which uploads nothing new, is not stopped by one.
@@ -829,7 +784,7 @@ export function buildSdfProject(
     src,
     "FileCabinet",
     "SuiteScripts",
-    hostNames(runnerId).runner.folder,
+    runnerFolder(runnerId),
   );
   const stash = stashDir(sdfDir);
   const retired = [...snapshot.appliedRoles]
@@ -855,19 +810,17 @@ export function buildSdfProject(
   removeFolder(objects);
   removeFolder(join(src, "FileCabinet"));
   mkdirSync(objects, { recursive: true });
-  const byHost = probesByHost(probes);
+  const hosted = probesByHost(probes);
   const facts = {
     executionRoleIds: [...current.keys()],
     files: [] as string[],
-    restletHostSlugs: byHost["restlet-host"].map((probe) => probe.slug),
-    slugs: byHost.runner.map((probe) => probe.slug),
-    suiteletSlugs: byHost.suitelet.map((probe) => probe.slug),
+    slugs: byHost((key) => hosted[key].map((probe) => probe.slug)),
   };
   if (rolesOnly) {
     writeRolesOnlyProject(sdfDir, roleId, runnerId, current);
     return facts;
   }
-  writeSdfObjects(sdfDir, roleId, runnerId, plan, current, deployed);
+  writeSdfObjects(sdfDir, roleId, runnerId, plan.slots, current, deployed);
   for (const { file, xml } of retired) writeFileSync(join(objects, file), xml);
   removeFolder(stash);
   mkdirSync(join(folder, "probes"), { recursive: true });

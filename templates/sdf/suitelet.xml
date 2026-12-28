@@ -1,9 +1,0 @@
-<suitelet scriptid="%%SCRIPT_ID%%">
-  <description>Runs one version-controlled Suitelet probe by name in a sandbox, when the suitescript-verify runner asks, under the execution role of its deployment. Never available without login. Source: the project's verification folder, through suitescript-verify.</description>
-  <isinactive>F</isinactive>
-  <name>%%TITLE%%</name>
-  <notifyowner>F</notifyowner>
-  <scriptfile>[/SuiteScripts/%%FOLDER%%/%%FILE%%]</scriptfile>
-  <scriptdeployments>
-%%DEPLOYMENTS%%  </scriptdeployments>
-</suitelet>

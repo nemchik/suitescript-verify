@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.0.3](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v3.0.2...suitescript-verify-v3.0.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* keep deploying when Node is switched in another shell ([#188](https://github.com/nemchik/suitescript-verify/issues/188)) ([76f9fec](https://github.com/nemchik/suitescript-verify/commit/76f9fece6be6a2041164c53680104357d1f551ba))
+* run every probe through one shared sequence that a probe cannot change ([#192](https://github.com/nemchik/suitescript-verify/issues/192)) ([8a11e74](https://github.com/nemchik/suitescript-verify/commit/8a11e7461a4577a3acf3ba8a9555ab4fea8de3f6))
+
+
+### Performance Improvements
+
+* make deploys and dry runs faster, and show each phase with its time ([#191](https://github.com/nemchik/suitescript-verify/issues/191)) ([4b8de63](https://github.com/nemchik/suitescript-verify/commit/4b8de63ed217a6197af3357bb6dbce2c49e4d61f))
+
 ## [3.0.2](https://github.com/nemchik/suitescript-verify/compare/suitescript-verify-v3.0.1...suitescript-verify-v3.0.2) (2026-12-27)
 
 

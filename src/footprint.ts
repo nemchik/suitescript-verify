@@ -2,9 +2,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import type { Check } from "./doctor.ts";
-import { type ScriptType, scriptNames } from "./netsuite.ts";
+import { hostKeys, hosts, runnerFolder, scriptNames } from "./hosts.ts";
 import { isRunnable, listProbes } from "./probes.ts";
-import { deploymentIds, runnerPrefix, runnerRolePermissions } from "./roles.ts";
+import { planSlots, runnerPrefix, runnerRolePermissions } from "./roles.ts";
 import { callSuiteql } from "./run.ts";
 import { scratchFolderName, scratchRecordId } from "./scratch.ts";
 import { requireSandbox, suitecloud } from "./shared.ts";
@@ -16,7 +16,7 @@ import { requireSandbox, suitecloud } from "./shared.ts";
  * up again.
  */
 export interface Footprint {
-  /** Deployments of the scripts found: the runner's, the Suitelet host's slots and the RESTlet host's. */
+  /** Deployments of the hosts whose script was found, in the order of the table of hosts. */
   deployments: string[];
   /** The runner's files in its folder, probes included, the scratch folder's apart: a stale probe file or an old root `runner.js` marked. */
   files: { path: string; stale: "probe" | "runner" | false }[];
@@ -30,7 +30,11 @@ export interface Footprint {
 }
 
 /** The object types `object:list` is asked for: the scripts, the scratch record type and the roles. */
-const objectTypes = ["restlet", "suitelet", "customrecordtype", "role"];
+const objectTypes = [
+  ...new Set(hostKeys.map((key) => hosts[key].objectType)),
+  "customrecordtype",
+  "role",
+];
 
 /** Every custom object id (`customscript_…`, `customrole_…`, `customrecord_…`) in the CLI's output, lower-cased. */
 export const objectIds = (output: string): Set<string> =>
@@ -47,7 +51,7 @@ export const filePaths = (output: string): string[] =>
   );
 
 const folderOf = (config: Config) =>
-  `/SuiteScripts/${scriptNames(config.runnerId, "rl").folder}`;
+  `/SuiteScripts/${runnerFolder(config.runnerId)}`;
 
 /** Whether `id` is one of this runner id's execution roles (never the runner's own role). */
 export const isExecutionRoleId = (config: Config, id: string) =>
@@ -121,15 +125,24 @@ export async function readFootprint(
     return undefined;
   }
   const ids = objectIds(objects);
-  const names = (type: ScriptType) => scriptNames(config.runnerId, type);
-  const scripts = (["rl", "sl", "rh"] as const)
-    .map((type) => names(type).scriptId)
-    .filter((id) => ids.has(id));
+  const found = hostKeys.filter((key) =>
+    ids.has(scriptNames(config.runnerId, key).scriptId),
+  );
+  const scripts = found.map(
+    (key) => scriptNames(config.runnerId, key).scriptId,
+  );
   // A 1.x runner under the same id, which may still be deployed.
   const oldRunner = `customscript_${config.runnerId}_runner`;
   if (ids.has(oldRunner)) scripts.push(oldRunner);
-  const deployments = (["rl", "sl", "rh"] as const).flatMap((type) =>
-    ids.has(names(type).scriptId) ? deploymentIds(config.runnerId, type) : [],
+  // The deployment ids are the same whatever the probes: a plan with none has them all.
+  const plan = {
+    deployed: true,
+    roleId: config.roleId,
+    runnerId: config.runnerId,
+    slots: planSlots(config.runnerId, []).slots,
+  };
+  const deployments = found.flatMap((key) =>
+    hosts[key].deployments(plan).map(({ id }) => id),
   );
   const slugs = currentSlugs(config);
   const scratchPrefix = `${folder}/${scratchFolderName}/`;

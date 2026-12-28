@@ -1,0 +1,9 @@
+<%%OBJECT_TYPE%% scriptid="%%SCRIPT_ID%%">
+  <description>%%DESCRIPTION%%</description>
+  <isinactive>F</isinactive>
+  <name>%%TITLE%%</name>
+  <notifyowner>F</notifyowner>
+  <scriptfile>[/SuiteScripts/%%FOLDER%%/%%FILE%%]</scriptfile>
+  <scriptdeployments>
+%%DEPLOYMENTS%%  </scriptdeployments>
+</%%OBJECT_TYPE%%>

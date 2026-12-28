@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { byHost, hostKeys, hosts, type Placement } from "./hosts.ts";
 import { moduleProblems, type ProbeImports, probeImports } from "./modules.ts";
 import { permissionKeys } from "./permissions.ts";
 
@@ -83,76 +84,18 @@ function parseParams(block: string): Pick<Probe, "paramProblems" | "params"> {
 /** How long `run` waits for a probe without a `@timeout`, unless its script type allows less. */
 export const defaultTimeoutSeconds = 60;
 
-/** The most a RESTlet probe's `@timeout` may declare: NetSuite's per-execution limit for RESTlets (unverified). */
-export const maxTimeoutSeconds = 300;
+/** The host a probe runs in: the runner itself, or a script host it is reached through. Undefined when no host runs it. */
+const hostOf = (probe: Placement) =>
+  hostKeys.find((key) => hosts[key].runs(probe));
 
-/**
- * The most a Suitelet probe may declare: the runner reaches the Suitelet host
- * through `requestSuitelet`, which gave up with SSS_REQUEST_TIME_EXCEEDED at
- * about 45 seconds in a sandbox at NetSuite 2026.2. A RESTlet probe that
- * declares a permission runs behind the same call (runner, then slot, then
- * RESTlet host), and `requestRestlet` gave up at about 46 seconds, so it has
- * the same maximum.
- */
-export const suiteletMaxTimeoutSeconds = 45;
-
-/** The script a probe runs in. */
-export type ProbeHost = "restlet-host" | "runner" | "suitelet";
-
-/** What a probe's `@timeout` and its timeout message depend on: where the probe runs. */
-type Route = {
-  /** The most seconds `@timeout` may declare: NetSuite cuts the probe off there. */
-  ceiling: number;
-  /** Where the probe runs: the runner itself, the Suitelet host (through a slot) or the RESTlet host (through a slot, then `requestRestlet`). */
-  host: ProbeHost;
-  /** The kind of probe, as a timeout message names it. */
-  label: string;
-  /** Why the ceiling is what it is, when it is below the usual one. */
-  why: string;
-};
-
-/** The parts of a probe that decide where it runs; `parseTimeout` needs them before the probe exists. */
-type Placement = Pick<Probe, "permissions" | "scriptType" | "writes">;
-
-/**
- * Where a probe runs decides its ceiling and how to word it: a Suitelet probe
- * and a RESTlet probe reached through a slot (it declares a permission or
- * `@writes`) go through requestSuitelet and requestRestlet; any other RESTlet
- * probe runs in the runner itself.
- */
-export const routeOf = (probe: Placement): Route => {
-  if (isSuitelet(probe)) {
-    return {
-      ceiling: suiteletMaxTimeoutSeconds,
-      host: "suitelet",
-      label: "a Suitelet probe",
-      why: " for a Suitelet probe, since requestSuitelet gave up at about 45 seconds in a sandbox at 2026.2",
-    };
-  }
-  if (isRestlet(probe) && needsExecutionRole(probe)) {
-    return {
-      ceiling: suiteletMaxTimeoutSeconds,
-      host: "restlet-host",
-      label: "a RESTlet probe that declares a permission or @writes",
-      why: " for a RESTlet probe that declares a permission or @writes, since it runs through requestSuitelet and requestRestlet, which gave up at about 45 and 46 seconds in a sandbox at 2026.2",
-    };
-  }
-  return {
-    ceiling: maxTimeoutSeconds,
-    host: "runner",
-    label: "a RESTlet probe",
-    why: "",
-  };
-};
-
-/** The most seconds this probe's `@timeout` may declare. */
-export const timeoutCeiling = (probe: Placement) => routeOf(probe).ceiling;
+/** What the table of hosts says of the host a probe runs in; for a probe that is not runnable, what it says of the runner. */
+export const hostEntry = (probe: Placement) => hosts[hostOf(probe) ?? "runner"];
 
 function parseTimeout(
   block: string,
   probe: Placement,
 ): Pick<Probe, "timeoutProblems" | "timeoutSeconds"> {
-  const { ceiling, why } = routeOf(probe);
+  const { ceiling, ceilingWhy } = hostEntry(probe);
   const fallback = Math.min(defaultTimeoutSeconds, ceiling);
   const values = [
     ...block.matchAll(/^[ \t]*\*?[ \t]*@timeout\b[ \t]*(.*)$/gm),
@@ -169,7 +112,7 @@ function parseTimeout(
   const seconds = /^[0-9]+$/.test(value) ? Number(value) : Number.NaN;
   if (!(seconds >= 1 && seconds <= ceiling)) {
     return problem(
-      `@timeout "${value}" must be a whole number of seconds from 1 to ${ceiling}${why}: @timeout <seconds>`,
+      `@timeout "${value}" must be a whole number of seconds from 1 to ${ceiling}${ceilingWhy}: @timeout <seconds>`,
     );
   }
   return { timeoutProblems: [], timeoutSeconds: seconds };
@@ -317,43 +260,20 @@ export function listProbes(
     .map((slug) => parseProbe(slug, read(join(dir, `${slug}.js`)), extraTags));
 }
 
-/** Whether a declared `@scriptType` is Suitelet, in any case. */
-const isSuiteletType = (scriptType: string) =>
-  scriptType.toLowerCase() === "suitelet";
-
-export const isRestlet = (probe: Pick<Probe, "scriptType">) =>
-  probe.scriptType.toLowerCase() === "restlet";
-
-/** A Suitelet probe runs in the Suitelet host, which the runner calls. */
-export const isSuitelet = (probe: Pick<Probe, "scriptType">) =>
-  isSuiteletType(probe.scriptType);
-
-/** Whether a probe that declares these permissions and `@writes` runs under an execution role: it declares a permission or writes (every writing probe holds the scratch permissions). */
-export const needsExecutionRole = (
-  probe: Pick<Probe, "permissions" | "writes">,
-) => probe.permissions.length > 0 || probe.writes;
-
 /** A RESTlet probe that declares a permission, or `@writes` with or without one: it runs in the RESTlet host, reached through its set's Suitelet slot. */
 export const isRestletHosted = (probe: Placement) =>
-  routeOf(probe).host === "restlet-host";
+  hostOf(probe) === "restlet-host";
 
 /** A probe that goes through a Suitelet host slot: a Suitelet probe, or a RESTlet probe that declares a permission or `@writes`. */
-export const needsSlot = (probe: Probe) => routeOf(probe).host !== "runner";
+export const needsSlot = (probe: Probe) =>
+  isRunnable(probe) && hostOf(probe) !== "runner";
 
-/** The runnable probes grouped by where they run, the one place the three hosts are told apart. */
-export const probesByHost = (probes: Probe[]) => ({
-  "restlet-host": probes.filter(
-    (probe) => isRestlet(probe) && routeOf(probe).host === "restlet-host",
-  ),
-  runner: probes.filter(
-    (probe) => isRestlet(probe) && routeOf(probe).host === "runner",
-  ),
-  suitelet: probes.filter(isSuitelet),
-});
+/** The runnable probes grouped by where they run. */
+export const probesByHost = (probes: Probe[]) =>
+  byHost((key) => probes.filter((probe) => hostOf(probe) === key));
 
 /** A probe the runner can run, itself or through a script host. */
-export const isRunnable = (probe: Probe) =>
-  isRestlet(probe) || isSuitelet(probe);
+export const isRunnable = (probe: Probe) => hostOf(probe) !== undefined;
 
 /** The output a probe produced when it was verified, if it declared one. */
 export function readExpect(slug: string, dir: string): unknown {

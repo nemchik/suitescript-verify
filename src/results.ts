@@ -1,5 +1,5 @@
 import { relative } from "node:path";
-import { isSuitelet, type Probe } from "./probes.ts";
+import { hostEntry, type Probe } from "./probes.ts";
 import type { Usage } from "./usage.ts";
 
 /** A draft results page: the test, the NetSuite version, the results, and empty explanation and decision sections for a person to fill in. */
@@ -25,11 +25,7 @@ export function resultsDraft(options: {
 - **NetSuite version:** ${options.version}
 - **Account type:** sandbox
 - **Date:** ${options.date}
-- **Method:** ${
-    isSuitelet(options.probe)
-      ? "deployed Suitelet (the suitescript-verify Suitelet host, called by the runner)"
-      : "deployed RESTlet (the suitescript-verify runner)"
-  }
+- **Method:** ${hostEntry(options.probe).method}
 - **Probe:** [${probeFrom(options.project)}](${probeFrom(options.resultsDir)})
 
 ## Test

@@ -3,10 +3,11 @@ import { join } from "node:path";
 import type { Config } from "./config.ts";
 import type { Check } from "./doctor.ts";
 import { hostKeys, hosts, runnerFolder, scriptNames } from "./hosts.ts";
-import { isRunnable, listProbes } from "./probes.ts";
+import { isRunnable, listProbes, probesByHost } from "./probes.ts";
 import { planSlots, runnerPrefix, runnerRolePermissions } from "./roles.ts";
 import { callSuiteql } from "./run.ts";
 import { scratchFolderName, scratchRecordId } from "./scratch.ts";
+import { type DeploySnapshot, optionalScripts, sentScripts } from "./sdf.ts";
 import { requireSandbox, suitecloud } from "./shared.ts";
 
 /**
@@ -83,12 +84,12 @@ async function list(config: Config, args: string[]) {
   }
 }
 
-/** The probe file paths in the account's probes folder, listed once; undefined when the listing failed. */
-async function listProbeFiles(config: Config): Promise<string[] | undefined> {
+/** The paths in the runner's folder and the folders in it (`file:list` is recursive), listed once; undefined when the listing failed. */
+async function listRunnerFiles(config: Config): Promise<string[] | undefined> {
   const output = await list(config, [
     "file:list",
     "--folder",
-    `${folderOf(config)}/probes`,
+    folderOf(config),
   ]);
   return output === undefined ? undefined : filePaths(output);
 }
@@ -99,19 +100,47 @@ const isStale = (slugs: Set<string>, path: string) => {
   return slug !== undefined && !slugs.has(slug);
 };
 
-/** The probe files in the account's probes folder that no probe in this project has now. */
-export async function staleProbeFiles(
-  config: Config,
-): Promise<string[] | undefined> {
-  const paths = await listProbeFiles(config);
+/** The probe files among the runner's that no probe in this project has now. */
+function staleProbeFiles(config: Config, paths: string[]) {
   const slugs = currentSlugs(config);
-  return paths?.filter((path) => isStale(slugs, path));
+  return paths.filter(
+    (path) =>
+      path.startsWith(`${folderOf(config)}/probes/`) && isStale(slugs, path),
+  );
 }
 
-/** Reads the footprint of this runner id; undefined when a listing failed. */
-export async function readFootprint(
-  config: Config,
-): Promise<Footprint | undefined> {
+/**
+ * A warning for each optional script whose file is in the account, but that no
+ * probe here needs and nothing sent from here: another checkout deployed it, and
+ * a deploy from here does not switch it off. The files cannot tell whether it is
+ * still on.
+ */
+function strayScripts(config: Config, paths: string[]): Check[] {
+  const hosted = probesByHost(listProbes(config.probesDir, config.extraTags));
+  const sent = sentScripts(config.sdfDir, config.runnerId);
+  return optionalScripts(config.runnerId)
+    .filter(
+      ({ id, key }) =>
+        hosted[key].length === 0 &&
+        !sent.has(id) &&
+        paths.includes(`${folderOf(config)}/${hosts[key].file}`),
+    )
+    .map(({ key }) => ({
+      name: `The ${hosts[key].name}'s deployment ${scriptNames(config.runnerId, key).deployId} may still be on: its file is in the sandbox, but no probe here needs it and it was not deployed from here`,
+      next: "Another checkout with this runner id deployed it, and a deploy from here does not switch it off. If that checkout still uses it, leave it. Otherwise the user runs cleanup --approved, which switches it off, then deploy --approved. Deploys from here keep it off from then on.",
+      ok: true,
+      warn: true,
+    }));
+}
+
+/** What the listings gave: the ids of every script, record type and role, and the footprint of this runner id. Each is undefined when a listing it needs failed. */
+export interface Listed {
+  footprint: Footprint | undefined;
+  ids: Set<string> | undefined;
+}
+
+/** Lists what is in the account. */
+export async function readFootprint(config: Config): Promise<Listed> {
   const folder = folderOf(config);
   const objects = await list(config, ["object:list", "--type", ...objectTypes]);
   // `file:list` is recursive: the root listing holds the probes too.
@@ -121,10 +150,24 @@ export async function readFootprint(
     "--folder",
     `${folder}/${scratchFolderName}`,
   ]);
-  if (objects === undefined || root === undefined || scratch === undefined) {
-    return undefined;
-  }
-  const ids = objectIds(objects);
+  const ids = objects === undefined ? undefined : objectIds(objects);
+  return {
+    footprint:
+      ids === undefined || root === undefined || scratch === undefined
+        ? undefined
+        : footprintOf(config, ids, root, scratch),
+    ids,
+  };
+}
+
+/** The footprint of this runner id in the listings of the objects, the runner's folder and the scratch folder. */
+function footprintOf(
+  config: Config,
+  ids: Set<string>,
+  root: string,
+  scratch: string,
+): Footprint {
+  const folder = folderOf(config);
   const found = hostKeys.filter((key) =>
     ids.has(scriptNames(config.runnerId, key).scriptId),
   );
@@ -139,6 +182,7 @@ export async function readFootprint(
     deployed: true,
     roleId: config.roleId,
     runnerId: config.runnerId,
+    scratchRecord: scratchRecordId(config.runnerId),
     slots: planSlots(config.runnerId, []).slots,
   };
   const deployments = found.flatMap((key) =>
@@ -164,6 +208,40 @@ export async function readFootprint(
     scratchFiles: filePaths(scratch),
     scratchRecord: ids.has(scratchRecordId(config.runnerId)),
     scripts,
+  };
+}
+
+/**
+ * The optional scripts that `cleanup` must switch `off`: one the listing found,
+ * whichever checkout deployed it, or that a deploy from here sent. With no scratch record type in the account there can
+ * be no deployment on it, and a project that names one would fail and leave the
+ * runner on. When the objects could not be listed, a probe that needs the script
+ * counts, and `unknown` holds what is left: each script that may be on, but that
+ * cleanup does not switch off.
+ */
+export function scriptsToSwitchOff(
+  config: Config,
+  snapshot: DeploySnapshot,
+  ids: Set<string> | undefined,
+): { off: Set<string>; unknown: string[] } {
+  const hosted = probesByHost(snapshot.probes);
+  const optional = optionalScripts(config.runnerId);
+  const off = optional.filter(({ id, key }) => {
+    const sent = snapshot.sentScripts.has(id);
+    return ids
+      ? ids.has(id) || (sent && ids.has(scratchRecordId(config.runnerId)))
+      : sent || hosted[key].length > 0;
+  });
+  return {
+    off: new Set(off.map(({ id }) => id)),
+    unknown: ids
+      ? []
+      : optional
+          .filter((one) => !off.includes(one))
+          .map(
+            ({ key }) =>
+              `the ${hosts[key].name}'s deployment (${scriptNames(config.runnerId, key).deployId})`,
+          ),
   };
 }
 
@@ -257,7 +335,8 @@ export async function footprintChecks(
   loginOk: boolean,
 ): Promise<Check[]> {
   const checks: Check[] = [];
-  const stale = loginOk ? await staleProbeFiles(config) : undefined;
+  const paths = loginOk ? await listRunnerFiles(config) : undefined;
+  const stale = paths && staleProbeFiles(config, paths);
   let warnings: string[] | undefined;
   let unread: string | undefined;
   let held: string[] | undefined;
@@ -282,6 +361,7 @@ export async function footprintChecks(
     name: `Stale probe files: ${stale === undefined ? "not read" : stale.length}; inactive execution roles: ${inactiveExecutionRoles(config)} (counted in this checkout's generated folder; cleanup leaves roles inactive and the next deploy makes current ones active)`,
     ok: true,
   });
+  checks.push(...strayScripts(config, paths ?? []));
   if (unread !== undefined) {
     checks.push(
       refusedRead("Custom record types", unread, openRecordTypesQuery),

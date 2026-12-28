@@ -24,12 +24,15 @@ import { envNames } from "./envfile.ts";
 import {
   footprintChecks,
   formatFootprint,
+  isExecutionRoleId,
   readFootprint,
+  scriptsToSwitchOff,
 } from "./footprint.ts";
 import { guide, guideSection, guideUsage } from "./guide.ts";
 import { hostKeys, hosts } from "./hosts.ts";
 import { init } from "./init.ts";
 import { cutShown, scrub } from "./netsuite.ts";
+import { eventHowTo, isHandRunEvent } from "./probes.ts";
 import { cutEarly } from "./response.ts";
 import { executionRoleNamePrefix } from "./roles.ts";
 import { callRunner, knownIds, runProbe } from "./run.ts";
@@ -39,6 +42,7 @@ import {
   type DeploySnapshot,
   readDeploySnapshot,
   recordAppliedRoles,
+  recordSentScripts,
 } from "./sdf.ts";
 import { selfCheckStep } from "./selfcheck.ts";
 import { setup } from "./setup.ts";
@@ -68,7 +72,7 @@ Commands:
                                        Save a setting in .env.local
   setup-ci                             Register the SDF login (account:setup:ci)
   deploy [--approved]                  Dry-run the runner deployment; --approved deploys, from your own terminal
-  run <probe> [--param name=value ...] [--draft]              Run one RESTlet or Suitelet probe through the runner; --draft writes a results page
+  run <probe> [--param name=value ...] [--draft]              Run one RESTlet, Suitelet or User Event probe through the runner; --draft writes a results page
   cleanup [--approved]                 List what the runner id left in the sandbox; --approved empties the scratch area, switches the deployments off and the execution roles inactive (dry run without it)
   ${guideUsage.padEnd(37)}Print the installed guide: the README, or the guide file of that name (for example guide troubleshooting); needs no setup
   version, --version                   Print the package version
@@ -214,6 +218,12 @@ async function prepareDeploy(config: Config, snapshot: DeploySnapshot) {
       `Probes in the ${hosts[key].name}: ${slugs[key].join(", ") || "(none)"}`,
     );
   }
+  const byHand = snapshot.probes.filter(isHandRunEvent);
+  if (byHand.length > 0) {
+    console.log(
+      `User Event probes left out, to run by hand: ${byHand.map(({ slug }) => slug).join(", ")}. To run one here, ${eventHowTo}, then deploy again.`,
+    );
+  }
   console.log(`Files to upload: ${files.join(", ")}`);
 }
 
@@ -284,10 +294,12 @@ async function deployStep(
   console.log(`
 Deploy ${label}`);
   if (!(await sdfLoginPasses(config))) return 1;
-  const { executionRoleIds } = buildSdfProject(config, snapshot, {
-    deployed: true,
-    rolesOnly,
-  });
+  const { executionRoleIds, optionalScripts } = buildSdfProject(
+    config,
+    snapshot,
+    { deployed: true, rolesOnly },
+  );
+  if (!rolesOnly) recordSentScripts(config.sdfDir, optionalScripts);
   const status = await upload(
     config,
     true,
@@ -416,8 +428,9 @@ async function cleanup(args: string[]): Promise<number> {
       `Dry run only. This ${cleanupDoes} in the sandbox, so ask the user for approval, then rerun with --approved.`,
     );
   }
-  const found = await phase("Listing what is in the sandbox", () =>
-    readFootprint(config),
+  const { footprint: found, ids } = await phase(
+    "Listing what is in the sandbox",
+    () => readFootprint(config),
   );
   console.log(
     found
@@ -442,10 +455,19 @@ async function cleanup(args: string[]): Promise<number> {
     );
     return 1;
   }
-  const { executionRoleIds, unsure } = buildSdfProject(config, snapshot, {
-    deployed: false,
-    inAccount: found && new Set(found.executionRoles),
-  });
+  const { off, unknown } = scriptsToSwitchOff(config, snapshot, ids);
+  const listed =
+    ids && [...ids].filter((id) => isExecutionRoleId(config, id)).sort();
+  const { executionRoleIds, optionalScripts, unsure } = buildSdfProject(
+    config,
+    snapshot,
+    {
+      deployed: false,
+      inAccount: listed && new Set(listed),
+      off,
+    },
+  );
+  if (approved) recordSentScripts(config.sdfDir, optionalScripts);
   const status = await upload(
     config,
     approved,
@@ -457,11 +479,15 @@ async function cleanup(args: string[]): Promise<number> {
   warnRolesLeft(
     config,
     approved,
-    found?.executionRoles,
+    listed,
     new Set([...executionRoleIds, ...snapshot.appliedRoles.keys()]),
     unsure,
   );
-  return status;
+  if (unknown.length === 0) return status;
+  console.error(
+    `WARNING: ${unknown.join(" and ")} may still be on: object:list failed, so cleanup cannot tell whether another checkout deployed it, and ${approved ? "did not switch it off" : "an approved cleanup would not switch it off"}. Check the SDF login with doctor, then run cleanup again.`,
+  );
+  return approved ? status || 1 : status;
 }
 
 /** The auth id `setup-ci` registers the SDF login under. */

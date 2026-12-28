@@ -29,7 +29,11 @@ type Level = (typeof levels)[number];
 interface Deployment {
   /** The roles that may call it. */
   audience: string[];
+  /** The execution contexts a User Event deployment lists. */
+  contexts?: string[];
   deployed: boolean;
+  /** The record type a User Event deployment is on. */
+  recordType?: string;
   /** The role it runs as; none for a RESTlet, which runs as its caller. */
   runAs?: string;
 }
@@ -38,7 +42,7 @@ interface Script {
   /** By deployment id, in lower case. */
   deployments: Record<string, Deployment>;
   file: string;
-  kind: "restlet" | "suitelet";
+  kind: "restlet" | "suitelet" | "usereventscript";
 }
 
 export interface Account {
@@ -47,10 +51,14 @@ export interface Account {
   folders: Record<string, number>;
   /** Scratch records, folders and every file, deployed ones too. A deploy never removes one. */
   items: Item[];
+  /** Makes `require` answer only after the script has returned, which no run showed. */
+  loadsLate: boolean;
   /** Custom record types by script id: the internal id, and the level each role on the permission list has. */
   records: Record<string, { internalId: number; roles: Record<string, Level> }>;
   /** Makes every `record.delete` and `file.delete` fail, as for an item in use. */
   refusesDeletes: boolean;
+  /** Makes every save over a file that is there fail. */
+  refusesOverwrites: boolean;
   roles: Record<string, { active: boolean; held: Record<string, Level> }>;
   scripts: Record<string, Script>;
   /** The role the runner's certificate is mapped to, by hand. */
@@ -67,6 +75,17 @@ export interface Hop {
   via: "https" | "requestRestlet" | "requestSuitelet";
 }
 
+/** The User Event entry points. */
+type EventName = "afterSubmit" | "beforeLoad" | "beforeSubmit";
+
+/** A record as a script sees it, in the one field this fake has. */
+interface FakeRecord {
+  getValue: (options: { fieldId: string }) => unknown;
+  id: number | null;
+  setValue: (options: { fieldId: string; value: unknown }) => void;
+  type: string;
+}
+
 /** The account id, not a real one. */
 export const accountId = "1234567_SB1";
 
@@ -78,8 +97,10 @@ const freshAccount = (): Account => ({
   envType: "SANDBOX",
   folders: {},
   items: [],
+  loadsLate: false,
   records: {},
   refusesDeletes: false,
+  refusesOverwrites: false,
   roles: {
     customrole_suitescript_verify: {
       active: true,
@@ -153,12 +174,14 @@ const blocks = (xml: string, name: string) =>
 const references = (text = "") =>
   [...text.matchAll(/\[([^\]]+)\]/g)].map((match) => match[1] as string);
 
-/** What SDF's validation refuses, in a dry run too. */
-function validate(objects: string[]) {
+/** What SDF's validation refuses, in a dry run too. `manifest` is the project's, whose dependencies an object may name. */
+function validate(objects: string[], manifest: string) {
   const roles = objects.filter((xml) => xml.startsWith("<role "));
   const records = objects.filter((xml) => xml.startsWith("<customrecordtype "));
   for (const xml of objects) {
-    if (!/^<(customrecordtype|restlet|role|suitelet) /.test(xml)) {
+    if (
+      !/^<(customrecordtype|restlet|role|suitelet|usereventscript) /.test(xml)
+    ) {
       refuse(`the fake sandbox does not know this object: ${xml.slice(0, 80)}`);
     }
     // The two 40-character limits are the platform's; the wording is this fake's own.
@@ -173,6 +196,20 @@ function validate(objects: string[]) {
     for (const [, audience] of xml.matchAll(/<audslctrole>([^<]*)</g)) {
       if (!/^\[[^\]]+\](\|\[[^\]]+\])*$/.test(audience ?? "")) {
         refuse(`The object reference '${audience}' uses an invalid format`);
+      }
+    }
+  }
+  for (const xml of objects.filter((one) =>
+    one.startsWith("<usereventscript "),
+  )) {
+    for (const deployment of blocks(xml, "scriptdeployment")) {
+      const [type] = references(field(deployment, "recordtype"));
+      const known =
+        records.some((other) => idOf(other) === type) ||
+        manifest.includes(`<object>${type}</object>`);
+      // The wording is this fake's own.
+      if (!type || !known) {
+        refuse(`${idOf(deployment)} names a record type the project lacks`);
       }
     }
   }
@@ -252,7 +289,7 @@ function apply(account: Account, objects: string[], cabinet: string) {
       role.held[key] = field(permission, "permlevel") as Level;
     }
   }
-  for (const kind of ["restlet", "suitelet"] as const) {
+  for (const kind of ["restlet", "suitelet", "usereventscript"] as const) {
     for (const xml of ofKind(kind)) {
       const deployments: Script["deployments"] = {};
       for (const deployment of blocks(xml, "scriptdeployment")) {
@@ -260,12 +297,34 @@ function apply(account: Account, objects: string[], cabinet: string) {
         for (const role of audience) active(role, "audslctrole");
         // SDF ignores a run-as role on a RESTlet's deployment.
         const [runAs] =
-          kind === "suitelet" ? references(field(deployment, "runasrole")) : [];
+          kind === "restlet" ? [] : references(field(deployment, "runasrole"));
         if (runAs !== undefined) active(runAs, "runasrole");
+        const [recordType] = references(field(deployment, "recordtype"));
+        // The wording is this fake's own: a dependency in the manifest is only looked up here.
+        if (recordType !== undefined && !account.records[recordType]) {
+          refuse(`The record type ${recordType} does not exist`);
+        }
+        // Of three deployments on one record type, only the first was there after the deploy.
+        if (
+          recordType !== undefined &&
+          Object.values(deployments).some(
+            (other) => other.recordType === recordType,
+          )
+        ) {
+          continue;
+        }
         deployments[idOf(deployment).toLowerCase()] = {
           audience,
           deployed: field(deployment, "isdeployed") === "T",
           ...(runAs === undefined ? {} : { runAs }),
+          ...(recordType === undefined
+            ? {}
+            : {
+                contexts: (field(deployment, "executioncontext") ?? "").split(
+                  "|",
+                ),
+                recordType,
+              }),
         };
       }
       const [file = ""] = references(field(xml, "scriptfile"));
@@ -323,7 +382,10 @@ export function deploySdf(
   ]);
   const account = readAccount(dir);
   try {
-    validate(objects);
+    validate(
+      objects,
+      readFileSync(join(sdfDir, "src", "manifest.xml"), "utf8"),
+    );
     if (!dryRun) apply(account, objects, join(sdfDir, "src", "FileCabinet"));
   } catch (error) {
     if (!(error instanceof SdfRefusal)) throw error;
@@ -344,7 +406,11 @@ const pageTrailer = `
 `;
 
 /** The units a script of each type starts with. */
-const unitLimits = { restlet: 5000, suitelet: 1000 };
+const unitLimits = { restlet: 5000, suitelet: 1000, usereventscript: 1000 };
+
+/** The execution context a script's own saves have. An event script's is that of the script that saved. */
+const contextOf = (kind: Script["kind"]) =>
+  kind === "suitelet" ? "SUITELET" : "RESTLET";
 
 /** What `requestSuitelet` and `requestRestlet` hand back. */
 interface Reply {
@@ -365,6 +431,9 @@ interface Entry {
   onRequest: (context: object) => unknown;
   post: (body: unknown) => unknown;
 }
+
+/** The entry points of a User Event script. */
+type EventEntry = Partial<Record<EventName, (context: object) => unknown>>;
 
 /** The server's side of a Suitelet's response: what was written, and each header's values under its last-used casing. */
 function serverResponse() {
@@ -551,10 +620,37 @@ class ScriptServer {
     deploymentId: string,
     role: string,
     call: (entry: Entry) => unknown,
+    executionContext = contextOf(script.kind),
   ): unknown {
     const context = vm.createContext({}, { microtaskMode: "afterEvaluate" });
-    const modules = this.#modules(script, deploymentId, role);
+    const modules = this.#modules(script, deploymentId, role, executionContext);
     const loaded = new Map<string, unknown>();
+    const factoryErrors = new Set<unknown>();
+    /**
+     * `require([path], callback, errback)` as a RESTlet and a Suitelet saw it:
+     * it answers before it returns, a factory that throws goes to the errback,
+     * and any other failure is thrown. Only an absolute path without `.js` was
+     * tried.
+     */
+    const requireLater = (
+      [path = ""]: string[],
+      callback: (made: unknown) => void,
+      errback: (error: unknown) => void,
+    ) => {
+      if (this.#account.loadsLate) return;
+      if (!path.startsWith("/SuiteScripts/") || path.endsWith(".js")) {
+        fail("MODULE_DOES_NOT_EXIST", `the fake does not resolve ${path}`);
+      }
+      let made: unknown;
+      try {
+        made = loadFile(`${path}.js`);
+      } catch (error) {
+        if (!factoryErrors.has(error)) throw error;
+        errback(error);
+        return;
+      }
+      callback(made);
+    };
     const loadFile = (path: string): unknown => {
       if (loaded.has(path)) return loaded.get(path);
       const text = fileAt(this.#account, path)?.text;
@@ -563,16 +659,24 @@ class ScriptServer {
       }
       const folder = path.slice(0, path.lastIndexOf("/"));
       const dependency = (name: string) =>
-        name.startsWith("N/")
-          ? (modules[name] ??
-            fail("MODULE_DOES_NOT_EXIST", `the fake sandbox has no ${name}`))
-          : loadFile(`${posix.join(folder, name)}.js`);
+        name === "require"
+          ? requireLater
+          : name.startsWith("N/")
+            ? (modules[name] ??
+              fail("MODULE_DOES_NOT_EXIST", `the fake sandbox has no ${name}`))
+            : loadFile(`${posix.join(folder, name)}.js`);
       let made: unknown;
       context.define = (
         names: string[],
         factory: (...given: unknown[]) => unknown,
       ) => {
-        made = factory(...names.map(dependency));
+        const given = names.map(dependency);
+        try {
+          made = factory(...given);
+        } catch (error) {
+          factoryErrors.add(error);
+          throw error;
+        }
       };
       vm.runInContext(text, context, { filename: path });
       loaded.set(path, made);
@@ -600,11 +704,53 @@ class ScriptServer {
     return settled.value;
   }
 
+  /**
+   * Runs the User Event deployments on a record type for one event of a save,
+   * a load or a delete by a script that runs as `role` in `executionContext`.
+   * At 2026.2 the event ran as that role and in that context, and its throw
+   * reached the caller with its name.
+   *
+   * What no run showed is read the strict way here: the audience must hold both
+   * the role the script runs as and the one the token logged in with. That a
+   * Promise is waited for is not known either.
+   */
+  #fire(
+    event: EventName,
+    type: string,
+    newRecord: FakeRecord,
+    role: string,
+    executionContext: string,
+  ) {
+    for (const script of Object.values(this.#account.scripts)) {
+      for (const [id, deployment] of Object.entries(script.deployments)) {
+        const { audience, contexts, deployed, recordType, runAs } = deployment;
+        if (
+          !deployed ||
+          recordType !== newRecord.type ||
+          !contexts?.includes(executionContext) ||
+          ![role, this.#account.tokenRole].every((one) =>
+            audience.includes(one),
+          )
+        ) {
+          continue;
+        }
+        this.#run(
+          script,
+          id,
+          runAs ?? role,
+          (entry) => (entry as EventEntry)[event]?.({ newRecord, type }),
+          executionContext,
+        );
+      }
+    }
+  }
+
   /** The `N/` modules one execution sees. */
   #modules(
     script: Script,
     deploymentId: string,
     role: string,
+    executionContext: string,
   ): Record<string, unknown> {
     const account = this.#account;
     let left = unitLimits[script.kind];
@@ -639,6 +785,32 @@ class ScriptServer {
         fail("INSUFFICIENT_PERMISSION", "Permission Violation");
       }
     };
+    /** An event script's own saves run no events (Oracle's documentation, not seen in a run). */
+    const fire = (event: EventName, type: string, record: FakeRecord) => {
+      if (script.kind === "usereventscript") return;
+      this.#fire(event, type, record, role, executionContext);
+    };
+    /** A record in memory. `item` is the one it was loaded from. */
+    const recordOf = (type: string, item?: Item): FakeRecord => {
+      let name = item?.name ?? "";
+      const only = (fieldId: string) => {
+        if (fieldId !== "name") {
+          fail("SSS_INVALID_FIELD", `the fake has no ${fieldId}`);
+        }
+      };
+      return {
+        getValue: ({ fieldId }) => {
+          only(fieldId);
+          return name;
+        },
+        id: item ? Number(item.id) : null,
+        setValue: ({ fieldId, value }) => {
+          only(fieldId);
+          name = String(value);
+        },
+        type,
+      };
+    };
     const remove = (kind: string, id: number | string) => {
       need(kind, "FULL");
       if (account.refusesDeletes) fail("RCRD_IN_USE", "in use");
@@ -660,15 +832,20 @@ class ScriptServer {
       if ((name === "folder" || name === "parent") && operator === "anyof") {
         return String(item[name]) === String([value].flat());
       }
+      if (name === "internalid" && operator === "anyof") {
+        return [value].flat().map(String).includes(item.id);
+      }
       return fail("SSS_INVALID_SRCH_FILTER", `${name} ${operator}`);
     };
     return {
       "N/file": {
         create: ({
+          contents,
           fileType,
           folder,
           name,
         }: {
+          contents?: string;
           fileType?: string;
           folder: number;
           name: string;
@@ -685,7 +862,21 @@ class ScriptServer {
                 "You need the 'Allow JS / HTML Uploads' permission",
               );
             }
-            return addItem(account, { folder, kind: "file", name });
+            // A save under a name the folder has replaces that file (Oracle's documentation, not seen in a run).
+            const known = account.items.find(
+              (item) =>
+                item.kind === "file" &&
+                item.folder === folder &&
+                item.name === name,
+            );
+            if (known && account.refusesOverwrites) {
+              fail("FILE_IN_USE", "in use");
+            }
+            if (known && contents !== undefined) {
+              known.contents = contents;
+              return Number(known.id);
+            }
+            return addItem(account, { contents, folder, kind: "file", name });
           },
         }),
         delete: ({ id }: { id: string }) => {
@@ -697,7 +888,11 @@ class ScriptServer {
           need("file", "VIEW");
           const found = fileAt(account, id);
           return found
-            ? { folder: found.folder, id: Number(found.id) }
+            ? {
+                folder: found.folder,
+                getContents: () => found.contents ?? found.text ?? "",
+                id: Number(found.id),
+              }
             : fail("RCRD_DSNT_EXIST", "That record does not exist.");
         },
         Type: { JAVASCRIPT: "JAVASCRIPT", PLAINTEXT: "PLAINTEXT" },
@@ -733,28 +928,65 @@ class ScriptServer {
         create: ({ type }: { type: string }) => {
           spend(2);
           need(type, "CREATE");
-          let name = "";
+          const made = recordOf(type);
           return {
+            ...made,
+            // After a throw in beforeSubmit there was no record; after one in afterSubmit there was.
             save: () => {
               spend(4);
-              return addItem(account, { kind: type, name });
-            },
-            setValue: ({ fieldId, value }: Record<string, string>) => {
-              if (fieldId !== "name") {
-                fail("SSS_INVALID_FIELD", `the fake has no ${fieldId}`);
-              }
-              name = String(value);
+              fire("beforeSubmit", "create", made);
+              const name = String(made.getValue({ fieldId: "name" }));
+              made.id = addItem(account, { kind: type, name });
+              fire("afterSubmit", "create", made);
+              return made.id;
             },
           };
         },
         delete: ({ id, type }: { id: string; type: string }) => {
           spend(4);
+          const item = account.items.find(
+            (one) => one.kind === type && one.id === String(id),
+          );
+          if (item) fire("beforeSubmit", "delete", recordOf(type, item));
           remove(type, id);
+          if (item) fire("afterSubmit", "delete", recordOf(type, item));
+        },
+        /** That a throw in beforeLoad fails the load is this fake's own reading. */
+        load: ({ id, type }: { id: number | string; type: string }) => {
+          spend(2);
+          need(type, "VIEW");
+          const item =
+            account.items.find(
+              (one) => one.kind === type && one.id === String(id),
+            ) ?? fail("RCRD_DSNT_EXIST", "That record does not exist.");
+          const loaded = recordOf(type, item);
+          fire("beforeLoad", "edit", loaded);
+          return loaded;
+        },
+        /** Its events are left out: no probe here needs them. */
+        submitFields: ({
+          id,
+          type,
+          values,
+        }: {
+          id: number | string;
+          type: string;
+          values: { name: string };
+        }) => {
+          spend(2);
+          need(type, "EDIT");
+          const item =
+            account.items.find(
+              (one) => one.kind === type && one.id === String(id),
+            ) ?? fail("RCRD_DSNT_EXIST", "That record does not exist.");
+          item.name = values.name;
+          return Number(id);
         },
       },
       "N/runtime": {
         EnvType: { PRODUCTION: "PRODUCTION", SANDBOX: "SANDBOX" },
         envType: account.envType,
+        executionContext,
         getCurrentScript: () => ({
           deploymentId,
           getRemainingUsage: () => left,

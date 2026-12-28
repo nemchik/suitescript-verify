@@ -55,19 +55,21 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
     /*PROBE_ENTRIES*/
   ]);
   /**
-   * Each probe that runs behind a slot (a Suitelet probe, or a RESTlet probe
-   * that declares a permission): its parameters, the deployment id of its slot
-   * and whether it is a RESTlet probe, which the RESTlet host runs, `allowed`
+   * Each probe that runs behind a slot (a Suitelet or User Event probe, or a
+   * RESTlet probe that declares a permission): its parameters, the deployment id
+   * of its slot, whether it is a RESTlet probe, which the RESTlet host runs, or
+   * a User Event probe, which the User Event host runs, `allowed`
    * (the permission keys the probe declared) and `setKeys` (every key of its
    * set, the scratch permissions included, which a refusal reports whole).
    */
   const suitelets = new Map(
     [
       /*SUITELET_ENTRIES*/
-    ].map(({ slug, params, slot, restlet, allowed, setKeys }) => [
+    ].map(({ slug, params, slot, restlet, event, allowed, setKeys }) => [
       slug,
       {
         allowed: allowed || [],
+        event: event === true,
         params,
         restlet: restlet === true,
         setKeys: setKeys || [],
@@ -323,8 +325,16 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
   };
 
   /** Asks the Suitelet host to run a probe through its slot; a failed or unexpected answer is reported, never thrown. */
-  const viaSuitelet = (name, params, slot, restlet, allowed, setKeys) => {
-    const scriptType = restlet ? "RESTlet" : "Suitelet";
+  const viaSuitelet = (
+    name,
+    params,
+    { allowed, event, restlet, setKeys, slot },
+  ) => {
+    const scriptType = event ? "User Event" : restlet ? "RESTlet" : "Suitelet";
+    /** The name of the script behind the slot, for its units, and those units in the slot's answer. */
+    const behind = event ? "User Event" : "RESTlet host";
+    const behindUsage = (answer) =>
+      reading(event ? answer.eventUsage : answer.restletUsage);
     // Usage is information only: this script's units just before and just
     // after the call, so the runner's entry includes whatever
     // requestSuitelet spends. The host's own reading is folded in beside it
@@ -347,16 +357,16 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
       };
     }
     after = runtime.getCurrentScript().getRemainingUsage();
-    const usageOf = (suitelet, restletHost) => ({
+    const usageOf = (suitelet, last) => ({
       ...(suitelet ? { Suitelet: suitelet } : {}),
-      ...(restletHost ? { "RESTlet host": restletHost } : {}),
+      ...(last ? { [behind]: last } : {}),
       RESTlet: usageEntry(before, after),
     });
-    const failWithUsage = (error, suitelet, restletHost, scratch, refused) => ({
+    const failWithUsage = (error, suitelet, last, scratch, refused) => ({
       error,
       ...(refused ? { permissions: refused } : {}),
       ...(scratch ? { scratch } : {}),
-      usage: usageOf(suitelet, restletHost),
+      usage: usageOf(suitelet, last),
     });
     const status = reply ? reply.code : undefined;
     const text = reply && reply.body !== undefined ? String(reply.body) : "";
@@ -404,7 +414,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
       return failWithUsage(
         `the Suitelet host refused: ${answer.error}`,
         reading(answer.usage),
-        reading(answer.restletUsage),
+        behindUsage(answer),
         hostScratch(answer.scratch),
         // A refusal's levels stay whole: every key of the set the host checked.
         hostLevels(answer.permissions, setKeys),
@@ -418,7 +428,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
       result: answer.result,
       ...(scratch ? { scratch } : {}),
       scriptType,
-      usage: usageOf(reading(answer.usage), reading(answer.restletUsage)),
+      usage: usageOf(reading(answer.usage), behindUsage(answer)),
       version: String(runtime.version),
     };
   };
@@ -547,14 +557,7 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./hostshared"], (
     if (!entry) {
       const checked = checkParams(sent, suitelet.params);
       if (checked.error) return { error: checked.error };
-      return viaSuitelet(
-        name,
-        checked.params,
-        suitelet.slot,
-        suitelet.restlet,
-        suitelet.allowed,
-        suitelet.setKeys,
-      );
+      return viaSuitelet(name, checked.params, suitelet);
     }
     // The backstop: a name that is also listed as running behind a slot
     // is a probe that writes or declares a permission, so it never runs here.

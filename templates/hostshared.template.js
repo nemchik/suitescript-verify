@@ -1,12 +1,12 @@
 /**
- * The run sequence, written once: how the runner, the Suitelet host and the
- * RESTlet host each check a probe's parameters and the role's levels, open the
+ * The run sequence, written once: how the runner, the Suitelet host, the
+ * RESTlet host and the User Event host each check a probe's parameters and the role's levels, open the
  * scratch area, run the probe, await it, read its units, clean up and report
  * (`runProbe`). A script adds only its own context and how it answers. The
  * helpers around it are here too, such as what a throw and a rejection report.
  * Like the runner, it never cuts a text short.
  *
- * It is one deployed file that all three load, the way the hosts load
+ * It is one deployed file that all four load, the way the hosts load
  * `./scratch`. It takes only `N/runtime` and `N/url`, which only read, and
  * never `./scratch` itself: a script that runs writing probes hands that in,
  * so the runner still loads no record, file or search module.
@@ -244,7 +244,7 @@ define(["N/runtime", "N/url"], (runtime, url) => {
    *   read;
    * - `conclude(result, run)`: answers for a settled probe when a result alone
    *   does not decide the answer. `run` holds `failed` (it threw or
-   *   rejected), `levels`, `report` (the scratch report as an answer carries
+   *   rejected), `caught` (what it threw or rejected with), `levels`, `report` (the scratch report as an answer carries
    *   it), `usage` and `answerWith(result)`, the answer without `conclude`;
    * - `expected`: what a refusal calls the parameters;
    * - `noRole: true`: only for the runner, whose probes declare no
@@ -324,7 +324,14 @@ define(["N/runtime", "N/url"], (runtime, url) => {
         });
       };
       return script.conclude
-        ? script.conclude(result, { answerWith, failed, levels, report, usage })
+        ? script.conclude(result, {
+            answerWith,
+            caught,
+            failed,
+            levels,
+            report,
+            usage,
+          })
         : answerWith(result);
     };
     let result;

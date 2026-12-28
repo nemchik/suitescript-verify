@@ -348,22 +348,15 @@ describe("cleanup from a checkout that has no record of the deploy", () => {
       probeSource(tags, undefined, names),
     );
   /** A project whose probes were deployed, as a fresh checkout has it. */
-  const fresh = (...deployed: [string, string[]][]) => {
+  const fresh = (deployed: [string, string[]][], word = "VIEW") => {
     const p = project();
     for (const [slug, tags] of deployed) put(p, slug, tags);
-    const result = approved(p, "deploy", "VIEW");
+    const result = approved(p, "deploy", word);
     assert.equal(result.status, 0, result.all);
     for (const name of ["src", "applied-roles.json"]) {
       rmSync(join(p.dir, "verification/sdf", name), { recursive: true });
     }
-    list(p);
     return p;
-  };
-  /** Makes `object:list` answer with what is in the sandbox. */
-  const list = (p: Project) => {
-    const { roles, scripts } = p.account();
-    const ids = [...Object.keys(scripts), ...Object.keys(roles)];
-    write(p.dir, "objects.txt", ids.join("\n"));
   };
   const activeRoles = (p: Project) =>
     Object.entries(p.account().roles)
@@ -383,7 +376,7 @@ describe("cleanup from a checkout that has no record of the deploy", () => {
     ["@Permission", [suitelet, "@Permission LIST_CUSTJOB VIEW"]],
   ] as [string, string[], string[]?][]) {
     it(`switches off the role of a probe with ${what}`, () => {
-      const p = fresh(["mail", [suitelet, custom]]);
+      const p = fresh([["mail", [suitelet, custom]]]);
       assert.equal(activeRoles(p).length, 3);
       put(p, "mail", tags, modules);
       const result = approvedCleanup(p);
@@ -399,8 +392,30 @@ describe("cleanup from a checkout that has no record of the deploy", () => {
     });
   }
 
+  for (const [what, tags, now] of [
+    [
+      "a User Event probe without its @writes",
+      ["@scriptType UserEvent", "@event afterSubmit", "@writes", custom],
+      ["@scriptType UserEvent", "@event afterSubmit", custom],
+    ],
+  ] as [string, string[], string[]][]) {
+    it(`switches off the role of ${what}`, () => {
+      const p = fresh(
+        [["type", tags]],
+        tags.includes("@writes") ? "WRITES" : "VIEW",
+      );
+      assert.equal(activeRoles(p).length, 3);
+      put(p, "type", now);
+      const result = approvedCleanup(p);
+      assert.equal(result.status, 0, result.all);
+      isOff(p);
+      assert.deepEqual(activeRoles(p), []);
+      assert.doesNotMatch(result.all, /WARNING/);
+    });
+  }
+
   it("switches off the roles of probes that declare more sets than there are slots", () => {
-    const p = fresh(["mail", [suitelet, custom]]);
+    const p = fresh([["mail", [suitelet, custom]]]);
     const before = Object.keys(p.account().roles);
     for (const [index, key] of [...permissionKeys].slice(0, 40).entries()) {
       put(p, `set${index}`, [suitelet, `@permission ${key} VIEW`]);
@@ -414,7 +429,7 @@ describe("cleanup from a checkout that has no record of the deploy", () => {
   });
 
   it("creates no role for a refused probe that was never deployed", () => {
-    const p = fresh(["plain", [suitelet]]);
+    const p = fresh([["plain", [suitelet]]]);
     const before = Object.keys(p.account().roles);
     put(p, "mail", [suitelet, custom], ["N/email"]);
     assert.equal(approvedCleanup(p).status, 0);
@@ -422,7 +437,7 @@ describe("cleanup from a checkout that has no record of the deploy", () => {
   });
 
   it("names the role it cannot cover and the probe whose permissions it cannot read", () => {
-    const p = fresh(["mail", [suitelet, custom]]);
+    const p = fresh([["mail", [suitelet, custom]]]);
     put(p, "mail", [suitelet, "@permission NOPE VIEW"]);
     const dry = cli(p, ["cleanup"]);
     assert.equal(dry.status, 0, dry.all);
@@ -452,7 +467,6 @@ describe("cleanup from a checkout that has no record of the deploy", () => {
       assert.equal(result.status, 0, result.all);
       forget();
     }
-    list(p);
     const result = approvedCleanup(p, as(ours));
     assert.equal(result.status, 0, result.all);
     const others = activeRoles(p);
@@ -466,10 +480,10 @@ describe("cleanup from a checkout that has no record of the deploy", () => {
   });
 
   it("names the probe when the account could not be listed", () => {
-    const p = fresh(["mail", [suitelet, custom]]);
+    const p = fresh([["mail", [suitelet, custom]]]);
     put(p, "mail", [suitelet, "@permission NOPE VIEW"]);
     const failed = approvedCleanup(p, { FAKE_FAIL_LIST: "object:list" });
-    assert.equal(failed.status, 0, failed.all);
+    assert.equal(failed.status, 1, failed.all);
     isOff(p);
     assert.match(
       failed.all,
@@ -478,11 +492,11 @@ describe("cleanup from a checkout that has no record of the deploy", () => {
   });
 
   it("creates no role it is not sure of when the account could not be listed", () => {
-    const p = fresh(["mail", [suitelet, custom]]);
+    const p = fresh([["mail", [suitelet, custom]]]);
     const before = Object.keys(p.account().roles);
     put(p, "late", [suitelet, "@permission LIST_ACCOUNT VIEW", "@Timeout 5"]);
     const failed = approvedCleanup(p, { FAKE_FAIL_LIST: "object:list" });
-    assert.equal(failed.status, 0, failed.all);
+    assert.equal(failed.status, 1, failed.all);
     isOff(p);
     assert.deepEqual(Object.keys(p.account().roles), before);
     assert.match(failed.all, /WARNING: .*cannot be sure of: late\. /);
@@ -664,7 +678,7 @@ describe("doctor's footprint lines", () => {
       p.dir,
       "files.json",
       JSON.stringify({
-        [`${folder}/probes`]: `${folder}/probes/gone.js\n${folder}/probes/old.js\n`,
+        [folder]: `${folder}/probes/gone.js\n${folder}/probes/old.js\n`,
       }),
     );
     // Two execution roles retired by an earlier deploy or cleanup, one active, and the runner's role: only the retired ones count, read from the generated folder with no account call.
@@ -825,7 +839,7 @@ describe("doctor's footprint lines", () => {
       p.dir,
       "files.json",
       JSON.stringify({
-        [`${folder}/probes`]: `${folder}/probes/gone.js
+        [folder]: `${folder}/probes/gone.js
 `,
       }),
     );

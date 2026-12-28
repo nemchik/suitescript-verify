@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { byHost, hostKeys, hosts, type Placement } from "./hosts.ts";
+import { byHost, hostKeys, hosts, isType, type Placement } from "./hosts.ts";
 import { moduleProblems, type ProbeImports, probeImports } from "./modules.ts";
 import { permissionKeys } from "./permissions.ts";
 
@@ -39,6 +39,12 @@ export interface ProbePermission {
 export interface Probe {
   /** The package's own tags written in the wrong case, which would otherwise be ignored. */
   caseProblems: string[];
+  /** The event a User Event probe runs in: its `@event`. */
+  event?: UserEvent;
+  /** What is wrong with the probe's `@event` tag, or with a User Event probe that lacks a tag it needs. */
+  eventProblems: string[];
+  /** Whether a User Event probe has an `@event` that is the package's: without one, a person runs it by hand. */
+  hasEvent: boolean;
   /** The modules the probe's `define` dependencies and `require` calls name. */
   imports: ProbeImports;
   /** What is wrong with the probe's `@param` tags, if anything. */
@@ -59,6 +65,14 @@ export interface Probe {
   unknownTags: string[];
   writes: boolean;
 }
+
+/** The events of a User Event script. */
+export const userEvents = [
+  "beforeLoad",
+  "beforeSubmit",
+  "afterSubmit",
+] as const;
+export type UserEvent = (typeof userEvents)[number];
 
 /** A probe name is a lowercase slug: it ends up in a file name and the runner's fixed list. */
 export const isSlug = (name: string) => /^[a-z0-9][a-z0-9-]*$/.test(name);
@@ -134,6 +148,71 @@ function parseTimeout(
   return { timeoutProblems: [], timeoutSeconds: seconds };
 }
 
+/**
+ * The event of a User Event probe, which must name one and declare `@writes`:
+ * the host saves a scratch record to run it, so its role can write. One with no
+ * `@event` is run by hand. On any other probe `@event` is a mistake.
+ *
+ * A project that `registered` the name as its own tag keeps it: the package
+ * takes the tag as its own only on a User Event probe that has all it needs.
+ */
+function parseEvent(
+  block: string,
+  probe: Pick<Probe, "scriptType" | "writes">,
+  registered: boolean,
+): Pick<Probe, "event" | "eventProblems" | "hasEvent"> {
+  const tags = [
+    ...block.matchAll(/^[ \t]*\*?[ \t]*@(event)(?![\w-])[ \t]*(.*)$/gim),
+  ];
+  if (!isType(probe, "userevent")) {
+    return {
+      eventProblems:
+        tags.length > 0 && !registered
+          ? [
+              "@event is only for a User Event probe (@scriptType UserEvent); to keep it as a tag of your own, register it with SUITESCRIPT_VERIFY_EXTRA_TAGS=event",
+            ]
+          : [],
+      hasEvent: false,
+    };
+  }
+  const values = tags
+    .filter(([, name]) => name === "event")
+    .map(([, , value = ""]) => value.trim());
+  const event =
+    values.length === 1
+      ? userEvents.find((name) => name === values[0])
+      : undefined;
+  if (registered) {
+    return event && probe.writes
+      ? { event, eventProblems: [], hasEvent: true }
+      : { eventProblems: [], hasEvent: false };
+  }
+  if (values.length === 0) return { eventProblems: [], hasEvent: false };
+  const eventProblems = [
+    ...(values.length > 1
+      ? ["@event is declared more than once: a probe runs in one event"]
+      : event === undefined
+        ? [
+            `@event "${values[0]}" is not an event: a User Event probe needs @event beforeLoad, @event beforeSubmit or @event afterSubmit`,
+          ]
+        : []),
+    ...(probe.writes
+      ? []
+      : [
+          "a User Event probe must declare @writes, since a scratch record is saved to run it",
+        ]),
+  ];
+  return { ...(event ? { event } : {}), eventProblems, hasEvent: true };
+}
+
+/** A User Event probe that no host runs, so a person does. */
+export const isHandRunEvent = (probe: Probe) =>
+  isType(probe, "userevent") && !probe.hasEvent;
+
+/** How to have the package run such a probe. */
+export const eventHowTo =
+  "declare one @event (beforeLoad, beforeSubmit or afterSubmit) and @writes";
+
 /** The permission levels SDF knows, lowest first. */
 export const permissionLevels = ["VIEW", "CREATE", "EDIT", "FULL"] as const;
 
@@ -178,15 +257,22 @@ function parsePermissions(
 }
 
 /** The tags the package gives meaning to, as they must be written. */
-const packageTags = ["scriptType", "writes", "param", "permission", "timeout"];
+const packageTags = [
+  "scriptType",
+  "writes",
+  "param",
+  "permission",
+  "timeout",
+  "event",
+];
 
 /** The package's own tags read anywhere in a line; the others only count at its start. */
 const inlineTags = new Set(["scriptType", "writes"]);
 
-/** What is wrong with the case of the package's own tags in a block: each is read only as it is spelled. */
-const parseTagCase = (block: string) => [
+/** What is wrong with the case of the package's own `tags` in a block: each is read only as it is spelled. */
+const parseTagCase = (block: string, tags: string[]) => [
   ...new Set(
-    packageTags.flatMap((tag) =>
+    tags.flatMap((tag) =>
       [
         ...block.matchAll(
           new RegExp(
@@ -265,21 +351,36 @@ export function parseProbe(
   );
   const scriptType = tags("scriptType")[0] ?? "";
   const permissions = parsePermissions(block);
+  const writes = tags("writes").length > 0;
+  const event = parseEvent(
+    block,
+    { scriptType, writes },
+    registered.has("event"),
+  );
+  const placement = {
+    hasEvent: event.hasEvent,
+    permissions: permissions.permissions,
+    scriptType,
+    writes,
+  };
+  // `@event` is newer than the tags a project may have of its own: on another probe, or registered, its case is the project's.
+  const ownsEvent =
+    isType({ scriptType }, "userevent") && !registered.has("event");
   return {
     ...parseParams(block),
-    caseProblems: parseTagCase(block),
+    caseProblems: parseTagCase(
+      block,
+      packageTags.filter((tag) => tag !== "event" || ownsEvent),
+    ),
+    ...event,
     ...permissions,
-    ...parseTimeout(block, {
-      permissions: permissions.permissions,
-      scriptType,
-      writes: tags("writes").length > 0,
-    }),
+    ...parseTimeout(block, placement),
     imports: probeImports(source),
     scriptType,
     slug,
     source,
     unknownTags,
-    writes: tags("writes").length > 0,
+    writes,
   };
 }
 
@@ -300,7 +401,11 @@ export function listProbes(
 export const isRestletHosted = (probe: Placement) =>
   hostOf(probe) === "restlet-host";
 
-/** A probe that goes through a Suitelet host slot: a Suitelet probe, or a RESTlet probe that declares a permission or `@writes`. */
+/** A User Event probe: it runs in the User Event host, when its set's Suitelet slot saves a scratch record. */
+export const isEventProbe = (probe: Placement) =>
+  hostOf(probe) === "user-event";
+
+/** A probe that goes through a Suitelet host slot: a Suitelet or User Event probe, or a RESTlet probe that declares a permission or `@writes`. */
 export const needsSlot = (probe: Probe) =>
   isRunnable(probe) && hostOf(probe) !== "runner";
 
@@ -372,6 +477,7 @@ export const tagProblems = (probe: Probe) => [
   ...probe.paramProblems,
   ...probe.permissionProblems,
   ...probe.timeoutProblems,
+  ...probe.eventProblems,
   ...(doesNotWrite(probe) ? moduleProblems(probe.slug, probe.imports) : []),
   ...probe.unknownTags.map(
     (name) =>

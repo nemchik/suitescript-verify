@@ -60,14 +60,21 @@ export function permissionSet(
   return [...held.values()].sort(byKey);
 }
 
-/** The set a probe was deployed with, whatever a deploy refuses it for now; undefined when its `@permission` tags cannot be read. */
+/**
+ * The set a probe was deployed with, whatever a deploy refuses it for now;
+ * undefined when its `@permission` tags cannot be read. A User Event probe
+ * writes.
+ */
 export const deployedSet = (
   probe: Probe,
   runnerId: string,
 ): ProbePermission[] | undefined =>
   probe.permissionProblems.length > 0
     ? undefined
-    : permissionSet(probe, runnerId);
+    : permissionSet(
+        { ...probe, writes: probe.writes || probe.hasEvent },
+        runnerId,
+      );
 
 /** What a role can hold of a permission when read back: no level, or one of NetSuite's. */
 export const heldLevels: readonly string[] = ["NONE", ...permissionLevels];
@@ -164,6 +171,8 @@ export const scratchRecordRoleIds = (
 export interface Slot {
   /** The deployment's script id. */
   deploymentId: string;
+  /** Whether a User Event probe goes through this slot: its role must be in that host's audience. */
+  event: boolean;
   /** The permission set text of the role the slot runs as (see `permissionSetKey`). */
   key: string;
   /** The slugs of the probes that go through this slot. */
@@ -186,25 +195,42 @@ export interface Slot {
 export function planSlots(
   runnerId: string,
   probes: (Pick<Probe, "permissions" | "slug" | "writes"> & {
+    event?: boolean;
     restlet?: boolean;
   })[],
 ): { slots: Slot[]; slotOf: Map<string, Slot> } {
   const sets = new Map<
     string,
-    { probes: string[]; restlet: boolean; set: ProbePermission[] }
+    {
+      event: boolean;
+      probes: string[];
+      restlet: boolean;
+      set: ProbePermission[];
+    }
   >([
-    ["", { probes: [], restlet: false, set: [] }],
+    ["", { event: false, probes: [], restlet: false, set: [] }],
     // The scratch-only set, always planned: cleanup empties the scratch area through it.
     [
       scratchSetKey(runnerId),
-      { probes: [], restlet: false, set: scratchPermissions(runnerId) },
+      {
+        event: false,
+        probes: [],
+        restlet: false,
+        set: scratchPermissions(runnerId),
+      },
     ],
   ]);
   for (const probe of probes) {
     const set = permissionSet(probe, runnerId);
     const key = permissionSetKey(set);
-    const known = sets.get(key) ?? { probes: [], restlet: false, set };
+    const known = sets.get(key) ?? {
+      event: false,
+      probes: [],
+      restlet: false,
+      set,
+    };
     known.probes.push(probe.slug);
+    known.event ||= probe.event === true;
     known.restlet ||= probe.restlet === true;
     sets.set(key, known);
   }
@@ -220,6 +246,7 @@ export function planSlots(
     const entry = key === undefined ? undefined : sets.get(key);
     return {
       deploymentId: slotDeploymentId(runnerId, index),
+      event: entry?.event ?? false,
       key: key ?? "",
       probes: entry?.probes ?? [],
       restlet: entry?.restlet ?? false,

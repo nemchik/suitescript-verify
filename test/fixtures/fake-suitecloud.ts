@@ -6,36 +6,58 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { deploySdf } from "./sandbox.ts";
+import { deploySdf, readAccount } from "./sandbox.ts";
 
 /**
  * The fake SuiteCloud CLI of a project in front of the fake sandbox (see
  * `project.ts`), as its own process: `object:list` and `file:list` answer from
- * the canned `objects.txt` and `files.json`, and `project:deploy` applies the
+ * the canned `objects.txt` and `files.json` (or, without one, what the
+ * sandbox holds), and `project:deploy` applies the
  * SDF project in the working folder to the sandbox kept in `dir`. Every other
  * call than a listing goes to `calls.log`, and the last one to `calls.json`,
  * with the generated files it saw.
- * FAKE_FAIL_LIST names the listing command that fails.
  * FAKE_FAIL_CALL is the number of the one that fails without reaching the
- * sandbox.
+ * sandbox. FAKE_FAIL_LIST is the listing command that fails.
  */
 export function suitecloud(dir: string) {
   const args = process.argv.slice(2);
   const [command] = args;
   const read = (name: string) =>
     existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "";
+  /** The scripts, record types and roles in the sandbox; the wording is this fake's own. */
+  const objectList = () => {
+    const { records, roles, scripts } = readAccount(dir);
+    return [scripts, records, roles]
+      .flatMap((held) => Object.keys(held))
+      .map((id) => `${id}\n`)
+      .join("");
+  };
+  /** The files in a folder and its subfolders, as `file:list` gives them. */
+  const fileList = (folder: string) => {
+    const { folders, items } = readAccount(dir);
+    return Object.entries(folders)
+      .filter(([path]) => `${path}/`.startsWith(`${folder}/`))
+      .flatMap(([path, id]) =>
+        items
+          .filter((item) => item.kind === "file" && item.folder === id)
+          .map(({ name }) => `${path}/${name}\n`),
+      )
+      .join("");
+  };
   if (command === "object:list" || command === "file:list") {
     appendFileSync(join(dir, "lists.log"), `${JSON.stringify(args)}\n`);
     if (process.env.FAKE_FAIL_LIST === command) {
-      process.stderr.write("list failed\n");
+      process.stderr.write("listing failed\n");
       process.exitCode = 1;
       return;
     }
     const folder = args[args.indexOf("--folder") + 1] ?? "";
     process.stdout.write(
       command === "object:list"
-        ? read("objects.txt")
-        : (JSON.parse(read("files.json") || "{}")[folder] ?? ""),
+        ? read("objects.txt") || objectList()
+        : existsSync(join(dir, "files.json"))
+          ? (JSON.parse(read("files.json"))[folder] ?? "")
+          : fileList(folder),
     );
     return;
   }

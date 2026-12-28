@@ -23,6 +23,7 @@ import {
 } from "./hosts.ts";
 import {
   fingerprint,
+  isEventProbe,
   isRestletHosted,
   isRunnable,
   isWriting,
@@ -79,6 +80,7 @@ const q = (value: string) => JSON.stringify(value);
 /** The probes that go through a Suitelet host slot, as `planSlots` takes them. */
 const slotProbes = (probes: Probe[]) =>
   probes.filter(needsSlot).map((probe) => ({
+    event: isEventProbe(probe),
     permissions: probe.permissions,
     restlet: isRestletHosted(probe),
     slug: probe.slug,
@@ -237,7 +239,7 @@ const hostedEntries = (
   hosted
     .map(
       (probe) =>
-        `{ slug: ${q(probe.slug)}, params: ${JSON.stringify(probe.params)}, slot: ${q(slotOf.get(probe.slug)?.deploymentId ?? "")}, restlet: ${isRestletHosted(probe)}, allowed: ${JSON.stringify(probe.permissions.map(({ permkey }) => permkey))}, setKeys: ${JSON.stringify(permissionSet(probe, runnerId).map(({ permkey }) => permkey))} },`,
+        `{ slug: ${q(probe.slug)}, params: ${JSON.stringify(probe.params)}, slot: ${q(slotOf.get(probe.slug)?.deploymentId ?? "")}, restlet: ${isRestletHosted(probe)}, event: ${isEventProbe(probe)}, allowed: ${JSON.stringify(probe.permissions.map(({ permkey }) => permkey))}, setKeys: ${JSON.stringify(permissionSet(probe, runnerId).map(({ permkey }) => permkey))} },`,
     )
     .join(" ");
 
@@ -248,6 +250,26 @@ const forwardedEntries = (forwarded: Probe[], runnerId: string) =>
       (probe) =>
         `[${q(probe.slug)}, ${JSON.stringify(probe.params)}, ${q(permissionSetKey(permissionSet(probe, runnerId)))}],`,
     )
+    .join(" ");
+
+/** The User Event host's list of its probes: their event and what the shared sequence checks. It loads their code by name. */
+const loadedEventEntries = (events: Probe[], runnerId: string) =>
+  events
+    .map((probe) =>
+      JSON.stringify([
+        probe.slug,
+        [probe.event, probe.params, ...hostTableValues(runnerId)(probe)],
+      ]),
+    )
+    .join(", ");
+
+/** The Suitelet host's list of the User Event probes it saves a scratch record for: their parameters, permission set and event, never their code. */
+const eventEntries = (events: Probe[], runnerId: string) =>
+  events
+    .map((probe) => {
+      const { permkeys, setKey } = hostedProbeFacts(probe, runnerId);
+      return `[${q(probe.slug)}, ${JSON.stringify([probe.params, setKey, permkeys, probe.event])}],`;
+    })
     .join(" ");
 
 /**
@@ -311,6 +333,7 @@ function generateScripts(
     "restlet-host": forwarded,
     runner: restlets,
     suitelet: suitelets,
+    "user-event": events,
   } = probesByHost(probes);
   const restletNames = scriptNames(runnerId, "restlet-host");
   const host = scriptNames(runnerId, "suitelet");
@@ -323,7 +346,7 @@ function generateScripts(
   const runner = generateScript(restlets, template("runner.template.js"))
     .replace(
       "/*SUITELET_ENTRIES*/",
-      hostedEntries([...suitelets, ...forwarded], slotOf, runnerId),
+      hostedEntries([...suitelets, ...forwarded, ...events], slotOf, runnerId),
     )
     .replace("%%SUITELET_SCRIPT_ID%%", host.scriptId)
     // The self-check slot: the one running as no permissions.
@@ -350,7 +373,7 @@ function generateScripts(
     .replace("%%MAX_AGE_SECONDS%%", String(scratchMaxAgeSeconds))
     .replace("%%SCRATCH_RECORD%%", scratchRecordId(runnerId))
     .replace("%%SCRATCH_MARKER%%", scratchMarkerPath(runnerId));
-  // The run sequence the runner and both hosts load: no placeholders, deployed as its own file.
+  // The run sequence every script loads: no placeholders, deployed as its own file.
   const shared = template("hostshared.template.js");
   const hostScript = generateScript(
     suitelets,
@@ -358,6 +381,7 @@ function generateScripts(
     hostTableValues(runnerId),
   )
     .replace("/*RESTLET_ENTRIES*/", forwardedEntries(forwarded, runnerId))
+    .replace("/*EVENT_ENTRIES*/", () => eventEntries(events, runnerId))
     .replace("%%RESTLET_DEPLOY_ID%%", restletNames.deployId)
     .replace("%%RESTLET_SCRIPT_ID%%", restletNames.scriptId)
     .replace("/*SLOT_ENTRIES*/", slotEntries(slots))
@@ -373,6 +397,12 @@ function generateScripts(
     "restlet-host": restletHostScript,
     runner,
     suitelet: hostScript,
+    "user-event": template("userevent.template.js")
+      .replace("/*EVENT_ENTRIES*/", () => loadedEventEntries(events, runnerId))
+      .replace(
+        "%%PROBES_FOLDER%%",
+        `/SuiteScripts/${runnerFolder(runnerId)}/probes`,
+      ),
   };
   const build = fingerprint(
     [...hostKeys.map((key) => scripts[key]), scratch, shared].join("\0"),
@@ -404,11 +434,12 @@ export function buildFingerprint({
  * so what must hold for every host is decided here and not in the table. It is
  * on only when the project is deployed (cleanup is not) and its host asks for
  * it. One with no audience, or with no role to run as where its type's template
- * takes one, is a mistake in the table, and nothing is deployed.
+ * takes one, is a mistake in the table, and nothing is deployed. So is one with
+ * no record type where the template takes that.
  */
 export const deploymentObject = (
   objectType: string,
-  { audience, id, on, runAsRole, title }: Deployment,
+  { audience, id, on, recordType, runAsRole, title }: Deployment,
   deployed: boolean,
 ) => {
   const xml = template(`sdf/${objectType}-deployment.xml`);
@@ -416,10 +447,14 @@ export const deploymentObject = (
   if (xml.includes("%%RUN_AS_ROLE%%") && !runAsRole) {
     throw new Error(`${id} has no run-as role`);
   }
+  if (xml.includes("%%RECORD_TYPE%%") && !recordType) {
+    throw new Error(`${id} has no record type`);
+  }
   return xml
     .replace("%%DEPLOY_ID%%", id)
     .replace("%%AUDIENCE%%", audience.map((role) => `[${role}]`).join("|"))
     .replace("%%DEPLOYED%%", deployed && on ? "T" : "F")
+    .replace("%%RECORD_TYPE%%", recordType ?? "")
     .replace("%%RUN_AS_ROLE%%", runAsRole ?? "")
     .replace("%%TITLE%%", title);
 };
@@ -486,53 +521,94 @@ const retiredRoleObject = (id: string, xml: string, runnerId: string) =>
     true,
   );
 
+/** The script id of each host that is deployed only when a probe needs it. */
+export const optionalScripts = (runnerId: string) =>
+  hostKeys
+    .filter((key) => hosts[key].optional)
+    .map((key) => ({ id: scriptNames(runnerId, key).scriptId, key }));
+
 /**
  * The record of the execution roles an approved deploy or cleanup applied to
  * the account, beside the generated `src/`: a role object in `Objects` may have
  * been written by a dry run or by a deploy that failed, and never reached it.
+ * It also names the optional scripts an approved deploy or cleanup sent, which a
+ * later deploy must switch off when no probe needs them.
  */
 const appliedRolesFile = (sdfDir: string) => join(sdfDir, "applied-roles.json");
 
+interface Applied {
+  roles: Set<string>;
+  scripts: Set<string>;
+}
+
 /**
- * The execution role ids the record holds: `missing` with no record, and
+ * The role and script ids the record holds: `missing` with no record, and
  * `unreadable` (with a warning) when the file is not a record this package
  * wrote, which is then left as it is for the person to fix or delete.
  */
-function readAppliedRoles(
-  sdfDir: string,
-): Set<string> | "missing" | "unreadable" {
+function readApplied(sdfDir: string): Applied | "missing" | "unreadable" {
   const file = appliedRolesFile(sdfDir);
   if (!existsSync(file)) return "missing";
-  let ids: unknown;
+  let held: { roles?: unknown; scripts?: unknown } | null;
   try {
-    ids = JSON.parse(read(file))?.roles;
+    held = JSON.parse(read(file));
   } catch {
-    ids = undefined;
+    held = null;
   }
-  if (!Array.isArray(ids)) {
+  const { roles, scripts } = held ?? {};
+  if (!Array.isArray(roles)) {
     console.warn(
       `WARNING: ${file} is not a record of applied roles ({"roles": [...]}), so it is left unchanged and every execution role in Objects is taken as applied for now. Fix it, or delete it to start the record again from the roles in Objects.`,
     );
     return "unreadable";
   }
-  return new Set(ids.filter((id): id is string => typeof id === "string"));
+  const texts = (ids: unknown) =>
+    new Set(
+      (Array.isArray(ids) ? ids : []).filter(
+        (id): id is string => typeof id === "string",
+      ),
+    );
+  return { roles: texts(roles), scripts: texts(scripts) };
 }
 
-/** Writes the record of applied execution roles, sorted. */
-const writeAppliedRoles = (sdfDir: string, ids: Iterable<string>) =>
+/** Writes the record, sorted. The scripts are named only when there are any. */
+const writeApplied = (
+  sdfDir: string,
+  roles: Iterable<string>,
+  scripts: Iterable<string>,
+) => {
+  const named = [...new Set(scripts)].sort();
+  const record = {
+    roles: [...new Set(roles)].sort(),
+    ...(named.length > 0 ? { scripts: named } : {}),
+  };
   writeFileSync(
     appliedRolesFile(sdfDir),
-    `${JSON.stringify({ roles: [...new Set(ids)].sort() }, null, 2)}\n`,
+    `${JSON.stringify(record, null, 2)}\n`,
   );
+};
 
 /**
  * Adds the execution roles a deploy or cleanup just applied to the record.
  * Call it only after the SuiteCloud CLI reported success for a real deploy.
  */
 export function recordAppliedRoles(sdfDir: string, ids: Iterable<string>) {
-  const known = readAppliedRoles(sdfDir);
+  const known = readApplied(sdfDir);
   if (known === "unreadable") return;
-  writeAppliedRoles(sdfDir, [...(known === "missing" ? [] : known), ...ids]);
+  const { roles, scripts } =
+    known === "missing" ? { roles: [], scripts: [] } : known;
+  writeApplied(sdfDir, [...roles, ...ids], scripts);
+}
+
+/**
+ * Adds the optional scripts a deploy or cleanup is about to send to the record. Call it
+ * before the SuiteCloud CLI: a deploy that fails halfway may still have applied
+ * one, and one that is on but not recorded would stay on.
+ */
+export function recordSentScripts(sdfDir: string, ids: string[]) {
+  const known = readApplied(sdfDir);
+  if (ids.length === 0 || typeof known === "string") return;
+  writeApplied(sdfDir, known.roles, [...known.scripts, ...ids]);
 }
 
 /** Where a build keeps the applied and current role objects, outside the SDF project, until the whole project is written: a later deploy finds them again if a build is interrupted or step 2 never runs. */
@@ -564,11 +640,26 @@ const executionRoleObjects = (sdfDir: string, roleId: string) =>
  * on only a successful approved deploy or cleanup adds to it.
  */
 function appliedRoleObjects(sdfDir: string, roleId: string) {
-  const known = readAppliedRoles(sdfDir);
+  const known = readApplied(sdfDir);
   const roles = executionRoleObjects(sdfDir, roleId);
-  return known instanceof Set
-    ? new Map([...roles].filter(([id]) => known.has(id)))
-    : roles;
+  return typeof known === "string"
+    ? roles
+    : new Map([...roles].filter(([id]) => known.roles.has(id)));
+}
+
+/** The optional scripts that an approved deploy or cleanup from here sent, or without a readable record the ones the generated folder holds. */
+export function sentScripts(sdfDir: string, runnerId: string) {
+  const known = readApplied(sdfDir);
+  const objects = join(sdfDir, "src", "Objects");
+  return new Set(
+    optionalScripts(runnerId)
+      .map(({ id }) => id)
+      .filter((id) =>
+        typeof known === "string"
+          ? existsSync(join(objects, `${id}.xml`))
+          : known.scripts.has(id),
+      ),
+  );
 }
 
 /**
@@ -666,6 +757,8 @@ export interface DeploySnapshot {
   asDeployed: Probe[];
   probes: Probe[];
   replacedRunners: { id: string; legacy: boolean }[];
+  /** The optional scripts that may be in the account: one no probe needs is written again, switched off. */
+  sentScripts: Set<string>;
 }
 
 /**
@@ -689,18 +782,38 @@ export const readDeploySnapshot = ({
     asDeployed: probes.map((probe) => withTagCase(probe, extraTags)),
     probes,
     replacedRunners: otherRunners(join(sdfDir, "src", "Objects"), runnerId),
+    sentScripts: sentScripts(sdfDir, runnerId),
   };
 };
 
-/** The files every SDF project of the runner has: package, config, manifest and the runner's role object. */
-function writeProjectBasics(sdfDir: string, roleId: string, runnerId: string) {
+/**
+ * The files every SDF project of the runner has: package, config, manifest and
+ * the runner's role object. `needs` are the objects in the account that the
+ * project names without holding them, which the manifest must list.
+ */
+function writeProjectBasics(
+  sdfDir: string,
+  roleId: string,
+  runnerId: string,
+  needs: string[] = [],
+) {
   const src = join(sdfDir, "src");
   writeFileSync(join(sdfDir, "package.json"), template("sdf/package.json"));
   writeFileSync(
     join(sdfDir, "suitecloud.config.js"),
     template("sdf/suitecloud.config.js"),
   );
-  writeFileSync(join(src, "manifest.xml"), template("sdf/manifest.xml"));
+  writeFileSync(
+    join(src, "manifest.xml"),
+    template("sdf/manifest.xml").replace(
+      "%%OBJECTS%%",
+      needs.length === 0
+        ? ""
+        : `    <objects>
+${needs.map((id) => `      <object>${id}</object>\n`).join("")}    </objects>
+`,
+    ),
+  );
   writeFileSync(
     join(src, "Objects", `${roleId}.xml`),
     runnerRoleObject(roleId, runnerId),
@@ -740,7 +853,7 @@ function writeRolesOnlyProject(
   writeFileSync(join(src, "deploy.xml"), template("sdf/deploy-roles.xml"));
 }
 
-/** Writes the project's SDF files: package, config, manifest, deploy and every object (roles, scratch record type, each host's script). */
+/** Writes the project's SDF files: package, config, manifest, deploy and every object (roles, scratch record type, the script of each host in `keys`). */
 function writeSdfObjects(
   sdfDir: string,
   roleId: string,
@@ -748,10 +861,27 @@ function writeSdfObjects(
   slots: Slot[],
   current: Map<string, ExecutionRole>,
   deployed: boolean,
+  keys: ProbeHost[],
 ) {
   const src = join(sdfDir, "src");
   const objects = join(src, "Objects");
-  writeProjectBasics(sdfDir, roleId, runnerId);
+  const scratchRecord = scratchRecordId(runnerId);
+  const scripts = keys.map((key) => ({
+    key,
+    xml: scriptObject(key, {
+      deployed,
+      roleId,
+      runnerId,
+      scratchRecord,
+      slots,
+    }),
+  }));
+  // Cleanup leaves the record type out, but the User Event deployment still names it.
+  const needs =
+    !deployed && scripts.some(({ xml }) => xml.includes(`[${scratchRecord}]`))
+      ? [scratchRecord]
+      : [];
+  writeProjectBasics(sdfDir, roleId, runnerId, needs);
   for (const role of current.values()) {
     writeFileSync(
       join(objects, `${role.id}.xml`),
@@ -771,7 +901,7 @@ function writeSdfObjects(
   // Cleanup leaves the record type out: a record type naming a role that cleanup writes inactive would fail.
   if (deployed) {
     writeFileSync(
-      join(objects, `${scratchRecordId(runnerId)}.xml`),
+      join(objects, `${scratchRecord}.xml`),
       scratchRecordObject(
         runnerId,
         scratchRecordRoleIds(current.values(), runnerId),
@@ -782,10 +912,10 @@ function writeSdfObjects(
     join(src, "deploy.xml"),
     template("sdf/deploy.xml").replaceAll("%%FOLDER%%", runnerFolder(runnerId)),
   );
-  for (const key of hostKeys) {
+  for (const { key, xml } of scripts) {
     writeFileSync(
       join(objects, `${scriptNames(runnerId, key).scriptId}.xml`),
-      scriptObject(key, { deployed, roleId, runnerId, slots }),
+      xml,
     );
   }
 }
@@ -796,11 +926,12 @@ function writeFileCabinet(
   probes: Probe[],
   runnerId: string,
   plan: ReturnType<typeof planSlots>,
+  keys: ProbeHost[],
 ): string[] {
   const { scratch, scripts, shared } = generateScripts(probes, runnerId, plan);
   const files: string[] = [];
   for (const [file, text] of [
-    ...hostKeys.map((key) => [hosts[key].file, scripts[key]] as const),
+    ...keys.map((key) => [hosts[key].file, scripts[key]] as const),
     ["scratch.js", scratch] as const,
     ["hostshared.js", shared] as const,
   ]) {
@@ -824,7 +955,9 @@ function writeFileCabinet(
  * the SDF folder, from the snapshot alone. `Objects` and `FileCabinet`, the two
  * folders `deploy.xml` names, are deleted first, so nothing left or put there by
  * anyone else is deployed. RESTlet probes go in the runner and Suitelet probes in the
- * Suitelet host beside it, which is generated even with no Suitelet probes. With
+ * Suitelet host beside it, which is generated even with no Suitelet probes. An
+ * optional host is written for its probes, or switched off when it may be in the
+ * account. With
  * `deployed: false` the runner's and every slot's deployment are switched off
  * (cleanup). The runner's role is written too, the same in deploy and cleanup
  * (cleanup leaves it alone). Each current execution role is written active, or inactive by cleanup. An
@@ -837,17 +970,22 @@ export function buildSdfProject(
   {
     deployed,
     inAccount,
+    off = snapshot.sentScripts,
     rolesOnly = false,
   }: {
     deployed: boolean;
-    /** The execution roles that are in the account, for cleanup; undefined when it could not be listed. */
+    /** The ids that are in the account, for cleanup; undefined when it could not be listed. */
     inAccount?: Set<string>;
+    /** The optional scripts to write switched off when no probe needs them. Cleanup may know of more than were sent from here. */
+    off?: Set<string>;
     rolesOnly?: boolean;
   },
 ): {
   /** The current execution roles' ids: what a successful real deploy or cleanup of this project applies. */
   executionRoleIds: string[];
   files: string[];
+  /** The optional scripts this project holds. */
+  optionalScripts: string[];
   /** The slugs of the probes that run in each host. */
   slugs: Record<ProbeHost, string[]>;
   /** In cleanup, the slugs of the probes whose role is not known to be written inactive. */
@@ -878,7 +1016,7 @@ export function buildSdfProject(
     }));
   mkdirSync(stash, { recursive: true });
   if (!existsSync(appliedRolesFile(sdfDir))) {
-    writeAppliedRoles(sdfDir, snapshot.appliedRoles.keys());
+    writeApplied(sdfDir, snapshot.appliedRoles.keys(), snapshot.sentScripts);
   }
   // The current roles too: step 1 may have just applied them, after the snapshot was read.
   for (const [id, role] of current) {
@@ -894,9 +1032,18 @@ export function buildSdfProject(
   removeFolder(join(src, "FileCabinet"));
   mkdirSync(objects, { recursive: true });
   const hosted = probesByHost(probes);
+  const optional = optionalScripts(runnerId);
+  // An optional host is written, and on, for its probes. Otherwise only one that may be in the account is, to switch it off.
+  const left = optional.filter(
+    ({ id, key }) => !(deployed && hosted[key].length > 0) && !off.has(id),
+  );
+  const keys = hostKeys.filter((key) => !left.some((one) => one.key === key));
   const facts = {
     executionRoleIds: [...current.keys()],
     files: [] as string[],
+    optionalScripts: optional
+      .filter((one) => !left.includes(one))
+      .map(({ id }) => id),
     slugs: byHost((key) => hosted[key].map((probe) => probe.slug)),
     unsure,
   };
@@ -904,10 +1051,18 @@ export function buildSdfProject(
     writeRolesOnlyProject(sdfDir, roleId, runnerId, current);
     return facts;
   }
-  writeSdfObjects(sdfDir, roleId, runnerId, plan.slots, current, deployed);
+  writeSdfObjects(
+    sdfDir,
+    roleId,
+    runnerId,
+    plan.slots,
+    current,
+    deployed,
+    keys,
+  );
   for (const { file, xml } of retired) writeFileSync(join(objects, file), xml);
   removeFolder(stash);
   mkdirSync(join(folder, "probes"), { recursive: true });
-  facts.files = writeFileCabinet(folder, probes, runnerId, plan);
+  facts.files = writeFileCabinet(folder, probes, runnerId, plan, keys);
   return facts;
 }

@@ -14,7 +14,9 @@ import {
 import {
   anchored,
   differingPaths,
+  eventHowTo,
   hostEntry,
+  isHandRunEvent,
   isRunnable,
   isSlug,
   listDifferences,
@@ -410,9 +412,14 @@ export async function runProbe(
   }
   // First, since a script type in a tag of the wrong case is not read at all.
   refuseTags(probe, probe.caseProblems);
+  if (isHandRunEvent(probe)) {
+    throw new UsageError(
+      `${probe.slug} is a User Event probe to run by hand: ask the user to. To run it here, ${eventHowTo}, then deploy.`,
+    );
+  }
   if (!isRunnable(probe)) {
     throw new UsageError(
-      `${probe.slug} needs a ${probe.scriptType || "(undeclared)"} script. The runner only runs RESTlet and Suitelet probes (declare @scriptType Restlet or @scriptType Suitelet); ask the user to run it by hand in a sandbox console.`,
+      `${probe.slug} needs a ${probe.scriptType || "(undeclared)"} script. The runner only runs RESTlet, Suitelet and User Event probes (declare @scriptType Restlet, @scriptType Suitelet or @scriptType UserEvent); ask the user to run it by hand in a sandbox console.`,
     );
   }
   const params = validateParams(probe, args);

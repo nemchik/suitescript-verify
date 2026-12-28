@@ -58,6 +58,13 @@ describe("a deployment object", () => {
     }
   });
 
+  it("is refused without a record type when its script type is on one", () => {
+    assert.throws(
+      () => deploymentObject("usereventscript", deployment, true),
+      /customdeploy_x has no record type/,
+    );
+  });
+
   it("needs no run-as role when its script type runs as its caller", () => {
     const xml = deploymentObject(
       "restlet",

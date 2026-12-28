@@ -6,13 +6,21 @@ import type { Slot } from "./roles.ts";
  * list of them, in the order they are deployed and named to the person. Each
  * has its entry in `hosts`. Two hosts can have the same script type.
  */
-export const hostKeys = ["runner", "suitelet", "restlet-host"] as const;
+export const hostKeys = [
+  "runner",
+  "suitelet",
+  "restlet-host",
+  "user-event",
+] as const;
 
 /** The script a probe runs in. */
 export type ProbeHost = (typeof hostKeys)[number];
 
 /** The parts of a probe that decide where it runs; `parseTimeout` needs them before the probe exists. */
-export type Placement = Pick<Probe, "permissions" | "scriptType" | "writes">;
+export type Placement = Pick<
+  Probe,
+  "hasEvent" | "permissions" | "scriptType" | "writes"
+>;
 
 /** What a deploy or cleanup decided, as the deployments of a script depend on it. */
 export interface DeploymentPlan {
@@ -21,6 +29,8 @@ export interface DeploymentPlan {
   /** The runner's role. */
   roleId: string;
   runnerId: string;
+  /** The scratch record type's script id, which a User Event deployment is on. */
+  scratchRecord: string;
   slots: Slot[];
 }
 
@@ -31,6 +41,8 @@ export interface Deployment {
   id: string;
   /** Whether the host asks for it to be on. It never is in cleanup, whatever this says. */
   on: boolean;
+  /** The record type it is on. Needed for a script type that has one, and the build stops without it. */
+  recordType?: string;
   /** The role it runs as. Needed for a script type that can run as another than its caller's, and the build stops without it. */
   runAsRole?: string;
   title: string;
@@ -53,6 +65,8 @@ interface Host {
   name: string;
   /** Its SDF object type: the object's element, what `object:list` calls it, and its deployment's template (`sdf/<type>-deployment.xml`). */
   objectType: string;
+  /** Deployed only when a probe runs in it. Once it is in the account it stays in the project, switched off, since SDF cannot delete it. */
+  optional?: true;
   /** The kind of probe it runs, as a timeout message names it. */
   probeKind: string;
   /** Whether a probe runs in it. At most one host takes a probe, and a probe none takes is not runnable. */
@@ -82,7 +96,7 @@ export const needsExecutionRole = (
 ) => probe.permissions.length > 0 || probe.writes;
 
 /** Whether a probe declares this `@scriptType`, in any case. */
-const isType = (probe: Placement, scriptType: string) =>
+export const isType = (probe: Pick<Probe, "scriptType">, scriptType: string) =>
   probe.scriptType.toLowerCase() === scriptType;
 
 const source =
@@ -161,6 +175,39 @@ export const hosts: Record<ProbeHost, Host> = {
     runs: (probe) => isType(probe, "suitelet"),
     suffix: "sl",
     title: "ssv suitelet",
+  },
+  "user-event": {
+    ceiling: slotMaxTimeoutSeconds,
+    ceilingWhy:
+      " for a User Event probe, since the Suitelet host that saves the record is reached through requestSuitelet, which gave up at about 45 seconds in a sandbox at 2026.2",
+    // One for every probe: NetSuite kept one deployment of a script per record type at 2026.2. It names no role to run as, so the event runs with the role of the slot that saves the record. Its audience is the execution roles of those slots, and the runner's role, which the slot is logged in with: no run showed which of the two NetSuite compares.
+    deployments: ({ deployed, roleId, runnerId, scratchRecord, slots }) => {
+      const { deployId, title } = scriptNames(runnerId, "user-event");
+      const callers = deployed
+        ? slots.filter((slot) => slot.event).map((slot) => slot.role.id)
+        : [];
+      return [
+        {
+          audience: [...new Set([roleId, ...callers])],
+          id: deployId,
+          on: callers.length > 0,
+          recordType: scratchRecord,
+          title,
+        },
+      ];
+    },
+    description: `Runs one version-controlled User Event probe by name in a sandbox, when a suitescript-verify Suitelet host slot saves a scratch record for it, with the role of that slot. Any other save runs no probe. ${source}`,
+    file: "userevent.js",
+    method:
+      "deployed User Event script (the suitescript-verify User Event host, run by a scratch record that the Suitelet host saves)",
+    name: "User Event host",
+    objectType: "usereventscript",
+    optional: true,
+    probeKind: "a User Event probe",
+    // One with no `@event` is run by hand, as every User Event probe was before this host.
+    runs: (probe) => isType(probe, "userevent") && probe.hasEvent,
+    suffix: "ue",
+    title: "ssv event",
   },
 };
 

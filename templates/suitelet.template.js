@@ -28,6 +28,10 @@
  * thrown or rejected), deletes every scratch record and file named with the
  * run's prefix, before the host answers, and reports both in `scratch`.
  *
+ * A User Event probe is not run here either: the host saves a scratch record,
+ * the User Event host runs the probe in the event and leaves its answer in the
+ * scratch folder, and this host reports it and deletes what the run left.
+ *
  * A probe gets `run(params, context)`: a request view of only the method and
  * its declared parameters, and a response that records every call and replays
  * nothing until the probe returns. The host then answers in one mode, named by
@@ -70,6 +74,10 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
       /*RESTLET_ENTRIES*/
     ].map(([slug, params, set]) => [slug, [params, set]]),
   );
+  /** Each User Event probe: its parameters, the text of its permission set, the keys of that set and its event. Its code is in the User Event host, never here. */
+  const eventProbes = new Map([
+    /*EVENT_ENTRIES*/
+  ]);
   /** The RESTlet host these probes are forwarded to. */
   const restletHost = {
     deploymentId: "%%RESTLET_DEPLOY_ID%%",
@@ -279,6 +287,87 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
     });
   };
 
+  /**
+   * Saves a scratch record so that the User Event host runs the probe, and
+   * returns what each step did beside the host's `answer`. A throw in
+   * `afterSubmit` leaves the record there: the scratch cleanup deletes it.
+   */
+  const trigger = (area, probe, event, params) => {
+    const loads = event === "beforeLoad";
+    area.request({ event, params, probe, type: loads ? "edit" : "create" });
+    const steps = {};
+    const step = (name, done, work) => {
+      try {
+        const made = work();
+        steps[name] = done;
+        return made;
+      } catch (e) {
+        steps[name] = thrown(e);
+        return undefined;
+      }
+    };
+    const id = step("save", "saved", area.saveRecord);
+    if (loads && id !== undefined) {
+      step("load", "loaded", () => area.loadRecord(id));
+    }
+    return { answer: area.answer(), steps };
+  };
+
+  /**
+   * Runs a User Event probe through the shared sequence, with the save in the
+   * probe's place: this host opens the scratch area, checks the role, and
+   * cleans up whatever the save did. The result holds what the probe returned
+   * and how the save ended. The event script's own units go in `eventUsage`.
+   */
+  const runEvent = (response, name, [declared, set, keys, event], sent) => {
+    let area;
+    const probe = { run: (params) => trigger(area, name, event, params) };
+    return runProbe(name, [probe, declared, set, keys, true], sent, {
+      answer: (body) => answer(response, body),
+      conclude: (ran, run) => {
+        const refuse = (error, more) =>
+          answer(response, { error, ...more, ...run.report, usage: run.usage });
+        if (run.failed) {
+          return refuse(`the scratch record could not be saved: ${ran}`);
+        }
+        const { answer: got, steps } = ran;
+        const told = Object.keys(steps)
+          .map((step) => `${step}: ${steps[step]}`)
+          .join("; ");
+        if (!got || typeof got !== "object") {
+          return refuse(
+            `the User Event host gave no answer, so ${event} did not run the probe or could not report it (${told})`,
+          );
+        }
+        const eventUsage = reading(got.usage);
+        const own = {
+          ...(got.permissions ? { permissions: got.permissions } : {}),
+          ...(eventUsage ? { eventUsage } : {}),
+        };
+        if (got.error) {
+          return refuse(`the User Event host refused: ${got.error}`, own);
+        }
+        return answer(response, {
+          ...own,
+          probe: name,
+          result: { event, ...got.result, ...steps },
+          ...run.report,
+          scriptType: "User Event",
+          usage: run.usage,
+          version: String(runtime.version),
+        });
+      },
+      expected: PARAMS,
+      scratch: {
+        open: () => {
+          area = scratch.open();
+          return area;
+        },
+      },
+      scriptType: "User Event",
+    });
+  };
+
   /** Answers with the probe's own response: the host's headers about the run, then the recorded calls, replayed in order. */
   const answerOwn = (response, recorded, run) => {
     response.setHeader({ name: MARKER, value: "own" });
@@ -368,6 +457,13 @@ define(["N/runtime", "N/https" /*PROBE_PATHS*/, "./scratch", "./hostshared"], (
         const checked = checkParams(readParams(sent.params), declared, PARAMS);
         if (checked.error) return answer(response, { error: checked.error });
         return forward(response, name, checked.params, slot);
+      }
+      const evented = eventProbes.get(name);
+      if (evented) {
+        if (slots.get(currentSlot()) !== evented[1]) {
+          return answer(response, slotMismatch());
+        }
+        return runEvent(response, name, evented, readParams(sent.params));
       }
       const entry = probes.get(name);
       if (!entry) {

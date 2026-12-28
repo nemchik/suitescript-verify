@@ -1,5 +1,7 @@
 /** One item in a fake account: a scratch record, a file or a folder. */
 export type Item = {
+  /** What a script put in the file it saved. */
+  contents?: string;
   /** The date the item was created, as the fake search reports it (a string `Date.parse` reads). */
   created?: string;
   /** The folder a file is in. */

@@ -5839,6 +5839,74 @@ describe("module allowlist", () => {
     }
   });
 
+  it("reads past regular expressions, divisions, comments and line ends to the module behind them", () => {
+    const load = 'require("N/email");';
+    const hidden = [
+      "if (x) /'/.test(x); LOAD //'",
+      "while (x) /`/.test(x); LOAD //`",
+      'for (const y of x) /"/.test(y); LOAD //"',
+      "if (x) /[/*]/.test(x); LOAD /* */",
+      "if ((x)) /'/.test(x); LOAD x = '';",
+      "const y = 1 / 2; LOAD 3 / 1;",
+      "let i = 1; i++ / 2; LOAD 3 / 1;",
+      "o.in / 2; LOAD 3 / 1;",
+      "o.if(x) / 2; LOAD 3 / 1;",
+      "é / 2; LOAD 3 / 1;",
+      "/a/ / 2; LOAD 3 / 1;",
+      `\`\${x}\` / 2; LOAD 3 / 1;`,
+      "// note\rLOAD",
+      "// note\u2028LOAD",
+    ].map((body) => probe(body.replace("LOAD", load)));
+    for (const body of hidden) {
+      const run = cli(setup(body), ["run", "one"]);
+      assert.equal(run.status, 1, body);
+      assert.match(run.stderr, /one imports N\/email, which can write/, body);
+      assert.doesNotMatch(run.stderr, /cannot be read for certain/, body);
+    }
+  });
+
+  it("refuses a probe whose text it cannot read for certain, and names the line", () => {
+    for (const body of [
+      "if (x) {}\n/'/.test(x);",
+      "const y = {} / 2;",
+      "yield / 2;",
+      "const y = 'a\nb';",
+      "const y = /a\n/;",
+      "const y = `a;",
+      "x = 1; /* a",
+      "x = 1; <!-- a",
+      "x = 1;\n/* a */ --> a",
+      'requ\\u0069re("N/email");',
+    ]) {
+      const p = setup(
+        `define(["require"], (require) => ({ run() {\n${body} } }));`,
+      );
+      const run = cli(p, ["run", "one"]);
+      assert.equal(run.status, 1, body);
+      assert.match(run.stderr, /cannot be read for certain at line \d+/, body);
+      assert.deepEqual(p.requests(), []);
+    }
+    const p = setup(probe("\nconst y = {} / 2;"));
+    assert.match(refused(p).deploy, /read for certain at line 7/);
+  });
+
+  it("allows ordinary regular expressions, divisions and strings", () => {
+    const p = setup(
+      probe(`
+      const half = (1 + 2) / 2 / [4][0] / half.of / 2;
+      const quoted = "a".replace(/["'\\\`]/g, "") + 'it\\'s' + "one \\\n two";
+      const found = [/[/]/, /\\//].map((one) => /'/.test(quoted) || one.test("/*"));
+      if (/^\\d+$/.test(quoted)) return /"/;
+      while (n --> 0) half / 3;
+      const text = \`\${half / 2} it's \${ { a: 1 }.a }\`;
+      switch (half) { case /a/: break; } // it's
+      return { found, text };
+    `),
+    );
+    const run = cli(p, ["run", "one"]);
+    assert.equal(run.status, 0, run.all);
+  });
+
   it("does not apply to a probe that declares @writes or a level above VIEW", () => {
     for (const tag of ["@writes", "@permission LIST_CUSTJOB CREATE"]) {
       const p = setup(

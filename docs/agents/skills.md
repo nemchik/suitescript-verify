@@ -38,4 +38,4 @@ Each plugin ships a whole skill pack, and the repo's copy of the pack always win
 
 Biome ignores `skills-lock.json` (`biome.jsonc`): the CLI generates it, and its key order (`version` first) fails `useSortedKeys`.
 
-The update pull request is opened with the default token, so GitHub does not start the required checks on it. A maintainer has to start them (approve the workflow runs, or push to the branch) and approve the pull request as code owner before it merges.
+The update pull request is opened with the default token, so GitHub does not start the required checks on it. A maintainer has to start them (approve the workflow runs, or push to the branch) before it can merge. `.github/CODEOWNERS` requests the owner's review, but `main` does not require it, so read the diff before merging.

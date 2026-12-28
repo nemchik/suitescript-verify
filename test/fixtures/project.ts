@@ -120,8 +120,15 @@ export function project(): Project {
   const dir = tempFolder();
   installSuitecloud(
     dir,
-    `import(${JSON.stringify(fixture("fake-suitecloud.ts"))}).then(({ suitecloud }) => suitecloud(${JSON.stringify(dir)}));`,
+    `const { dir, fake } = require("./fake.json");
+import(fake).then(({ suitecloud }) => suitecloud(dir));`,
     account,
+  );
+  // Beside the script, so that no path is written into code.
+  write(
+    dir,
+    "node_modules/@oracle/suitecloud-cli/src/fake.json",
+    JSON.stringify({ dir, fake: fixture("fake-suitecloud.ts") }),
   );
   const keyPath = join(dir, "runner-private.pem");
   writeFileSync(keyPath, privateKey);
